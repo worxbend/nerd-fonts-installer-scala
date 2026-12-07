@@ -16,17 +16,20 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 import io.worxbend.nerdfonts.releases.Sha256Digest
 
 import java.io.IOException
-import java.nio.file.Files
+import java.nio.ByteBuffer
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.nio.file.LinkOption
-import java.nio.file.OpenOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
+import scala.annotation.tailrec
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
 import zio.Duration
 import zio.IO
+import zio.Scope
 import zio.Semaphore
 import zio.UIO
 import zio.ZIO
@@ -170,17 +173,30 @@ final class FontInstaller(
       root: os.Path,
       expected: Option[Sha256Digest],
       zip: os.Path,
-  ): IO[FamilyInstallError, Unit] =
+  ): IO[FamilyInstallError, Unit] = ZIO.scoped:
     for
-      actual <- download(planned.url, zip)
-      _      <- verify(actual, expected)
-      _      <- withStaging(root, planned.name)(staging => extractAndSwap(zip, staging, planned.targetDir))
+      channel <- openZipChannel(planned.url, zip)
+      actual  <- download(planned.url, channel, zip)
+      _       <- verify(actual, expected)
+      _       <-
+        withStaging(root, planned.name)(staging => extractAndSwap(channel, zip, staging, planned.targetDir))
     yield ()
 
-  private def extractAndSwap(zip: os.Path, staging: os.Path, target: os.Path): IO[FamilyInstallError, Unit] =
+  private def extractAndSwap(
+      channel: FileChannel,
+      zip: os.Path,
+      staging: os.Path,
+      target: os.Path,
+  ): IO[FamilyInstallError, Unit] =
     for
+      _ <- ZIO
+             .attemptBlockingIO(channel.position(0L))
+             .mapError(error =>
+               FamilyInstallError
+                 .Extraction(zip, staging, ArchiveError.Open(zip, Diagnostics.describe(error))),
+             )
       _ <- ArchiveExtractor
-             .extract(zip, staging, limits)
+             .extract(Channels.newInputStream(channel), zip, staging, limits)
              .mapError(FamilyInstallError.Extraction(zip, staging, _))
       _ <- DirectorySwap.replace(staging, target).mapError(FamilyInstallError.Swap(_))
     yield ()
@@ -189,47 +205,60 @@ final class FontInstaller(
   // download failure, matching the `get` call's own oversize-`Content-Length` rejection. Any other failure
   // seen while writing the response — a transport reset mid-stream, or a local `IOException` — is a copy
   // failure, because headers were already accepted by the time it happened.
-  private def download(url: DownloadUrl, zip: os.Path): IO[FamilyInstallError, Sha256Digest] = ZIO.scoped:
+  private def download(
+      url: DownloadUrl,
+      channel: FileChannel,
+      zip: os.Path,
+  ): IO[FamilyInstallError, Sha256Digest] = ZIO.scoped:
     http
       .get(HttpRequest(url.url), limits.download)
       .mapError(FamilyInstallError.Download(url, _))
       .flatMap(response =>
-        copyHashing(response.body, zip).mapError:
+        copyHashing(response.body, channel).mapError:
           case error: HttpError.TooLarge => FamilyInstallError.Download(url, error)
           case error: HttpError          => FamilyInstallError.Copy(url, zip, error.render)
           case error: IOException        => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)),
       )
 
-  // Hashed while copied so the archive is read once and never held in memory. `NOFOLLOW_LINKS`:
-  // `createTempZip` created this exact path moments ago, but a shared, non-sticky `$TMPDIR` still leaves a
-  // window for another local user to swap in a symlink before this open; refusing to follow it turns a
-  // symlink clobber into a loud failure instead of overwriting whatever it points to. The file handle is
-  // closed on the blocking pool regardless of outcome; a close failure that survives a successful write is
-  // rare enough (a just-created temp file on a healthy filesystem) that it is treated as a defect rather than
-  // wired into `FamilyInstallError`, which mirrors how a ZIO finalizer can never itself fail the effect it
-  // guards.
+  // Held open from the hashed write through extraction, then closed on the blocking pool. Inflation reads
+  // this descriptor, so a regular file swapped onto the path is not unpacked. `NOFOLLOW_LINKS` refuses a
+  // symlink planted before this open. A close failure is a defect, same as the other finalizers.
+  private def openZipChannel(url: DownloadUrl, zip: os.Path): ZIO[Scope, FamilyInstallError, FileChannel] =
+    ZIO
+      .acquireRelease(
+        ZIO.attemptBlockingIO(
+          FileChannel.open(
+            zip.toNIO,
+            StandardOpenOption.READ,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            LinkOption.NOFOLLOW_LINKS,
+          ),
+        ),
+      )(channel => ZIO.attemptBlockingIO(channel.close()).orDie)
+      .mapError(error => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)))
+
+  // Hashed while copied so the network body is read once and never held in memory.
   private def copyHashing(
       body: ZStream[Any, HttpError, Byte],
-      zip: os.Path,
+      channel: FileChannel,
   ): IO[HttpError | IOException, Sha256Digest] =
-    val digest  = MessageDigest.getInstance("SHA-256")
-    val options = Array[OpenOption](
-      StandardOpenOption.WRITE,
-      StandardOpenOption.TRUNCATE_EXISTING,
-      LinkOption.NOFOLLOW_LINKS,
-    )
-    ZIO.acquireReleaseWith(ZIO.attemptBlockingIO(Files.newOutputStream(zip.toNIO, options*)))(out =>
-      ZIO.attemptBlockingIO(out.close()).orDie,
-    ): out =>
-      body
-        .runForeachChunk(chunk =>
-          ZIO.attemptBlockingIO {
-            val bytes = chunk.toArray
-            digest.update(bytes)
-            out.write(bytes)
-          }: ZIO[Any, HttpError | IOException, Unit],
-        )
-        .as(Sha256Digest.fromBytes(digest.digest()))
+    val digest = MessageDigest.getInstance("SHA-256")
+    body
+      .runForeachChunk(chunk =>
+        ZIO.attemptBlockingIO {
+          val bytes = chunk.toArray
+          digest.update(bytes)
+          writeFully(channel, ByteBuffer.wrap(bytes))
+        }: ZIO[Any, HttpError | IOException, Unit],
+      )
+      .as(Sha256Digest.fromBytes(digest.digest()))
+
+  @tailrec
+  private def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit = if buffer.hasRemaining then
+    val wrote = channel.write(buffer)
+    if wrote <= 0 then throw IOException("zip channel write made no progress")
+    writeFully(channel, buffer)
 
   private def verify(actual: Sha256Digest, expected: Option[Sha256Digest]): IO[FamilyInstallError, Unit] =
     expected match

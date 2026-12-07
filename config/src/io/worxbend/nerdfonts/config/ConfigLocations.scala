@@ -41,7 +41,9 @@ object ConfigLocations:
   private def configHome(env: Environment): UIO[Option[os.Path]] =
     for
       xdg  <- absoluteXdgConfigHome(env)
-      home <- env.homeDirectory
+      // Discovery omits an unresolvable home (SPEC §4). A rejected `$HOME` is that omission, not a
+      // discovery failure; path expansion still reports `PathError.Invalid`.
+      home <- env.homeDirectory.orElseSucceed(None)
     yield xdg.orElse(home.map(_ / ".config"))
 
   // `$XDG_CONFIG_HOME` is honoured only when it is absolute; a relative or unset value is ignored and falls

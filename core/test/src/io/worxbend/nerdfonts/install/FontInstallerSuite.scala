@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
@@ -25,14 +26,14 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
-import scala.annotation.tailrec
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
+import zio.Chunk
 import zio.Scope
 import zio.Task
-import zio.UIO
 import zio.ZIO
+import zio.stream.ZStream
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestEnvironment
@@ -44,8 +45,6 @@ object FontInstallerSuite extends ZIOSpecDefault:
   private val hack        = family("Hack")
   private val manifestUrl = ReleaseUrls.github.checksums(ReleaseSelector.Latest)
   private val noManifest  = Response.status(404)
-
-  private val pollBudgetNanos: Long = 5_000_000_000L
 
   private def family(name: String): FamilyName =
     FamilyName.parse(name).getOrElse(throw AssertionError(s"unsafe $name"))
@@ -80,6 +79,15 @@ object FontInstallerSuite extends ZIOSpecDefault:
 
   private def tempZips(ws: os.Path): Seq[String] = os.list(ws / "tmp").map(_.last)
 
+  /** Replaces the single temp zip in `dir` with an archive that is not the download. */
+  private def replaceTempZip(dir: os.Path): Task[Unit] = ZIO.attemptBlockingIO {
+    val zips = os.list(dir).filter(_.last.endsWith(".zip"))
+    if zips.length != 1 then throw IOException(s"expected one temp zip in $dir, found ${zips.length}")
+    val zip  = zips.head
+    if !os.remove(zip) then throw IOException(s"could not unlink $zip")
+    os.write(zip, FontZips.deflated("Pwned.ttf" -> "pwned"))
+  }
+
   private def stagingDirs(root: os.Path): Seq[String] =
     if os.exists(root) then os.list(root).map(_.last).filter(_.startsWith(".")) else Seq.empty
 
@@ -88,17 +96,6 @@ object FontInstallerSuite extends ZIOSpecDefault:
   private def withWorkspace[A](test: os.Path => Task[A]): Task[A] = ZIO.acquireReleaseWith(
     ZIO.attemptBlockingIO(os.temp.dir(prefix = "font-installer")),
   )(dir => ZIO.attemptBlockingIO(os.remove.all(dir)).orDie)(test)
-
-  private def awaitCondition(what: String)(condition: => Boolean): UIO[Unit] =
-    ZIO.attemptBlocking(pollUntil(what, System.nanoTime() + pollBudgetNanos)(condition)).orDie
-
-  @tailrec
-  private def pollUntil(what: String, deadlineNanos: Long)(condition: => Boolean): Unit =
-    if condition then ()
-    else if System.nanoTime() > deadlineNanos then throw AssertionError(s"timed out waiting for $what")
-    else
-      Thread.sleep(10)
-      pollUntil(what, deadlineNanos)(condition)
 
   override def spec: Spec[TestEnvironment, Any] = suite("FontInstaller")(
     test("a dry run emits the plan and touches neither the network nor the disk"):
@@ -167,6 +164,36 @@ object FontInstallerSuite extends ZIOSpecDefault:
               ),
             )
           }
+      }
+    ,
+    test("installs the hashed archive when the temp zip path is replaced before extraction"):
+      withWorkspace { ws =>
+        val root   = ws / "fonts"
+        val canned = InMemoryHttpClient(routes(noManifest, "Hack"))
+        val http   = new HttpClient:
+          def get(
+              request: HttpRequest,
+              limit: ByteLimit,
+              overflow: io.worxbend.nerdfonts.http.Overflow = io.worxbend.nerdfonts.http.Overflow.Reject,
+          ): ZIO[Scope, HttpError, HttpResponse] = canned.get(request, limit, overflow).map { response =>
+            if request.url == downloadUrl("Hack") then
+              response.copy(body =
+                response.body ++ ZStream
+                  .fromZIO(replaceTempZip(ws / "tmp").orDie.as(Chunk.empty[Byte]))
+                  .flatMap(ZStream.fromChunk),
+              )
+            else response
+          }
+        installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+          eagerly(
+            assertTrue(
+              result == Right(()),
+              os.exists(root / "Hack" / "Hack.ttf") && os.read(root / "Hack" / "Hack.ttf") == "font",
+              !os.exists(root / "Hack" / "Pwned.ttf"),
+              tempZips(ws).isEmpty,
+            ),
+          )
+        }
       }
     ,
     test("an upper-case .TTF entry is extracted"):

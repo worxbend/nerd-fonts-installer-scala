@@ -446,10 +446,12 @@ one concern per function; scaladoc on public types explains why, not what.
   contains a hyphen (the only shape a pre-release suffix can take under the version regex already enforced in
   "Resolve version") and `--latest` otherwise, applied on both `gh release create` and `gh release edit` so a
   re-run cannot leave a release's flags stale.
-- **The temp zip's write and extraction re-opens use `NOFOLLOW_LINKS`.** `createTempZip` creates the file and
-  drops the handle; `copyHashing` and `ArchiveExtractor.open` both re-open it by path afterwards. In a shared,
-  non-sticky `$TMPDIR` that is a create→reopen symlink-clobber window and a verify→extract TOCTOU window; both
-  re-opens refuse to follow a symlink instead of silently writing through or extracting past a swapped file.
+- **Extraction reads the same channel that was written and hashed.** `createTempZip` creates the file and
+  drops the handle; the write reopen uses `NOFOLLOW_LINKS`, so a symlink planted in a shared, non-sticky
+  `$TMPDIR` before that open fails instead of being followed. The channel stays open through the digest
+  check, and `ArchiveExtractor` inflates that channel rather than opening the path again. Replacing the
+  name with another regular file between verify and extract therefore cannot change the bytes that are
+  installed; `NOFOLLOW_LINKS` on a later path open would not catch that replacement.
 - **`JdkProcessRunner.lookPath` never resolves a relative or empty `PATH` entry.** A leading/trailing `:` or a
   `.` on `PATH` would otherwise let a binary in the working directory shadow the real `fc-cache` or `stty`.
   `builder` passes the resolved absolute path as `command(0)` so `ProcessBuilder`'s own PATH search — which does

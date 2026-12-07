@@ -2,6 +2,8 @@ package io.worxbend.nerdfonts.environment
 
 import io.worxbend.nerdfonts.Diagnostics
 
+import java.nio.file.Path
+
 import scala.util.Try
 
 import zio.IO
@@ -17,8 +19,8 @@ import zio.ZIO
  * in parallel. Everything that needs the environment receives one of these instead.
  *
  * Every read is a `ZIO` effect, not because a variable lookup itself is slow, but because it is a read of
- * mutable process-wide state (an effect in the same sense a clock read is), and because `workingDirectory`'s
- * `os.pwd` is a genuine blocking syscall that must run on the blocking pool.
+ * mutable process-wide state (an effect in the same sense a clock read is), and because resolving the
+ * working directory is a blocking filesystem query that must run on the blocking pool.
  */
 trait Environment:
   /** The value of an environment variable, or `None` when it is not set. */
@@ -27,8 +29,11 @@ trait Environment:
   /** The value of a JVM system property, or `None` when it is not set (e.g. the `java.io.tmpdir` fallback). */
   def property(name: String): UIO[Option[String]]
 
-  /** The current user's home directory, or `None` when the process cannot determine one. */
-  def homeDirectory: UIO[Option[os.Path]]
+  /**
+   * The current user's home directory. `None` only when `$HOME` is unset or blank. A non-blank value the
+   * platform rejects fails with `PathError.Invalid`, so that cause is not reported as an undefined home.
+   */
+  def homeDirectory: IO[PathError, Option[os.Path]]
 
   /** The directory the process was started in; a failure means the working directory cannot be determined. */
   def workingDirectory: IO[EnvironmentError, os.Path]
@@ -46,16 +51,27 @@ object Environment:
 
     def property(name: String): UIO[Option[String]] = ZIO.succeed(sys.props.get(name))
 
-    def homeDirectory: UIO[Option[os.Path]] = variable("HOME").map(homeFrom)
+    def homeDirectory: IO[PathError, Option[os.Path]] =
+      variable("HOME").flatMap(raw => ZIO.fromEither(homeFrom(raw)))
 
-    def workingDirectory: IO[EnvironmentError, os.Path] = ZIO
-      .attemptBlockingIO(os.pwd)
-      .mapError(error => EnvironmentError.NoWorkingDirectory(Diagnostics.describe(error)))
+    def workingDirectory: IO[EnvironmentError, os.Path] = Environment.workingDirectoryFrom(Path.of("."))
 
-  // A pure projection of the `$HOME` rule, kept apart from `sys.env` so a test can drive both cases (set,
-  // blank or unset) without mutating global process state.
-  private[environment] def homeFrom(home: Option[String]): Option[os.Path] =
-    home.filter(_.nonEmpty).flatMap(raw => Try(os.Path(raw)).toOption)
+  // `toRealPath` throws `IOException` when the directory cannot be resolved. Success still returns
+  // `os.pwd`: os-lib captured that path at startup and it does not touch the filesystem. The path is a
+  // parameter so a test can fail resolution without unlinking the process working directory.
+  private[environment] def workingDirectoryFrom(directory: Path): IO[EnvironmentError, os.Path] = ZIO
+    .attemptBlockingIO(directory.toRealPath())
+    .mapError(error => EnvironmentError.NoWorkingDirectory(Diagnostics.describe(error)))
+    .as(os.pwd)
+
+  // A pure projection of the `$HOME` rule, kept apart from `sys.env` so a test can drive it without
+  // mutating global process state. `None` is only unset or blank; `os.Path` rejection keeps its cause.
+  private[environment] def homeFrom(home: Option[String]): Either[PathError, Option[os.Path]] =
+    home.filter(_.nonEmpty) match
+      case None      => Right(None)
+      case Some(raw) => Try(os.Path(raw)).toEither match
+          case Right(path) => Right(Some(path))
+          case Left(error) => Left(PathError.Invalid(raw, Diagnostics.describe(error)))
 
   /** A fixed environment, for tests and for any caller that needs expansion to be reproducible. */
   def fixed(
@@ -69,7 +85,7 @@ object Environment:
     new Environment:
       def variable(name: String): UIO[Option[String]]     = ZIO.succeed(variables.get(name))
       def property(name: String): UIO[Option[String]]     = ZIO.succeed(properties.get(name))
-      def homeDirectory: UIO[Option[os.Path]]             = ZIO.succeed(home)
+      def homeDirectory: IO[PathError, Option[os.Path]]   = ZIO.succeed(home)
       def workingDirectory: IO[EnvironmentError, os.Path] = ZIO.fromEither(working)
 
 /** Why the environment could not answer; the text is the platform's own wording, not a parity target. */

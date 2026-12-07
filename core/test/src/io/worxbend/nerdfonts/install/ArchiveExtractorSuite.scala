@@ -148,6 +148,25 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("a non-font entry past the font file cap fails the extract"):
+      withTempDir { dir =>
+        val limits = SizeLimits(fontFile = ByteLimit.bytes(8))
+        extract(
+          dir,
+          FontZips.deflated("README.md" -> "this readme is larger than the cap", "Ok.ttf" -> "font"),
+          limits,
+        ).map { case (_, out, result) =>
+          eagerly(
+            assertTrue(
+              result == Left(
+                ArchiveError.Entry("README.md", ArchiveEntryError.Oversize("README.md", ByteLimit.bytes(8))),
+              ),
+              os.list(out).isEmpty,
+            ),
+          )
+        }
+      }
+    ,
     test("an entry name carrying a raw escape sequence is neutralised in the rendered error"):
       withTempDir { dir =>
         val hostile = "Big\u001b[2J.ttf"
@@ -162,6 +181,27 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
                 rendered.contains("Big?[2J.ttf"),
               ),
             )
+        }
+      }
+    ,
+    test(
+      "a font entry whose name contains an escape and exceeds the file name limit is neutralised in the rendered error",
+    ):
+      withTempDir { dir =>
+        val hostile = s"A\u001b${"n" * 255}.ttf"
+        extract(dir, FontZips.deflated(hostile -> "font")).map { case (_, _, result) =>
+          val rendered = result.left.toOption.map(_.render).getOrElse("")
+          eagerly(
+            assertTrue(
+              result match
+                case Left(ArchiveError.Entry(_, _: ArchiveEntryError.Create)) => true
+                case _                                                        => false
+              ,
+              !rendered.contains('\u001b'),
+              rendered.contains("create font file"),
+              rendered.contains("A?"),
+            ),
+          )
         }
       }
     ,

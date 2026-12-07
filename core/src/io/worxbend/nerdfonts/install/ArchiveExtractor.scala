@@ -9,6 +9,8 @@ import io.worxbend.nerdfonts.http.Overflow
 
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.zip.ZipEntry
@@ -44,11 +46,28 @@ object ArchiveExtractor:
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
     ZIO.attemptBlockingIO(extractSync(zip, into, limits)).orDie.absolve
 
+  /** Inflates `source` from its current position. `zip` is only the path named in errors. */
+  private[install] def extract(
+      source: InputStream,
+      zip: os.Path,
+      into: os.Path,
+      limits: SizeLimits,
+  ): IO[ArchiveError, ExtractedCount] =
+    ZIO.attemptBlockingIO(extractOpened(ZipInputStream(source), zip, into, limits)).orDie.absolve
+
   private def extractSync(
       zip: os.Path,
       into: os.Path,
       limits: SizeLimits,
-  ): Either[ArchiveError, ExtractedCount] = open(zip).flatMap: entries =>
+  ): Either[ArchiveError, ExtractedCount] =
+    open(zip).flatMap(entries => extractOpened(entries, zip, into, limits))
+
+  private def extractOpened(
+      entries: ZipInputStream,
+      zip: os.Path,
+      into: os.Path,
+      limits: SizeLimits,
+  ): Either[ArchiveError, ExtractedCount] =
     Using.resource(entries)(stream => extractAll(Session(zip, into, limits, stream), Progress.start))
 
   /**
@@ -64,9 +83,8 @@ object ArchiveExtractor:
     try Right(block)
     catch case error: IllegalArgumentException => Left(error)
 
-  // `NOFOLLOW_LINKS`: the temp zip was already digest-verified by path before this re-open, so a symlink
-  // swapped into that name in the meantime (a shared, non-sticky `$TMPDIR`) must fail loudly rather than be
-  // followed into extracting an unverified file.
+  // Refuses a symlink at this path. It does not pin an inode from an earlier open; a verified download
+  // is inflated from the channel that was hashed, not from this path open.
   private def open(zip: os.Path): Either[ArchiveError, ZipInputStream] =
     attemptIO(ZipInputStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS))).left
       .map(error => ArchiveError.Open(zip, Diagnostics.describe(error)))
@@ -88,7 +106,7 @@ object ArchiveExtractor:
 
   private def handle(session: Session, entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
     val base = baseName(entry.getName)
-    if entry.isDirectory || !isFontFile(base) then Right(progress)
+    if entry.isDirectory || !isFontFile(base) then skipCapped(session, entry, progress)
     else
       for
         _       <- refuseDeclared(session, entry, declaredSize(entry), progress)
@@ -96,6 +114,29 @@ object ArchiveExtractor:
         next     = progress.add(written)
         _       <- refuseTotal(session, next.totalBytes)
       yield next
+
+  // The next `getNextEntry` inflates any unread tail via `closeEntry`, so a skipped member is drained
+  // under the same caps as a font.
+  private def skipCapped(
+      session: Session,
+      entry: ZipEntry,
+      progress: Progress,
+  ): Either[ArchiveError, Progress] =
+    for
+      _       <- refuseDeclared(session, entry, declaredSize(entry), progress)
+      drained <- drainCapped(session, entry.getName)
+      next     = progress.addBytes(drained)
+      _       <- refuseTotal(session, next.totalBytes)
+    yield next
+
+  private def drainCapped(session: Session, name: String): Either[ArchiveError, Long] =
+    val limit  = session.limits.fontFile
+    val capped = BoundedInputStream(session.entries, limit, Overflow.Reject)
+    attemptIO(capped.transferTo(OutputStream.nullOutputStream())) match
+      case Left(error)                           => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))
+      case Right(read) if limit.exceededBy(read) =>
+        Left(ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, limit)))
+      case Right(read)                           => Right(read)
 
   private def finished(zip: os.Path, progress: Progress): Either[ArchiveError, ExtractedCount] =
     if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
@@ -183,6 +224,8 @@ object ArchiveExtractor:
   final private case class Progress(extracted: Int, totalBytes: Long):
     def add(written: Long): Progress = Progress(extracted + 1, totalBytes + written)
 
+    def addBytes(bytes: Long): Progress = Progress(extracted, totalBytes + bytes)
+
   private object Progress:
     val start: Progress = Progress(0, 0L)
 
@@ -227,11 +270,15 @@ enum ArchiveEntryError:
   case Flush(target: os.Path, cause: String)
   case Finalize(target: os.Path, cause: String)
 
-  def render: String = this match
-    case InvalidName(entry, cause)  => s"invalid font file name ${TerminalSafe.sanitize(entry)}: $cause"
-    case Create(target, cause)      => s"create font file $target: $cause"
-    case Copy(entry, target, cause) => s"copy font file ${TerminalSafe.sanitize(entry)} to $target: $cause"
-    case Oversize(entry, limit)     =>
-      s"font file ${TerminalSafe.sanitize(entry)} exceeds ${limit.render} byte limit"
-    case Flush(target, cause)       => s"flush font file $target: $cause"
-    case Finalize(target, cause)    => s"finalize font file $target: $cause"
+  // The target's last segment is the raw entry base name, and `cause` repeats that path. Sanitise both
+  // before concatenation: `Cli` prints `failure.render` with no second pass.
+  def render: String =
+    def sanitized(value: String): String = TerminalSafe.sanitize(value)
+    this match
+      case InvalidName(entry, cause)  => s"invalid font file name ${sanitized(entry)}: ${sanitized(cause)}"
+      case Create(target, cause)      => s"create font file ${sanitized(target.toString)}: ${sanitized(cause)}"
+      case Copy(entry, target, cause) =>
+        s"copy font file ${sanitized(entry)} to ${sanitized(target.toString)}: ${sanitized(cause)}"
+      case Oversize(entry, limit)     => s"font file ${sanitized(entry)} exceeds ${limit.render} byte limit"
+      case Flush(target, cause)       => s"flush font file ${sanitized(target.toString)}: ${sanitized(cause)}"
+      case Finalize(target, cause)    => s"finalize font file ${sanitized(target.toString)}: ${sanitized(cause)}"

@@ -1,5 +1,11 @@
 package io.worxbend.nerdfonts.environment
 
+import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.discard
+
+import scala.util.Try
+
+import zio.ZIO
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -31,6 +37,18 @@ object EnvironmentSuite extends ZIOSpecDefault:
     test("the system environment reports the process working directory"):
       Environment.System.workingDirectory.either.map(working => assertTrue(working == Right(os.pwd)))
     ,
+    test("an unresolvable working directory reports the platform cause"):
+      for
+        missing  <- ZIO.attemptBlockingIO {
+                      val created = os.temp.dir(prefix = "missing-cwd")
+                      os.remove(created).discard
+                      created
+                    }
+        resolved <- Environment.workingDirectoryFrom(missing.toNIO).either
+      yield assertTrue(
+        resolved == Left(EnvironmentError.NoWorkingDirectory("no such file or directory")),
+      )
+    ,
     test("the system environment resolves an absolute home directory"):
       Environment.System.homeDirectory.map(home => assertTrue(home.exists(_.toString.startsWith("/"))))
     ,
@@ -43,13 +61,21 @@ object EnvironmentSuite extends ZIOSpecDefault:
         .map(value => assertTrue(value == sys.props.get("java.io.tmpdir")))
     ,
     test("$HOME unset means no home, with no fallback to the JVM's user.home"):
-      assertTrue(Environment.homeFrom(None) == None)
+      assertTrue(Environment.homeFrom(None) == Right(None))
     ,
     test("a blank $HOME means no home"):
-      assertTrue(Environment.homeFrom(Some("")) == None)
+      assertTrue(Environment.homeFrom(Some("")) == Right(None))
     ,
     test("a non-blank $HOME resolves to that path"):
-      assertTrue(Environment.homeFrom(Some("/home/nerd")) == Some(os.Path("/home/nerd")))
+      assertTrue(Environment.homeFrom(Some("/home/nerd")) == Right(Some(os.Path("/home/nerd"))))
+    ,
+    test("a non-blank $HOME the platform rejects is Invalid rather than no home"):
+      val raw   = "relative-home"
+      val cause = Try(os.Path(raw)).fold(Diagnostics.describe, _ => "accepted")
+      assertTrue(
+        cause != "accepted",
+        Environment.homeFrom(Some(raw)) == Left(PathError.Invalid(raw, cause)),
+      )
     ,
     test("an environment error renders its cause"):
       assertTrue(EnvironmentError.NoWorkingDirectory("boom").render == "boom"),

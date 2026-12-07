@@ -1,10 +1,10 @@
 package io.worxbend.nerdfonts.process
 
+import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.environment.Environment
 
 import java.nio.file.attribute.PosixFilePermission
 
-import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
@@ -23,6 +23,11 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
   private def withTempDir(use: os.Path => UIO[TestResult]): UIO[TestResult] = ZIO.acquireReleaseWith(
     ZIO.attemptBlocking(os.temp.dir(prefix = "process-runner")).orDie,
   )(dir => ZIO.attemptBlocking(os.remove.all(dir)).orDie)(use)
+
+  private def writeExecutable(path: os.Path, script: String): UIO[Unit] = ZIO.attemptBlocking {
+    os.write(path, script)
+    os.perms.set(path, Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE).asJava)
+  }.orDie
 
   def spec = suite("JdkProcessRunner")(
     test("captures stdout as UTF-8 when asked"):
@@ -85,14 +90,8 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         val tool  = dir / "mytool"
         val plain = dir / "notes"
         for
-          _          <- ZIO.attemptBlocking(os.write(tool, "#!/bin/sh\n")).orDie
+          _          <- writeExecutable(tool, "#!/bin/sh\n")
           _          <- ZIO.attemptBlocking(os.write(plain, "text")).orDie
-          _          <- ZIO
-                          .attemptBlocking(
-                            os.perms
-                              .set(tool, Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE).asJava),
-                          )
-                          .orDie
           env         = Environment.fixed(variables = Map("PATH" -> dir.toString))
           foundTool  <- JdkProcessRunner(env).lookPath("mytool")
           foundNotes <- JdkProcessRunner(env).lookPath("notes")
@@ -102,13 +101,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
       withTempDir: dir =>
         val tool = dir / "direct"
         for
-          _           <- ZIO.attemptBlocking(os.write(tool, "#!/bin/sh\n")).orDie
-          _           <- ZIO
-                           .attemptBlocking(
-                             os.perms
-                               .set(tool, Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE).asJava),
-                           )
-                           .orDie
+          _           <- writeExecutable(tool, "#!/bin/sh\n")
           env          = Environment.fixed(variables = Map.empty)
           foundDirect <- JdkProcessRunner(env).lookPath(tool.toString)
           foundAbsent <- JdkProcessRunner(env).lookPath((dir / "absent").toString)
@@ -127,16 +120,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
       withTempDir: dir =>
         val impostor = dir / "fc-cache"
         for
-          _      <- ZIO.attemptBlocking(os.write(impostor, "#!/bin/sh\necho pwned\n")).orDie
-          _      <- ZIO
-                      .attemptBlocking(
-                        os.perms
-                          .set(
-                            impostor,
-                            Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE).asJava,
-                          ),
-                      )
-                      .orDie
+          _      <- writeExecutable(impostor, "#!/bin/sh\necho pwned\n")
           env     = Environment.fixed(variables = Map("PATH" -> ":/nonexistent"), workingDirectory = Right(dir))
           found  <- JdkProcessRunner(env).lookPath("fc-cache")
           result <- JdkProcessRunner(env).run(ProcessSpec(Vector("fc-cache"))).either
@@ -172,16 +156,3 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
       handle.info().command().toScala.exists(_.contains(commandHint)) ||
         handle.info().commandLine().toScala.exists(_.contains(commandHint)),
     )
-
-  private val pollBudgetNanos: Long = 5_000_000_000L
-
-  private def awaitCondition(what: String)(condition: => Boolean): UIO[Unit] =
-    ZIO.attemptBlocking(pollUntil(what, System.nanoTime() + pollBudgetNanos)(condition)).orDie
-
-  @tailrec
-  private def pollUntil(what: String, deadlineNanos: Long)(condition: => Boolean): Unit =
-    if condition then ()
-    else if System.nanoTime() > deadlineNanos then throw AssertionError(s"timed out waiting for $what")
-    else
-      Thread.sleep(10)
-      pollUntil(what, deadlineNanos)(condition)
