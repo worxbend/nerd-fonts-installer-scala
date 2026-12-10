@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicLong
 final class BoundedInputStream(underlying: InputStream, limit: ByteLimit, overflow: Overflow)
     extends InputStream:
   private val cap: Long = overflow match
-    case Overflow.Reject   => limit.value + 1
+    // Saturate: `Long.MaxValue + 1` would wrap negative and make every read report EOF.
+    case Overflow.Reject   => if limit.value == Long.MaxValue then Long.MaxValue else limit.value + 1
     case Overflow.Truncate => limit.value
 
   private val count = AtomicLong(0L)

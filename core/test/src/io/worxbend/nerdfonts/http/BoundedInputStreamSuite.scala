@@ -28,6 +28,18 @@ object BoundedInputStreamSuite extends ZIOSpecDefault:
         !stream.exceeded,
       )
     ,
+    test("reject mode with the largest limit reads the whole stream instead of overflowing the cap"):
+      val stream = BoundedInputStream(
+        ByteArrayInputStream("0123456789".getBytes),
+        ByteLimit.bytes(Long.MaxValue),
+        Overflow.Reject,
+      )
+      assertTrue(
+        String(stream.readAllBytes()) == "0123456789",
+        stream.bytesRead == 10L,
+        !stream.exceeded,
+      )
+    ,
     test("truncate mode ends the stream at the limit and never flags"):
       val stream = bounded("abcdefgh", Overflow.Truncate)
       assertTrue(
