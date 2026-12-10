@@ -64,7 +64,7 @@ object Application:
   ): UIO[Either[AppFailure, AppOutcome]] = Ref
     .make(InterruptPhase.BeforeInstall)
     .flatMap: phase =>
-      restore(program(options, deps, out, err, phase)).foldCauseZIO(
+      restore(program(options, RunContext(deps, out, err, phase))).foldCauseZIO(
         cause =>
           // A typed failure is preferred over the interrupt, and the order matters. `Cause#isInterrupted`
           // is true if *any* node in the tree is an interrupt, and `ZIO.foreachPar` interrupts the
@@ -82,16 +82,9 @@ object Application:
         outcome => ZIO.succeed(Right(outcome)),
       )
 
-  private def program(
-      options: CliOptions,
-      deps: AppDependencies,
-      out: PrintWriter,
-      err: PrintWriter,
-      phase: Ref[InterruptPhase],
-  ): IO[AppFailure, AppOutcome] = options.mode match
-    case CliMode.FontNames => printFontNames(options, deps, out)
-    case CliMode.Install   =>
-      resolveConfig(options, deps, err).flatMap(install(_, options.dryRun, deps, out, err, phase))
+  private def program(options: CliOptions, ctx: RunContext): IO[AppFailure, AppOutcome] = options.mode match
+    case CliMode.FontNames => printFontNames(options, ctx.deps, ctx.out)
+    case CliMode.Install   => resolveConfig(options, ctx.deps, ctx.err).flatMap(install(_, options.dryRun, ctx))
 
   private[cli] def printFontNames(
       options: CliOptions,
@@ -143,7 +136,7 @@ object Application:
   private def explicitPath(options: CliOptions, env: Environment): UIO[Option[String]] =
     options.explicitConfig match
       case some @ Some(_) => ZIO.succeed(some)
-      case None           => env.variable(ConfigLocations.configVariable).map(_.map(_.trim).filter(_.nonEmpty))
+      case None           => EnvironmentValues.nonBlankVariable(env, ConfigLocations.configVariable)
 
   private def loadExplicit(raw: String, deps: AppDependencies): IO[AppFailure, InstallConfig] =
     resolvePath(raw, deps.environment).flatMap(deps.loadConfig).mapError(AppFailure.Config(_, raw))
@@ -170,21 +163,29 @@ object Application:
   private[cli] def install(
       config: InstallConfig,
       dryRun: DryRun,
-      deps: AppDependencies,
-      out: PrintWriter,
-      err: PrintWriter,
-      phase: Ref[InterruptPhase],
+      ctx: RunContext,
   ): IO[AppFailure, AppOutcome] =
     for
-      root   <- deps.expandDestination(config.destination).mapError(AppFailure.Destination(_))
+      root   <- ctx.deps.expandDestination(config.destination).mapError(AppFailure.Destination(_))
       request = InstallRequest(config.selector, root, config.families, config.refreshFontCache, dryRun)
       // From here on a SIGINT is reported under the `install fonts: ` prefix; the phase flip is what
       // `Application.run` reads to add the prefix. Destination expansion above is instantaneous and still
       // counts as "before install", so only the engine call itself is treated as the install phase.
-      _      <- phase.set(InterruptPhase.Install)
-      _      <- deps
-                  .installFonts(request, ConsoleEventRenderer(out, err, deps.colours))
+      _      <- ctx.phase.set(InterruptPhase.Install)
+      _      <- ctx.deps
+                  .installFonts(request, ConsoleEventRenderer(ctx.out, ctx.err, ctx.deps.colours))
                   .mapError(AppFailure.Install(_))
     yield dryRun match
       case DryRun.Enabled  => AppOutcome.DryRunPrinted
       case DryRun.Disabled => AppOutcome.Installed
+
+/**
+ * What one application run threads through its steps: the seams, both output streams, and the phase an
+ * interrupt is reported under. Built once per run, after the phase `Ref` exists.
+ */
+final private[cli] case class RunContext(
+    deps: AppDependencies,
+    out: PrintWriter,
+    err: PrintWriter,
+    phase: Ref[InterruptPhase],
+)

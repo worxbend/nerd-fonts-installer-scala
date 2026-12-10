@@ -83,7 +83,6 @@ object AppDependencies:
         expandDestination = PathExpander.expand(_, env),
       )
 
-  private def releaseUrls(env: Environment): UIO[ReleaseUrls] = env
-    .variable(baseUrlVariable)
-    .map(_.map(_.trim).filter(_.nonEmpty))
+  private def releaseUrls(env: Environment): UIO[ReleaseUrls] = EnvironmentValues
+    .nonBlankVariable(env, baseUrlVariable)
     .map(_.fold(ReleaseUrls.github)(base => ReleaseUrls(Url(base))))
