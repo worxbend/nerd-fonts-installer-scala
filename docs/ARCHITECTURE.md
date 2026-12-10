@@ -53,11 +53,11 @@ the only thing that decides which host a run downloads from.
 | Dry run | `FontInstaller.describe` | `WouldInstall` per planned family, then `WouldRefreshCache(root)`; no port is touched |
 | Root | `FontInstaller.createRoot` | `os.makeDir.all(root)`; failure is `InstallError.Destination` and nothing else runs |
 | Manifest | `FontInstaller.fetchDigests` | `getString(urls.checksums(selector), limits.manifest, Overflow.Truncate)` under `.timeoutFail(30 s)`; any failure is the `ChecksumManifestUnavailable` warning and an empty map |
-| Fan-out | `FontInstaller.runFanOut` | `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`; a run-scoped `Semaphore.make(1)` guards every `sink.emit`. The first family to fail short-circuits `foreachPar`, which interrupts the in-flight fibers |
-| Family | `FontInstaller.installFamilyNow` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip and staging dir are removed via `.ensuring`; `.timeoutFail(TimedOut)(familyDeadline)` wraps only the download-through-swap step, *inside* the temp zip's `.ensuring`, not the whole family body — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
+| Fan-out | `FontInstaller.installAll` | `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`; a run-scoped `Semaphore.make(1)` guards every `sink.emit`. The first family to fail short-circuits `foreachPar`, which interrupts the in-flight fibers |
+| Family | `FontInstaller.installFamily` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip and staging dir are removed via `acquireReleaseWith`; `.timeoutFail(TimedOut)(familyDeadline)` wraps only the download-through-swap step, *inside* the temp zip's `acquireReleaseWith`, not the whole family body — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
 | Font cache | `FontInstaller.refreshCache` | `refresher.availability` decides between the `FontCacheUnavailable` warning and `RefreshingFontCache` → `refresh(root)` → `FontCacheRefreshed`; `FcCacheRefresher` runs `fc-cache -f <root>` with every stream inherited |
 | Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries |
-| Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `.ensuring` finalizers and after a swap's commit point; swallows non-fatal exceptions only, so an interrupt still propagates |
+| Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `acquireReleaseWith` finalizers and after a swap's commit point, outside its uninterruptible region; swallows non-fatal exceptions only, so an interrupt still propagates |
 
 Deadlines and concurrency constants live on the `FontInstaller` companion: `maxConcurrentInstalls = 4`,
 `defaultFamilyDeadline = 10 minutes`, `defaultManifestTimeout = 30 seconds`, temp zip name
@@ -167,7 +167,8 @@ developer's own config and installs from it.
    response `Scope` and every `.ensuring`/`acquireRelease` finalizer, so a half-written staging directory or
    partial download is always removed. `JdkProcessRunner` forcibly destroys a still-running child and waits,
    bounded, for it to be reaped before the interrupt propagates: a captured-stdout read is a classic pipe read
-   that ignores interruption, so its destroy-and-EOF cleanup runs as a finalizer.
+   that ignores interruption, so its destroy-and-EOF cleanup runs as a finalizer, registered through
+   `acquireReleaseWith` atomically with a successful `start`.
 6. **No shell, ever.** `ProcessSpec.command` is an argv vector handed to `ProcessBuilder`; `Inherit` streams map
    to `Redirect.INHERIT` so `fc-cache` shares the real terminal.
 7. **Nothing below the composition root reads `sys.env` / `sys.props`.** `Environment.System` is the only
@@ -190,7 +191,9 @@ developer's own config and installs from it.
 12. **Installs are staged, then renamed.** A family is extracted into `<root>/.<Family>-<random>` and becomes
     live only through `DirectorySwap.replace`: remove a stale `<target>.old`, rename the existing target to
     `.old`, rename the staging directory into place. The second rename is the commit point: before it a
-    failure restores the previous fonts, after it a cleanup failure is never reported. An existing
+    failure restores the previous fonts (a failed rollback is appended to the `MoveInto` cause), after it a
+    cleanup failure is never reported. Only the two renames are masked from interruption; the `.old` delete
+    runs after the mask, so an interrupt there leaves a `.old` that the next run removes. An existing
     `<root>/<Family>` is therefore untouched by a failed download, a checksum mismatch, a bad archive, a
     deadline or an interrupt.
 13. **Per-family paths are disjoint, which is what makes the fan-out safe.** `<root>/<Family>`, its staging

@@ -72,9 +72,8 @@ final class FontInstaller(
       case RefreshFontCache.Enabled  => ZIO.succeed(sink.emit(InstallEvent.WouldRefreshCache(request.root)))
       case RefreshFontCache.Disabled => ZIO.unit)
 
-  // One semaphore per run serialises every `sink.emit`, replacing the Ox `Actor` that used to give the same
-  // guarantee: `InstallEventSink` promises one caller at a time, and the family fan-out below is the only
-  // place several fibers could call it at once.
+  // One semaphore per run serialises every `sink.emit`; the family fan-out is the only place several fibers
+  // could emit at once.
   private def execute(
       plan: InstallPlan,
       request: InstallRequest,
@@ -114,13 +113,6 @@ final class FontInstaller(
       root: os.Path,
       digests: Map[FamilyName, Sha256Digest],
       emit: InstallEvent => UIO[Unit],
-  ): IO[InstallError, Unit] = runFanOut(plan, root, digests, emit)
-
-  private def runFanOut(
-      plan: InstallPlan,
-      root: os.Path,
-      digests: Map[FamilyName, Sha256Digest],
-      emit: InstallEvent => UIO[Unit],
   ): IO[InstallError, Unit] = ZIO
     .foreachPar(plan.families)(family =>
       installFamily(family, root, digests.get(family.name), emit)
@@ -132,28 +124,11 @@ final class FontInstaller(
   private def parallelism(plan: InstallPlan): Int =
     math.max(1, math.min(FontInstaller.maxConcurrentInstalls, plan.families.size))
 
-  // The deadline wraps `fetchAndStage` from *inside* `withTempZip`'s `use`, not the whole family install: ZIO's
-  // `timeoutFail` is built on `raceFibersWith`, which forks the guarded effect onto its own child fiber and
-  // waits on it via a plain (non-cancellable) `ZIO.async`. When that composite is itself externally
-  // interrupted — as a failing sibling family does via `foreachPar` — the *outer* fiber's own suspension in
-  // that `async` is abandoned early, before the forked child (here, the family's download-and-extract) has
-  // actually finished unwinding. If `withTempZip`'s `.onExit` cleanup were *inside* the timeout (wrapping
-  // `installFamilyNow` as a whole, as an initial pass at this migration had it), that early abandonment would
-  // let the temp zip's removal race the reported failure, occasionally losing: the fiber reporting to
-  // `foreachPar` would return before its own finalizer ran. Keeping `withTempZip` (and `withStaging`, one
-  // level deeper, which never touches a stream so never hits this) *outside* `timeoutFail` means the fiber
-  // `foreachPar` actually interrupts is the one still directly running the cleanup, not a detached child of
-  // the race — so `Fiber#interrupt`'s wait covers it correctly. Confirmed with a standalone repro of
-  // `ZStream.fromInputStreamZIO` interrupted underneath `timeoutFail` inside `foreachPar` before settling on
-  // this shape.
+  // `withTempZip` (an `acquireReleaseWith`) must stay outside `timeoutFail`. `timeoutFail` races the guarded
+  // effect on a forked child fiber, so an external interrupt from `foreachPar` can return before a stream-side
+  // finalizer inside the timeout has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and
+  // stream interruption.
   private def installFamily(
-      planned: PlannedFamily,
-      root: os.Path,
-      expected: Option[Sha256Digest],
-      emit: InstallEvent => UIO[Unit],
-  ): IO[FamilyInstallError, Unit] = installFamilyNow(planned, root, expected, emit)
-
-  private def installFamilyNow(
       planned: PlannedFamily,
       root: os.Path,
       expected: Option[Sha256Digest],
@@ -242,17 +217,19 @@ final class FontInstaller(
   private def copyHashing(
       body: ZStream[Any, HttpError, Byte],
       channel: FileChannel,
-  ): IO[HttpError | IOException, Sha256Digest] =
-    val digest = MessageDigest.getInstance("SHA-256")
-    body
-      .runForeachChunk(chunk =>
-        ZIO.attemptBlockingIO {
-          val bytes = chunk.toArray
-          digest.update(bytes)
-          writeFully(channel, ByteBuffer.wrap(bytes))
-        }: ZIO[Any, HttpError | IOException, Unit],
-      )
-      .as(Sha256Digest.fromBytes(digest.digest()))
+  ): IO[HttpError | IOException, Sha256Digest] = ZIO
+    .succeed(MessageDigest.getInstance("SHA-256"))
+    .flatMap(digest =>
+      body
+        .runForeachChunk(chunk =>
+          ZIO.attemptBlockingIO:
+            val bytes = chunk.toArray
+            digest.update(bytes)
+            writeFully(channel, ByteBuffer.wrap(bytes))
+          : ZIO[Any, HttpError | IOException, Unit],
+        )
+        .as(Sha256Digest.fromBytes(digest.digest())),
+    )
 
   @tailrec
   private def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit = if buffer.hasRemaining then

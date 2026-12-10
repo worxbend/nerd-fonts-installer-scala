@@ -2,6 +2,8 @@ package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Diagnostics
 
+import java.io.IOException
+
 import zio.IO
 import zio.UIO
 import zio.ZIO
@@ -14,10 +16,8 @@ import zio.ZIO
  * previous fonts are restored on failure, after it a cleanup failure is never reported, because the new fonts
  * are already live and a leftover `.old` is harmless (the next run removes it first).
  *
- * Every filesystem call runs through `ZIO.attemptBlockingIO` on the blocking pool; only `IOException` is
- * turned into a `SwapError`, so a defect (a bug, not a filesystem condition) still crashes the fiber instead
- * of being reported as a swap failure — matching the direct-style code, which let anything besides the
- * explicitly caught `IOException` propagate uncaught.
+ * Every filesystem call runs through `ZIO.attemptBlockingIO` on the blocking pool. Only an `IOException`
+ * becomes a `SwapError`; anything else is a defect and crashes the fiber.
  */
 object DirectorySwap:
   private val backupSuffix = ".old"
@@ -27,13 +27,16 @@ object DirectorySwap:
     for
       _ <- removeStale(backup)
       // `moveAside` and `commit` must not be separated by an interruption checkpoint. Between them the
-      // user's existing fonts live only at `<target>.old`, and the caller's `ensuring` finalizers delete
-      // the staging directory on the way out, so an interrupt landing in that window would leave no
-      // `<target>` at all -- and the next run's `removeStale` would then delete the backup. Both steps are
-      // bounded `rename(2)` calls, so making them uninterruptible does not create an unbounded region.
+      // user's existing fonts live only at `<target>.old`, and the caller's `acquireReleaseWith` finalizers
+      // delete the staging directory on the way out, so an interrupt landing in that window would leave no
+      // `<target>` at all -- and the next run's `removeStale` would then delete the backup. The masked region
+      // holds only bounded `rename(2)` calls, so it never becomes an unbounded uninterruptible region.
       // The trigger is not only SIGINT: a failing sibling family and the per-family deadline both
       // interrupt this fiber at exactly these checkpoints.
       _ <- ZIO.uninterruptible(moveAside(target, backup).flatMap(commit(staging, target, backup, _)))
+      // After the commit point. The recursive delete is unbounded, so it stays interruptible; an interrupt
+      // here leaves only a `.old`, which the next run's `removeStale` clears.
+      _ <- Cleanup.removeTree(backup)
     yield ()
 
   private def backupOf(target: os.Path): os.Path = target / os.up / s"${target.last}$backupSuffix"
@@ -60,16 +63,25 @@ object DirectorySwap:
       previous: Previous,
   ): IO[SwapError, Unit] = ZIO
     .attemptBlockingIO(os.move(staging, target, atomicMove = true))
-    .foldZIO(
-      error =>
-        restore(previous, backup, target) *> ZIO
-          .fail(SwapError.MoveInto(staging, target, Diagnostics.describe(error))),
-      _ => Cleanup.removeTree(backup),
+    .catchAll(error =>
+      restore(previous, backup, target).flatMap(restoreFailure =>
+        ZIO.fail(SwapError.MoveInto(staging, target, moveIntoCause(error, backup, restoreFailure))),
+      ),
     )
 
-  private def restore(previous: Previous, backup: os.Path, target: os.Path): UIO[Unit] = previous match
-    case Previous.MovedAside => ZIO.attemptBlockingIO(os.move(backup, target, atomicMove = true)).ignore
-    case Previous.Absent     => ZIO.unit
+  private def moveIntoCause(error: IOException, backup: os.Path, restoreFailure: Option[String]): String =
+    val cause = Diagnostics.describe(error)
+    restoreFailure.fold(cause)(restoreCause =>
+      s"$cause; restore previous fonts from $backup failed: $restoreCause",
+    )
+
+  /** Puts the previous install back; `Some(cause)` when that rollback rename itself failed. */
+  private def restore(previous: Previous, backup: os.Path, target: os.Path): UIO[Option[String]] =
+    previous match
+      case Previous.MovedAside => ZIO
+          .attemptBlockingIO(os.move(backup, target, atomicMove = true))
+          .fold(error => Some(Diagnostics.describe(error)), _ => None)
+      case Previous.Absent     => ZIO.none
 
   /** Whether a previous install was moved to the backup, which decides if a failed commit has anything to restore. */
   private enum Previous:
