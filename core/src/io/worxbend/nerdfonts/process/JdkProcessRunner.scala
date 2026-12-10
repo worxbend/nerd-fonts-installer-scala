@@ -31,7 +31,8 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     else
       lookPath(spec.program).flatMap:
         case None           => ZIO.fail(ProcessError.NotFound(spec.program))
-        case Some(resolved) => start(spec, resolved).flatMap(await(_, spec.stdout))
+        case Some(resolved) =>
+          ZIO.acquireReleaseWith(start(spec, resolved))(destroyAndReap)(await(_, spec.stdout))
 
   def lookPath(name: String): UIO[Option[os.Path]] =
     if name.contains('/') then resolveDirect(name).flatMap(filterExecutable)
@@ -75,13 +76,13 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // `Thread.interrupt()` unblocks it with an `InterruptedException`, so `attemptBlockingInterrupt` (which
   // calls that on fiber interruption, unlike plain `attemptBlockingIO`) is what makes this call return
   // promptly instead of riding out the child's remaining lifetime. The interruption itself still completes
-  // once `destroyAndReap` below has run.
+  // once `destroyAndReap` below has run: `run` registers it through `acquireReleaseWith`, atomically with a
+  // successful start, so no interrupt can land between the child starting and its finalizer existing.
   private def await(process: Process, stdout: Stdout): IO[ProcessError, ProcessResult] =
     drain(process, stdout)
       .flatMap(captured =>
         ZIO.attemptBlockingInterrupt(ExitStatus.of(process.waitFor())).orDie.map(ProcessResult(_, captured)),
       )
-      .ensuring(destroyAndReap(process))
 
   private def drain(process: Process, stdout: Stdout): UIO[String] = stdout match
     case Stdout.Capture =>

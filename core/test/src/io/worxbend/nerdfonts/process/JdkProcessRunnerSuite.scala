@@ -131,10 +131,23 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
     ):
       // `sleep` never writes to or closes stdout until it exits, so `readAllBytes` blocks in exactly the
       // non-interruptible pipe read the fix targets, until the process is destroyed and the pipe is EOFed.
-      runInterruptedAndAssertReaped(ProcessSpec(Vector("sleep", "30"), stdout = Stdout.Capture), "sleep")
+      runInterruptedAndAssertReaped(
+        ProcessSpec(Vector("sleep", "31"), stdout = Stdout.Capture),
+        "sleep 31",
+      )
     ,
     test("interrupting a waitFor on a long-running inherited-stream child destroys and reaps it"):
-      runInterruptedAndAssertReaped(ProcessSpec(Vector("sleep", "30")), "sleep"),
+      runInterruptedAndAssertReaped(ProcessSpec(Vector("sleep", "32")), "sleep 32")
+    ,
+    test("interrupting right after the fork never leaves a started child behind"):
+      // The interrupt lands anywhere from before the PATH lookup to just after `start`; the child must be
+      // reaped whichever it is, so no `sleep 33` may outlive the interrupt (it would otherwise run for 33s).
+      ZIO
+        .foreachDiscard(1 to 10)(_ =>
+          runner.run(ProcessSpec(Vector("sleep", "33"))).fork.flatMap(_.interrupt),
+        )
+        .zipRight(awaitCondition("sleep 33 to be reaped")(!hasDescendant("sleep 33")))
+        .as(assertTrue(!hasDescendant("sleep 33"))),
   )
 
   // The fiber is interrupted (ZIO's fiber-level analogue of `Thread.interrupt()` on the raw thread the old
@@ -152,7 +165,4 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
   private def hasDescendant(commandHint: String): Boolean = java.lang.ProcessHandle
     .current()
     .descendants()
-    .anyMatch(handle =>
-      handle.info().command().toScala.exists(_.contains(commandHint)) ||
-        handle.info().commandLine().toScala.exists(_.contains(commandHint)),
-    )
+    .anyMatch(handle => handle.info().commandLine().toScala.exists(_.contains(commandHint)))
