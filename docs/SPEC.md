@@ -37,7 +37,7 @@ Command surface and output contracts:
 | Concern | Choice |
 | --- | --- |
 | Language / build | Scala 3.10.0, Mill 1.3.0 (`./mill`). JVM toolchain GraalVM Community 25 Innovation 4 (JDK 25.0.4.1.1) fetched by Mill (`jvmVersion` on every module, so `app.nativeImage` finds `native-image` without `GRAALVM_HOME`). Bytecode/API target = the toolchain (25): nothing ships as a JVM jar, so JDK 22+ APIs such as `Console.isTerminal` are available |
-| Effects / concurrency | ZIO 2.1.26 throughout — `ZIO`/`IO` effects, `Scope` for resource safety, `ZIO.foreachPar`/`.withParallelism` for the fan-out, `.timeoutFail` for deadlines, `.ensuring`/`ZIO.acquireRelease` for cleanup, `Semaphore` to serialise the event sink. No Ox, no Futures |
+| Effects / concurrency | ZIO 2.1.26 throughout — `ZIO`/`IO` effects, `Scope` for resource safety, `ZIO.foreachPar`/`.withParallelism` for the fan-out, `.timeoutFail` for deadlines, `ZIO.acquireReleaseWith` for cleanup, `Semaphore` to serialise the event sink. No Ox, no Futures |
 | Entry point | `ZIOAppDefault` (`app.Main`); the whole program is one `ZIO` value the runtime executes |
 | CLI parsing | A hand-rolled parser (§7). **Not** picocli, **not** zio-cli — §7 records why zio-cli was rejected |
 | Config decoding | zio-config 4.1.0 (`zio-config-yaml`, `zio-config-typesafe`, `zio-config-magnolia`). YAML through the YAML provider; JSON and HOCON both through Typesafe Config (HOCON is a superset of JSON). Formats: JSON, YAML, HOCON only (§4) |
@@ -87,8 +87,8 @@ Root package: `io.worxbend.nerdfonts`. Packages are named after concepts.
 | `io.worxbend.nerdfonts.releases` | `Release(name: String, tag: ReleaseTag, families: Vector[String])`, `ReleaseCatalogue` port (`def releases(): IO[ReleaseError, Vector[Release]]`), `GitHubReleaseCatalogue` adapter (paginated GitHub API client; each page fetched through `HttpClient.getString` with an 8 MiB cap, decoded by `ReleasePageDecoder` with zio-json, the whole page fetch wrapped in `.timeoutFail(ReleaseError.Http(Transport("timed out …")))(30.seconds)`), `ReleaseError` ADT (`NoReleases`, `NotFound(tag)`, `Http(HttpError)`, `Decode(message)`), `ReleaseSelection.select(releases, selector)`, `ReleaseUrls` (`download(selector, family): DownloadUrl`, `checksums(selector): Url`, path segments percent-escaped), `Url`/`DownloadUrl` opaque types, `Sha256Digest` opaque type (lowercase 64-hex; `parse`, `fromBytes`), `ChecksumManifest.parse(text): Map[FamilyName, Sha256Digest]` |
 | `io.worxbend.nerdfonts.http` | `HttpClient` port — one streaming GET, so a body is never materialised by the port: `def get(request: HttpRequest, limit: ByteLimit, overflow: Overflow = Overflow.Reject): ZIO[Scope, HttpError, HttpResponse]`, where `HttpResponse(body: ZStream[Any, HttpError, Byte])`. The `Scope` bounds the underlying connection's lifetime; callers wrap the whole read in `ZIO.scoped`. `ResponseDelivery` is the one place the response discipline lives (invariant 2): a non-2xx status → `HttpError.Status(code)` and an oversize `Content-Length` → `HttpError.TooLarge(limit, Some(declared))` are refused before a caller ever sees a body; `cappedBody` caps the stream at `limit` — `ZStream#take(limit.value)` for `Overflow.Truncate` (used only for the checksum manifest, §6.7), and a running total threaded through `chunks.mapAccumZIO` that fails with `HttpError.TooLarge(limit, None)` the moment a chunk would push past `limit` for `Overflow.Reject` (chunk-at-a-time, never per byte, so hashing a 768 MiB archive is not dominated by the cap). The production adapter and the in-memory fake both delegate to `ResponseDelivery`, so tests exercise the real cap logic. Extensions `getBytes` (collect the whole body within the cap) and `getString` (UTF-8) live on the companion. `HttpRequest(url: Url, headers: Map[String, String])` with a default `User-Agent: nerd-fonts-installer`. `ZioHttpClient` adapter over the zio-http `Client`: `ZioHttpClient.hardenedClient` builds the client from `ClientSSLConfig.FromJavaxNetSsl()` so TLS certificates are validated (invariant 8), streams with `ZClient.streaming` (never the body-materialising `batched`), and follows redirects with a small hand-rolled loop that drops the `Authorization` header the moment a redirect target's host differs from the request's. Transport failures and timeouts → `HttpError.Transport(cause)`. `HttpError` ADT (`Transport(cause: String)`, `Status(code: Int)`, `TooLarge(limit: ByteLimit, declared: Option[Long])`); `HttpError.Status#statusLine` renders `"<code> <reason>"` via `HttpStatus.reasonPhrase(code): Option[String]` (built-in IANA table covering registered 1xx–5xx codes; fallback `"<code>"`) because zio-http exposes only the numeric status, so the reason phrase is looked up from a built-in IANA table; **every** user-facing rendering of a non-2xx response goes through `statusLine`. `ByteLimit` opaque type over `Long` |
 | `io.worxbend.nerdfonts.install` | `InstallRequest`, `InstallPlan` + `PlannedFamily` (pure output of `FontInstaller.plan`), `FontInstaller` (the engine), `ArchiveExtractor`, `DirectorySwap` (atomic replace with `.old` backup), `FontCacheRefresher` port + `FcCacheRefresher(processRunner)` adapter, `InstallEvent` (closed enum, eight cases, §6.9) + `InstallEventSink` (`def emit(event: InstallEvent): Unit`; contract: called from one thread at a time, in order — `FontInstaller` serialises the concurrent family fibers through a `Semaphore` permit, implementations must not add locking), `FamilyInstallError` ADT (`Download(url, HttpError)`, `Copy(url, tmp, cause)`, `ChecksumMismatch(actual, expected)`, `Staging(root, cause)`, `Extraction(zip, staging, ArchiveError)`, `Swap(SwapError)`, `TimedOut(limit)`), `InstallError` ADT (`Destination(root, cause)`, `Family(name: FamilyName, cause: FamilyInstallError)`, `FontCache(root, cause)`), `ArchiveError`, `SwapError`, `SizeLimits(download = 768 MiB, fontFile = 128 MiB, archive = 2 GiB, manifest = 1 MiB, apiPage = 8 MiB)` |
-| `io.worxbend.nerdfonts.environment` | `Environment` port (`variable`, `homeDirectory: Option[os.Path]`, `workingDirectory: Either[EnvironmentError, os.Path]`) with `Environment.System` and `Environment.fixed`; `PathExpander.expand(path: DestinationPath, env): Either[PathError, os.Path]` (expands only a bare `~` and a leading `~/`; `~user`, an embedded `~` and everything else are returned unchanged; relative paths resolve against the working directory; an unresolvable home is `PathError.NoHome`); `ColourMode` enum (`Ansi \| Plain`) — the value every renderer consumes; detection lives in `cli` |
-| `io.worxbend.nerdfonts.process` | `ProcessRunner` port (`run(spec: ProcessSpec): Either[ProcessError, ProcessResult]`, `lookPath(name: String): Option[os.Path]`), `ProcessSpec(command: Vector[String], stdin: Stdin = Stdin.Inherit, stdout: Stdout = Stdout.Inherit, stderr: Stderr = Stderr.Inherit)` with `enum Stdin { Inherit, FromFile(path) }`, `enum Stdout { Inherit, Capture }`, `enum Stderr { Inherit, Discard }` (`Inherit` = `ProcessBuilder.Redirect.INHERIT`, so `fc-cache` shares the real terminal), `ProcessResult(exit: ExitStatus, stdout: String)` (captured UTF-8 stdout, empty unless `Capture`), `ProcessError` ADT (`NotFound(command)`, `Failed(command, cause)`), `JdkProcessRunner` adapter (never a shell) |
+| `io.worxbend.nerdfonts.environment` | `Environment` port (`variable(name): UIO[Option[String]]`, `property(name): UIO[Option[String]]`, `homeDirectory: IO[PathError, Option[os.Path]]`, `workingDirectory: IO[EnvironmentError, os.Path]`) with `Environment.System` and `Environment.fixed`; `PathExpander.expand(path: DestinationPath, env): IO[PathError, os.Path]` (expands only a bare `~` and a leading `~/`; `~user`, an embedded `~` and everything else are returned unchanged; relative paths resolve against the working directory; an unresolvable home is `PathError.NoHome`); `ColourMode` enum (`Ansi \| Plain`) — the value every renderer consumes; detection lives in `cli` |
+| `io.worxbend.nerdfonts.process` | `ProcessRunner` port (`run(spec: ProcessSpec): IO[ProcessError, ProcessResult]`, `lookPath(name: String): UIO[Option[os.Path]]`), `ProcessSpec(command: Vector[String], stdin: Stdin = Stdin.Inherit, stdout: Stdout = Stdout.Inherit, stderr: Stderr = Stderr.Inherit)` with `enum Stdin { Inherit, FromFile(path) }`, `enum Stdout { Inherit, Capture }`, `enum Stderr { Inherit, Discard }` (`Inherit` = `ProcessBuilder.Redirect.INHERIT`, so `fc-cache` shares the real terminal), `ProcessResult(exit: ExitStatus, stdout: String)` (captured UTF-8 stdout, empty unless `Capture`), `ProcessError` ADT (`NotFound(command)`, `Failed(command, cause)`), `JdkProcessRunner` adapter (never a shell) |
 
 ### 3.2 `config` module — `io.worxbend.nerdfonts.config`
 
@@ -123,11 +123,15 @@ fails the effect — never skipped), `ConfigError` ADT (`NotFound(path)`, `Unrea
   `loadConfig`, `discoverConfig`, `configCandidates`, `listReleases`, `installFonts`, `expandDestination`, plus
   `environment` and `colours`. The effectful seams are ZIO effects — `loadConfig`/`discoverConfig`/
   `configCandidates` (`IO[ConfigError, …]`, the config module now being ZIO), `listReleases`
-  (`IO[ReleaseError, Vector[Release]]`) and `installFonts` (`IO[InstallError, Unit]`); the pure path-expansion
-  seam returns `Either[PathError, …]`. Tests substitute a fake at each seam.
+  (`IO[ReleaseError, Vector[Release]]`), `installFonts` (`IO[InstallError, Unit]`) and `expandDestination`
+  (`DestinationPath => IO[PathError, os.Path]`). Tests substitute a fake at each seam.
 - `Application.run(options: CliOptions, deps: AppDependencies, out, err)`
   composed of `resolveConfig`, `printFontNames`, `selectRelease`, `install`; never sees `args` or
-  the parser. Its result is `Either[AppFailure, AppOutcome]`.
+  the parser. Its result is `Either[AppFailure, AppOutcome]`. An overload takes an extra
+  `restore: ZIO.InterruptibilityRestorer` so the caller opens the uninterruptible mask: `Cli` passes its own
+  `restore`, so one uninterruptible region covers the run and the report of an interrupt, and an external
+  (sticky) SIGINT interrupt is absorbed into `AppFailure.Interrupted` instead of re-firing before the line is
+  printed (§6.8). The four-argument overload opens its own mask and is enough for tests.
 - `enum AppOutcome { Installed, DryRunPrinted, FontNamesPrinted }`.
 - `AppFailure` — failure ADT: `Config(ConfigError, prefixPath)`, `DiscoveredConfig(ConfigError)`, `NoConfig(hint)`,
   `Release(ReleaseError)`, `Destination(PathError)`, `Install(InstallError)`, `Interrupted(phase)`. Every case
@@ -325,13 +329,16 @@ Per family (`installFamily(planned): IO[FamilyInstallError, Unit]`):
    staging into place (roll back on failure), then best-effort delete `.old` — a cleanup failure after the swap
    is **never** reported as an install failure.
 6. Emit `Installed(family, target)` → `✅ Installed <Family> into <target>`.
-7. The temp zip and staging dir are always removed via `.ensuring`, including on interruption (§6.8).
+7. The temp zip and staging dir are always removed by `ZIO.acquireReleaseWith` finalizers (`withTempZip`,
+   `withStaging`), including on interruption (§6.8).
 
-Each family has a 10-minute deadline: `installFamily` wraps its whole body (steps 1–7, including the
-`.ensuring` cleanup) in `.timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(familyDeadline)`. On overrun
-ZIO interrupts the effect and its finalizers run before `TimedOut` is observed, so the cleanup has completed
-when the `Left` is seen; the `Left` then travels the ordinary path and, through `ZIO.foreachPar`, cancels the
-in-flight siblings.
+Each family has a 10-minute deadline: inside `withTempZip`, the download-through-swap work (steps 2–5) runs
+under `.timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(familyDeadline)`. The temp zip's
+`acquireReleaseWith` deliberately sits outside the timeout, on the fiber `ZIO.foreachPar` interrupts and awaits,
+so its cleanup has completed before the failure is observed (see the decision-log entry "`.timeoutFail` must not
+wrap a resource's own cleanup when a `ZStream` is involved" in [ARCHITECTURE.md](ARCHITECTURE.md#decision-log)).
+The `TimedOut` failure then travels the ordinary path and, through `ZIO.foreachPar`, cancels the in-flight
+siblings.
 
 Message shapes (`<cause>` is the nested error's text; platform wording may vary):
 
@@ -362,7 +369,7 @@ disjoint (`<root>/<Family>`, its own staging dir, its own `.old`), which is what
 (`semaphore.withPermit`) around its emit, so `InstallEventSink.emit` is invoked from one fiber at a time, in
 order, and the sink stays a plain writer with no locking of its own. Events outside the fan-out (the checksum
 warning, the font-cache lines) go through the same guarded `emit`. `ZIO.foreachPar` supplies fail-fast fan-out
-semantics: the first family to fail interrupts the in-flight siblings — whose `.ensuring` finalizers remove
+semantics: the first family to fail interrupts the in-flight siblings — whose `acquireReleaseWith` finalizers remove
 their scratch files — and finished families stay installed (§6.5).
 
 ### 6.5 Error propagation
@@ -370,7 +377,7 @@ their scratch files — and finished families stay installed (§6.5).
 A failing family must cancel in-flight siblings. `ZIO.foreachPar` provides fail-fast fan-out semantics with no
 machinery of our own: `installFamily(family)`'s typed error is mapped to
 `InstallError.Family(family.name, cause)`, and the first failure short-circuits the parallel combinator, which
-interrupts the still-running fibers before returning. Their `.ensuring` finalizers run during that
+interrupts the still-running fibers before returning. Their `acquireReleaseWith` finalizers run during that
 interruption, so every scratch file is removed; already-completed families stay installed. The failure is an
 ordinary typed `ZIO` error throughout — no private exception and no `catch` — and a deadline (§6.3) is just
 another such error.
@@ -396,9 +403,9 @@ digest is fatal.
 SIGINT must interrupt cleanly: in-flight downloads abort through fiber interruption, and the program reports the
 interruption as an install failure after cleanup. The JVM's default handler would exit 130 without unwinding
 finalizers (and native-image is killed outright), which would leak `nerd-font-*.zip` and `<root>/.<Family>-*`
-staging dirs; the ZIO runtime instead unwinds every `.ensuring`/`ZIO.acquireRelease` finalizer first. Therefore:
+staging dirs; ZIO fiber interruption instead unwinds every `acquireReleaseWith` and `Scope` finalizer first. Therefore:
 
-- The `ZIOAppDefault` runtime turns SIGINT into an interrupt of the program's main fiber. Interruption unwinds
+- `app.Main` installs a SIGINT handler that interrupts the fiber running `Cli.run`. Interruption unwinds
   every finalizer, so each family's temp zip and staging dir are removed and an existing `<root>/<Family>` is
   left untouched.
 - A second SIGINT while the first is still unwinding forces the process down immediately with 130 — an
@@ -564,7 +571,7 @@ reasoning.
   `create temporary zip file: <cause>`, and `render(family)` takes the family so the checksum message can name
   it without every case carrying it.
 - **§6.5 sibling cancellation is `ZIO.foreachPar`'s own**: the first family's typed error short-circuits the
-  parallel combinator, which interrupts the in-flight fibers and runs their `.ensuring` finalizers; there is no
+  parallel combinator, which interrupts the in-flight fibers and runs their `acquireReleaseWith` finalizers; there is no
   private abort exception and no boundary `catch`.
 - **§6.3 `ZipInputStream` consequences:** a file that is not a zip has no entries and reports
   `no font files found`; an entry without a declared size skips the declared check and relies on the

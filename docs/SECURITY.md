@@ -126,26 +126,28 @@ aims the shipped binary at a local stub. It is deliberately undocumented for use
 
 Archives are downloaded to `nerd-font-<random>.zip` under `$TMPDIR` (when set and non-empty) or the JDK's
 `java.io.tmpdir`, created through `os.temp`, that is `Files.createTempFile`, which chooses an unpredictable
-name and fails rather than reuse an existing one. The file is removed in a `finally` block whatever happens
+name and fails rather than reuse an existing one. The file is removed by an `acquireReleaseWith` finalizer whatever happens
 to the install. Staging directories live under the destination root with a dot prefix so font tooling that
 scans the directory mid-install does not pick them up, and are removed the same way. A leftover
 `<Family>.old` from a crash is removed at the start of the next swap for that family.
 
 ### Interrupts clean up
 
-`app/src/io/worxbend/nerdfonts/app/Main.scala`. SIGINT is turned into an interrupt of the main thread
-instead of the JVM's default exit, which would not unwind `finally` blocks. The Ox scopes end, in-flight
-downloads abort, every temp zip and staging directory is removed, and the process exits 1 with
+`app/src/io/worxbend/nerdfonts/app/Main.scala`. SIGINT is turned into an interrupt of the fiber running the
+application instead of the JVM's default exit, which would not unwind finalizers. Fiber interruption runs every
+`acquireReleaseWith` and `Scope` finalizer, in-flight downloads abort, every temp zip and staging directory is removed, and the process exits 1 with
 `install fonts: interrupted`. A second SIGINT
 while that is in progress halts the process with status 130 and may leave scratch files behind; that is
 the one escape hatch for a cleanup that hangs. `scripts/ci/interrupt-smoke.sh` runs this scenario against
 the real native binary on every CI run and asserts that nothing is left under `$TMPDIR` or the destination.
 
-### Strict configuration
+### Configuration loading
 
-`config/src/io/worxbend/nerdfonts/config/`. Unknown keys, repeated YAML keys and values of the wrong shape
-fail the load with the field named; nothing is coerced beyond the documented YAML scalar rules. Only a bare
-`~` or a leading `~/` in `destination` is expanded. A discovered config that exists but cannot be read,
+`config/src/io/worxbend/nerdfonts/config/`. Decoding is delegated to zio-config, which has no strict-schema
+mode: unknown keys are ignored and scalars are coerced (a single string where a list is expected becomes a
+one-element list); see decision 11 in `ARCHITECTURE.md`. The safety net is elsewhere: every family name still
+passes `FamilyName.parse`. An unknown or missing file extension is fatal (`UnsupportedFormat`), never a silent
+format guess. Only a bare `~` or a leading `~/` in `destination` is expanded. A discovered config that exists but cannot be read,
 parsed or validated is an error, never silently skipped in favour of the next candidate. HOCON/JSON includes
 and environment-variable substitution are not supported, so a config file found in an untrusted working
 directory cannot fetch another file or URL or read the environment.
