@@ -51,6 +51,17 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
         yield assertTrue(found.map(_.map(_.path)) == Right(Some(path)))
       })
     ,
+    test("a candidate under a regular file in place of its directory counts as not existing"):
+      ZIO.scoped(TempDir.scoped("config-discovery").flatMap { dir =>
+        val cwd  = dir / "cwd"
+        val home = dir / "home"
+        for
+          _     <- write(cwd, "nerd-fonts-installer", "not a directory\n")
+          path  <- write(home / ".config", "nerd-fonts-installer/config.yaml", "families: [Hack]\n")
+          found <- discover(Env.fixed(homeDirectory = Some(home), workingDirectory = Right(cwd))).either
+        yield assertTrue(found.map(_.map(_.path)) == Right(Some(path)))
+      })
+    ,
     test("an existing candidate that fails validation is fatal rather than skipped"):
       ZIO.scoped(TempDir.scoped("config-discovery").flatMap { dir =>
         for

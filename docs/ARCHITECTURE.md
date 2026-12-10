@@ -180,7 +180,8 @@ developer's own config and installs from it.
    candidate go through `ConfigLoader.load`; defaults and validation are applied exactly once, in
    `ConfigDocument.validated`, whichever format produced the document. Decoders never see defaults.
 10. **Discovery skips only `NotFound`.** A candidate that exists but cannot be read, parsed or validated fails
-    the effect, never skipped.
+    the effect, never skipped. A candidate under a non-directory parent (a regular file named
+    `nerd-fonts-installer` in the way, ENOTDIR) counts as not existing; permission errors stay fatal.
 11. **Lenient keys, unknown extension fatal.** Decoding is delegated to zio-config across JSON, YAML and HOCON,
     which has no strict-schema mode: an unrecognised key is ignored (the known keys decode normally) and a
     scalar where a list is expected is coerced (`families: FiraCode` → `Vector("FiraCode")`). The safety net is

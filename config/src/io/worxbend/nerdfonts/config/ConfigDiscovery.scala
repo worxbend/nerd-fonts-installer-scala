@@ -3,7 +3,10 @@ package io.worxbend.nerdfonts.config
 import io.worxbend.nerdfonts.environment.Environment
 import io.worxbend.nerdfonts.fonts.InstallConfig
 
+import java.nio.file.Files
+
 import zio.IO
+import zio.UIO
 import zio.ZIO
 
 /**
@@ -11,7 +14,9 @@ import zio.ZIO
  *
  * Only "does not exist" moves on to the next candidate. A candidate that exists but fails to read, parse or
  * validate is returned as the error, never skipped: silently falling through to a later file would hide the
- * broken file the user most likely meant to use.
+ * broken file the user most likely meant to use. A candidate whose parent chain hits a regular file (the read
+ * fails with "Not a directory") cannot exist either, so it is skipped too; any other unreadable candidate,
+ * such as one denied by permissions, stays fatal.
  */
 object ConfigDiscovery:
   def discover(
@@ -25,10 +30,23 @@ object ConfigDiscovery:
       load: os.Path => IO[ConfigError, InstallConfig],
   ): IO[ConfigError, Option[DiscoveredConfig]] = candidates match
     case head +: tail => load(head).foldZIO(
-        {
-          case ConfigError.NotFound(_) => firstExisting(tail, load)
-          case error                   => ZIO.fail(error)
-        },
+        error =>
+          skippable(error).flatMap(skip => if skip then firstExisting(tail, load) else ZIO.fail(error)),
         config => ZIO.succeed(Some(DiscoveredConfig(head, config))),
       )
     case _            => ZIO.succeed(None)
+
+  private def skippable(error: ConfigError): UIO[Boolean] = error match
+    case ConfigError.NotFound(_)         => ZIO.succeed(true)
+    case ConfigError.Unreadable(path, _) => underRegularFile(path)
+    case _                               => ZIO.succeed(false)
+
+  // ENOTDIR: some proper ancestor is a regular file (links followed), so `path` cannot exist. An I/O error
+  // while probing counts as "not a regular file", which keeps the original error fatal.
+  private def underRegularFile(path: os.Path): UIO[Boolean] = ZIO
+    .attemptBlockingIO(ancestors(path).exists(ancestor => Files.isRegularFile(ancestor.toNIO)))
+    .orElseSucceed(false)
+
+  // The root is never a regular file, and stopping before it keeps `os.up` from ever being applied to it.
+  private def ancestors(path: os.Path): Iterator[os.Path] =
+    Iterator.iterate(path)(_ / os.up).takeWhile(_ != os.root).drop(1)
