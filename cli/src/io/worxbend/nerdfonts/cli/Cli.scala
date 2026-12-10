@@ -26,52 +26,70 @@ import zio.ZIO
 object Cli:
   /** The production entry: real environment, the system temp directory for downloads, the hardened HTTP client. */
   def run(args: Array[String], out: PrintWriter, err: PrintWriter): ZIO[Scope, Nothing, Int] =
-    ArgumentParser.parse(args.toList) match
-      case ParseResult.Options(options) =>
-        for
-          tempDirectory <- tempDir(Environment.System)
-          deps          <- AppDependencies.production(Environment.System, tempDirectory).orDie
-          code          <- runApplication(options, deps, out, err)
-        yield code
-      case terminal                     => ZIO.succeed(report(terminal, out, err))
+    dispatch(args, out, err)(options => runProduction(options, out, err))
 
   /** The test/direct entry: dependencies are supplied, so no HTTP client is built and no network is touched. */
   def run(args: Array[String], out: PrintWriter, err: PrintWriter, deps: AppDependencies): UIO[Int] =
-    ArgumentParser.parse(args.toList) match
-      case ParseResult.Options(options) => runApplication(options, deps, out, err)
-      case terminal                     => ZIO.succeed(report(terminal, out, err))
+    dispatch(args, out, err)(options =>
+      ZIO.uninterruptibleMask(restore => runApplication(options, deps, out, err, restore)),
+    )
+
+  // Only a parse that yields options reaches the application; help, version and usage errors end here.
+  private def dispatch[R](args: Array[String], out: PrintWriter, err: PrintWriter)(
+      onOptions: CliOptions => ZIO[R, Nothing, Int],
+  ): ZIO[R, Nothing, Int] = ArgumentParser.parse(args.toList) match
+    case ParseResult.Options(options)  => onOptions(options)
+    case ParseResult.Terminal(outcome) => ZIO.succeed(reportTerminal(outcome, out, err))
+
+  // The mask opens before the production dependencies are built, so a SIGINT while the temp directory is read or
+  // the HTTP client starts is absorbed and reported as `interrupted` with exit code 1 (SPEC §6.8) instead of
+  // escaping as a bare interrupt. A defect in the construction still surfaces unchanged.
+  private def runProduction(
+      options: CliOptions,
+      out: PrintWriter,
+      err: PrintWriter,
+  ): ZIO[Scope, Nothing, Int] = ZIO.uninterruptibleMask: restore =>
+    restore(tempDir(Environment.System).flatMap(AppDependencies.production(Environment.System, _).orDie))
+      .foldCauseZIO(
+        cause =>
+          if cause.isInterruptedOnly then
+            ZIO.succeed(reportResult(Left(AppFailure.Interrupted(InterruptPhase.BeforeInstall)), err))
+          else ZIO.failCause(cause),
+        deps => runApplication(options, deps, out, err, restore),
+      )
 
   // The interrupt-to-value conversion and this reporting must share one uninterruptible region: an external
   // SIGINT (real `Fiber.interrupt`) is sticky, so if reporting ran interruptibly the re-fired interrupt would
-  // skip the `err.println` and the process would exit with no message. `Application.run` re-enables
-  // interruption only for the work via `restore`, absorbs the interrupt into a plain `Left`, and the `map`
-  // below then prints and computes the code while still uninterruptible.
+  // skip the `err.println` and the process would exit with no message. The caller opens the mask;
+  // `Application.run` re-enables interruption only for the work via `restore`, absorbs the interrupt into a
+  // plain `Left`, and the `map` below then prints and computes the code while still uninterruptible.
   private def runApplication(
       options: CliOptions,
       deps: AppDependencies,
       out: PrintWriter,
       err: PrintWriter,
-  ): UIO[Int] = ZIO.uninterruptibleMask: restore =>
-    Application
-      .run(options, deps, out, err, restore)
-      .map: result =>
-        result.left.foreach(failure => err.println(TerminalSafe.sanitize(failure.render)))
-        ExitCode.of(result)
+      restore: ZIO.InterruptibilityRestorer,
+  ): UIO[Int] = Application.run(options, deps, out, err, restore).map(reportResult(_, err))
+
+  // Every `AppFailure` renders one line; `TerminalSafe` keeps a hostile family name or path inert (invariant 18).
+  private def reportResult(result: Either[AppFailure, AppOutcome], err: PrintWriter): Int =
+    result.left.foreach(failure => err.println(TerminalSafe.sanitize(failure.render)))
+    ExitCode.of(result)
 
   // `--help`/`--version` go to stdout with exit 0; a usage error prints the message and the usage to stderr
-  // with exit 2. The `Options` case never reaches here.
-  private def report(result: ParseResult, out: PrintWriter, err: PrintWriter): Int = result match
-    case ParseResult.ShowHelp       =>
-      out.print(usageText)
-      ExitCode.success
-    case ParseResult.ShowVersion    =>
-      out.println(VersionProvider.line)
-      ExitCode.success
-    case ParseResult.Usage(message) =>
-      err.println(message)
-      err.print(usageText)
-      ExitCode.usage
-    case ParseResult.Options(_)     => ExitCode.success
+  // with exit 2.
+  private def reportTerminal(outcome: TerminalOutcome, out: PrintWriter, err: PrintWriter): Int =
+    outcome match
+      case TerminalOutcome.ShowHelp       =>
+        out.print(usageText)
+        ExitCode.success
+      case TerminalOutcome.ShowVersion    =>
+        out.println(VersionProvider.line)
+        ExitCode.success
+      case TerminalOutcome.Usage(message) =>
+        err.println(message)
+        err.print(usageText)
+        ExitCode.usage
 
   // Downloads honour `$TMPDIR`, falling back to `/tmp` on Unix when it is unset; the JDK's `java.io.tmpdir`
   // is the same `/tmp` on Linux, so it is consulted next and the hard-coded `/tmp` is only a

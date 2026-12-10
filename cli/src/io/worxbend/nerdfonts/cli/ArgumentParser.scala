@@ -20,6 +20,10 @@ import scala.annotation.tailrec
  */
 private[cli] enum ParseResult:
   case Options(options: CliOptions)
+  case Terminal(outcome: TerminalOutcome)
+
+/** A parse that ends the run without the application: help, version, or a usage error. */
+private[cli] enum TerminalOutcome:
   case ShowHelp
   case ShowVersion
   case Usage(message: String)
@@ -37,8 +41,8 @@ private[cli] object ArgumentParser:
         case Step.Continue(remaining, state) => fold(remaining, state)
 
   private def step(token: String, rest: List[String], options: CliOptions): Step = token match
-    case "-h" | "-help" | "--help" => Step.Done(ParseResult.ShowHelp)
-    case "--version"               => Step.Done(ParseResult.ShowVersion)
+    case "-h" | "-help" | "--help" => stop(TerminalOutcome.ShowHelp)
+    case "--version"               => stop(TerminalOutcome.ShowVersion)
     case _ if isPositional(token)  => Step.Done(ParseResult.Options(options))
     case _                         => flag(token, rest, options)
 
@@ -51,7 +55,7 @@ private[cli] object ArgumentParser:
               // An option's value is taken verbatim, even one that looks like a flag; only a missing
               // trailing value is an error.
               case value :: tail => Step.Continue(tail, options.copy(explicitConfig = Some(value)))
-              case Nil           => Step.Done(ParseResult.Usage(needsArgument(name)))
+              case Nil           => stop(TerminalOutcome.Usage(needsArgument(name)))
       case "--dry-run"    =>
         boolean(name, inline, rest, enabled => options.copy(dryRun = DryRun.fromBoolean(enabled)))
       case "--font-names" => boolean(
@@ -60,7 +64,7 @@ private[cli] object ArgumentParser:
           rest,
           enabled => options.copy(mode = if enabled then CliMode.FontNames else CliMode.Install),
         )
-      case _              => Step.Done(ParseResult.Usage(notDefined(name)))
+      case _              => stop(TerminalOutcome.Usage(notDefined(name)))
 
   // A boolean flag never consumes the next argument (`--flag` or `--flag=value`, never `--flag value`); an
   // inline value must parse, a bare flag means true.
@@ -73,7 +77,7 @@ private[cli] object ArgumentParser:
     case None      => Step.Continue(rest, update(true))
     case Some(raw) => parseBoolean(raw) match
         case Some(value) => Step.Continue(rest, update(value))
-        case None        => Step.Done(ParseResult.Usage(invalidBoolean(name, raw)))
+        case None        => stop(TerminalOutcome.Usage(invalidBoolean(name, raw)))
 
   private def split(token: String): (String, Option[String]) = token.indexOf('=') match
     case -1    => (token, None)
@@ -87,6 +91,8 @@ private[cli] object ArgumentParser:
     case "1" | "t" | "T" | "TRUE" | "true" | "True"    => Some(true)
     case "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false)
     case _                                             => None
+
+  private def stop(outcome: TerminalOutcome): Step = Step.Done(ParseResult.Terminal(outcome))
 
   private def notDefined(flag: String): String    = s"flag provided but not defined: $flag"
   private def needsArgument(name: String): String = s"flag needs an argument: $name"
