@@ -12,8 +12,6 @@ import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
 
-import java.util.concurrent.atomic.AtomicReference
-
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -24,19 +22,16 @@ import zio.test.assertTrue
 object ApplicationSuite extends ZIOSpecDefault:
   private val explicit = options(explicitConfig = Some("fonts.yaml"))
 
-  private def loading(selector: ReleaseSelector = ReleaseSelector.Latest): AppDependencies =
-    deps().copy(loadConfig = _ => ZIO.succeed(config(selector, "/tmp/fonts", "Hack")))
-
   override def spec: Spec[TestEnvironment, Any] = suite("Application")(
     test("font names is FontNamesPrinted"):
       application(options(mode = CliMode.FontNames), deps())
         .map(result => assertTrue(result == Right(AppOutcome.FontNamesPrinted)))
     ,
     test("an explicit config installs"):
-      application(explicit, loading()).map(result => assertTrue(result == Right(AppOutcome.Installed)))
+      application(explicit, withConfig()).map(result => assertTrue(result == Right(AppOutcome.Installed)))
     ,
     test("a dry run is DryRunPrinted"):
-      application(explicit.copy(dryRun = DryRun.Enabled), loading())
+      application(explicit.copy(dryRun = DryRun.Enabled), withConfig())
         .map(result => assertTrue(result == Right(AppOutcome.DryRunPrinted)))
     ,
     test("an explicit config failure carries the raw path"):
@@ -48,12 +43,11 @@ object ApplicationSuite extends ZIOSpecDefault:
       )
     ,
     test("an absolute explicit path is used as given, without a working directory"):
-      val seen = AtomicReference(Option.empty[os.Path])
-      val env  = Environment.fixed(
+      val env       = Environment.fixed(
         workingDirectory = Left(EnvironmentError.NoWorkingDirectory("gone")),
         homeDirectory = Some(home),
       )
-      val d    = deps(env).copy(loadConfig = path => ZIO.succeed { seen.set(Some(path)); hackConfig })
+      val (d, seen) = recordingLoad(deps(env))
       application(options(explicitConfig = Some("/etc/fonts/../fonts.yaml")), d).map(result =>
         assertTrue(
           result == Right(AppOutcome.Installed),
@@ -71,12 +65,11 @@ object ApplicationSuite extends ZIOSpecDefault:
       )
     ,
     test("an explicit --config flag wins over a set environment variable"):
-      val seen = AtomicReference(Option.empty[os.Path])
-      val env  = environment(Map(ConfigLocations.configVariable -> "/env/fonts.yaml"))
-      val d    = deps(env).copy(
-        loadConfig = path => ZIO.succeed { seen.set(Some(path)); hackConfig },
-        discoverConfig =
+      val env       = environment(Map(ConfigLocations.configVariable -> "/env/fonts.yaml"))
+      val (d, seen) = recordingLoad(
+        deps(env).copy(discoverConfig =
           () => ZIO.dieMessage("discovery must not run when either the flag or the override is set"),
+        ),
       )
       application(options(explicitConfig = Some("flag.yaml")), d).map(result =>
         assertTrue(result == Right(AppOutcome.Installed), seen.get() == Some(cwd / "flag.yaml")),
@@ -113,7 +106,7 @@ object ApplicationSuite extends ZIOSpecDefault:
     test("an unknown release for font names is a Release failure"):
       application(
         options(explicitConfig = Some("fonts.yaml"), mode = CliMode.FontNames),
-        loading(tagged("v1.0.0")),
+        withConfig(tagged("v1.0.0")),
       ).map(result => assertTrue(result == Left(AppFailure.Release(ReleaseError.NotFound(tag("v1.0.0"))))))
     ,
     test("selecting from an empty listing is NoReleases whatever the selector"):
@@ -135,18 +128,24 @@ object ApplicationSuite extends ZIOSpecDefault:
       )
     ,
     test("a destination that cannot be expanded is a Destination failure"):
-      val d = loading().copy(expandDestination = _ => ZIO.fail(PathError.NoHome))
+      val d = withConfig().copy(expandDestination = _ => ZIO.fail(PathError.NoHome))
       application(explicit, d).map(result =>
         assertTrue(result == Left(AppFailure.Destination(PathError.NoHome))),
       )
     ,
+    test("an interrupt while the destination expands is Interrupted before the install"):
+      val d = withConfig().copy(expandDestination = _ => ZIO.interrupt)
+      application(explicit, d).map(result =>
+        assertTrue(result == Left(AppFailure.Interrupted(InterruptPhase.BeforeInstall))),
+      )
+    ,
     test("an install failure is wrapped"):
       val cause = InstallError.Destination(os.Path("/tmp/fonts"), "permission denied")
-      application(explicit, loading().copy(installFonts = (_, _) => ZIO.fail(cause)))
+      application(explicit, withConfig().copy(installFonts = (_, _) => ZIO.fail(cause)))
         .map(result => assertTrue(result == Left(AppFailure.Install(cause))))
     ,
     test("an interrupt during the install is Interrupted in the install phase"):
-      val d = loading().copy(installFonts = (_, _) => ZIO.interrupt)
+      val d = withConfig().copy(installFonts = (_, _) => ZIO.interrupt)
       application(explicit, d).map(result =>
         assertTrue(result == Left(AppFailure.Interrupted(InterruptPhase.Install))),
       ),

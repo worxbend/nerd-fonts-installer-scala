@@ -20,33 +20,23 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.util.concurrent.atomic.AtomicReference
 
 import zio.Cause
 import zio.FiberId
+import zio.Promise
 import zio.ZIO
-import zio.test.Spec
-import zio.test.TestEnvironment
-import zio.test.ZIOSpecDefault
 import zio.test.Assertion.dies
 import zio.test.Assertion.equalTo
 import zio.test.Assertion.hasMessage
+import zio.test.Spec
+import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
 import zio.test.assert
 import zio.test.assertTrue
 
 /** Every exit-code path of SPEC §7 `cli`, driven through `Cli.run` with fake dependencies. */
 object CliSuite extends ZIOSpecDefault:
   private val envVariable = ConfigLocations.configVariable
-
-  private def withConfig(selector: ReleaseSelector = ReleaseSelector.Latest): AppDependencies =
-    deps().copy(loadConfig = _ => ZIO.succeed(config(selector, "/tmp/fonts", "Hack")))
-
-  private def recordingInstall(
-      base: AppDependencies,
-  ): (AppDependencies, AtomicReference[Option[InstallRequest]]) =
-    val seen = AtomicReference(Option.empty[InstallRequest])
-    val d    = base.copy(installFonts = (request, _) => ZIO.succeed(seen.set(Some(request))))
-    (d, seen)
 
   override def spec: Spec[TestEnvironment, Any] = suite("Cli")(
     test("--version prints the version line on stdout and exits 0"):
@@ -94,10 +84,7 @@ object CliSuite extends ZIOSpecDefault:
       )
     ,
     test("--font-names uses the release of an explicit config, resolved against the working directory"):
-      val seen = AtomicReference(Option.empty[os.Path])
-      val d    = deps().copy(loadConfig =
-        path => ZIO.succeed { seen.set(Some(path)); config(tagged("v3.3.0"), "/tmp/fonts", "Hack") },
-      )
+      val (d, seen) = recordingLoad(deps(), config(tagged("v3.3.0"), "/tmp/fonts", "Hack"))
       runCli(d, "--font-names", "--config", "fonts.yaml").map(result =>
         assertTrue(
           result.code == 0,
@@ -107,11 +94,11 @@ object CliSuite extends ZIOSpecDefault:
       )
     ,
     test("--font-names honours the environment override and skips discovery"):
-      val seen = AtomicReference(Option.empty[os.Path])
-      val d    = deps(environment(Map(envVariable -> " /env/fonts.yaml "))).copy(
-        loadConfig =
-          path => ZIO.succeed { seen.set(Some(path)); config(tagged("v3.3.0"), "/tmp/fonts", "Hack") },
-        discoverConfig = () => ZIO.dieMessage("discovery must not run when the override is set"),
+      val (d, seen) = recordingLoad(
+        deps(environment(Map(envVariable -> " /env/fonts.yaml "))).copy(
+          discoverConfig = () => ZIO.dieMessage("discovery must not run when the override is set"),
+        ),
+        config(tagged("v3.3.0"), "/tmp/fonts", "Hack"),
       )
       runCli(d, "--font-names").map(result =>
         assertTrue(
@@ -221,8 +208,7 @@ object CliSuite extends ZIOSpecDefault:
       )
     ,
     test("a repeated --config keeps the last value"):
-      val seen = AtomicReference(Option.empty[os.Path])
-      val d    = deps().copy(loadConfig = path => ZIO.succeed { seen.set(Some(path)); hackConfig })
+      val (d, seen) = recordingLoad(deps())
       runCli(d, "--config", "a.yaml", "--config", "b.yaml").map(result =>
         assertTrue(result.code == 0, seen.get() == Some(cwd / "b.yaml")),
       )
@@ -298,22 +284,22 @@ object CliSuite extends ZIOSpecDefault:
       )
     ,
     test("the environment override is loaded like --config and installs"):
-      val seen      = AtomicReference(Option.empty[os.Path])
-      val base      = deps(environment(Map(envVariable -> "/env/fonts.yaml"))).copy(
-        loadConfig = path => ZIO.succeed { seen.set(Some(path)); hackConfig },
-        discoverConfig = () => ZIO.dieMessage("discovery must not run when the override is set"),
+      val (base, seen) = recordingLoad(
+        deps(environment(Map(envVariable -> "/env/fonts.yaml"))).copy(
+          discoverConfig = () => ZIO.dieMessage("discovery must not run when the override is set"),
+        ),
       )
-      val (d, done) = recordingInstall(base)
+      val (d, done)    = recordingInstall(base)
       runCli(d).map(result =>
         assertTrue(result.code == 0, seen.get() == Some(os.Path("/env/fonts.yaml")), done.get().isDefined),
       )
     ,
     test("--config wins over the environment override when both are set"):
-      val seen = AtomicReference(Option.empty[os.Path])
-      val base = deps(environment(Map(envVariable -> "/env/fonts.yaml"))).copy(
-        loadConfig = path => ZIO.succeed { seen.set(Some(path)); hackConfig },
-        discoverConfig =
-          () => ZIO.dieMessage("discovery must not run when either the flag or the override is set"),
+      val (base, seen) = recordingLoad(
+        deps(environment(Map(envVariable -> "/env/fonts.yaml"))).copy(
+          discoverConfig =
+            () => ZIO.dieMessage("discovery must not run when either the flag or the override is set"),
+        ),
       )
       runCli(base, "--config", "flag.yaml").map(result =>
         assertTrue(result.code == 0, seen.get() == Some(cwd / "flag.yaml")),
@@ -330,21 +316,13 @@ object CliSuite extends ZIOSpecDefault:
       )
     ,
     test("one failing family prints the single install fonts line and exits 1"):
-      val inter   = family("Inter")
-      val failure = InstallError.Family(
-        inter,
-        FamilyInstallError.Download(
-          ReleaseUrls.github.download(ReleaseSelector.Latest, inter),
-          HttpError.Status(404),
-        ),
-      )
-      runCli(withConfig().copy(installFonts = (_, _) => ZIO.fail(failure)), "--config", "fonts.yaml").map(
-        result =>
+      runCli(withConfig().copy(installFonts = (_, _) => ZIO.fail(interDownload404)), "--config", "fonts.yaml")
+        .map(result =>
           assertTrue(
             result.code == 1,
             result.err == "install fonts: install Nerd Font family Inter: download https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Inter.zip: 404 Not Found\n",
           ),
-      )
+        )
     ,
     test("a family that fails while a sibling is still running still reports the real error"):
       // `ZIO.foreachPar` interrupts the surviving siblings the moment one family fails, so the cause is
@@ -352,15 +330,7 @@ object CliSuite extends ZIOSpecDefault:
       // before the typed failure reported every multi-family failure as "install fonts: interrupted" and
       // destroyed the only diagnostic the user gets. A single-family install was unaffected, because
       // `foreachPar` runs one element inline without forking -- which is why the test above passed.
-      val inter         = family("Inter")
-      val failure       = InstallError.Family(
-        inter,
-        FamilyInstallError.Download(
-          ReleaseUrls.github.download(ReleaseSelector.Latest, inter),
-          HttpError.Status(404),
-        ),
-      )
-      val parallelCause = Cause.Both(Cause.fail(failure), Cause.interrupt(FiberId.None))
+      val parallelCause = Cause.Both(Cause.fail(interDownload404), Cause.interrupt(FiberId.None))
       runCli(
         withConfig().copy(installFonts = (_, _) => ZIO.failCause(parallelCause)),
         "--config",
@@ -421,6 +391,48 @@ object CliSuite extends ZIOSpecDefault:
       runCli(d, "--config", "fonts.yaml").map(result =>
         assertTrue(result.code == 1, result.err == "install fonts: interrupted\n"),
       )
+    ,
+    test("an external interrupt during the install prints install fonts: interrupted and exits 1"):
+      // `ZIO.interrupt` above is self-interruption; a SIGINT is a real `Fiber.interrupt` from outside, which is
+      // sticky and would skip the report if reporting ran interruptibly (see `Cli.runApplication`). The line is
+      // printed inside the mask, then the sticky interrupt re-fires as the mask closes, so the fiber itself ends
+      // interrupted rather than with `Success(1)`; `Main`'s `fiber.join` then fails and `ZIOAppDefault` exits 1
+      // (SPEC §6.8, checked end to end by `scripts/ci/interrupt-smoke.sh`).
+      for
+        started <- Promise.make[Nothing, Unit]
+        err      = StringWriter()
+        d        = withConfig().copy(installFonts = (_, _) => started.succeed(()) *> ZIO.never)
+        fiber   <- Cli
+                     .run(
+                       Array("--config", "fonts.yaml"),
+                       PrintWriter(StringWriter(), true),
+                       PrintWriter(err, true),
+                       d,
+                     )
+                     .fork
+        _       <- started.await
+        exit    <- fiber.interrupt
+      yield assertTrue(
+        err.toString == "install fonts: interrupted\n",
+        exit.causeOption.exists(_.isInterruptedOnly),
+      )
+    ,
+    test("an external interrupt while the config loads prints interrupted and exits 1"):
+      for
+        started <- Promise.make[Nothing, Unit]
+        err      = StringWriter()
+        d        = deps().copy(loadConfig = _ => started.succeed(()) *> ZIO.never)
+        fiber   <- Cli
+                     .run(
+                       Array("--config", "fonts.yaml"),
+                       PrintWriter(StringWriter(), true),
+                       PrintWriter(err, true),
+                       d,
+                     )
+                     .fork
+        _       <- started.await
+        exit    <- fiber.interrupt
+      yield assertTrue(err.toString == "interrupted\n", exit.causeOption.exists(_.isInterruptedOnly))
     ,
     test("an interrupt before the install exits 1 with interrupted"):
       val d = deps().copy(listReleases = () => ZIO.interrupt)

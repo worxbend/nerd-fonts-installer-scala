@@ -12,10 +12,16 @@ import io.worxbend.nerdfonts.fonts.InstallConfig
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.fonts.ReleaseTag
+import io.worxbend.nerdfonts.http.HttpError
+import io.worxbend.nerdfonts.install.FamilyInstallError
+import io.worxbend.nerdfonts.install.InstallError
+import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.releases.Release
+import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.util.concurrent.atomic.AtomicReference
 
 import zio.UIO
 import zio.ZIO
@@ -74,6 +80,38 @@ private[cli] object Fakes:
     installFonts = (_, _) => ZIO.unit,
     expandDestination = PathExpander.expand(_, env),
   )
+
+  /** The default dependencies with a config loader that always yields `hackConfig` under `selector`. */
+  def withConfig(selector: ReleaseSelector = ReleaseSelector.Latest): AppDependencies =
+    deps().copy(loadConfig = _ => ZIO.succeed(config(selector, "/tmp/fonts", "Hack")))
+
+  /** `base` with a config loader that records the path it was asked for and yields `loaded`. */
+  def recordingLoad(
+      base: AppDependencies,
+      loaded: InstallConfig = hackConfig,
+  ): (AppDependencies, AtomicReference[Option[os.Path]]) =
+    val seen = AtomicReference(Option.empty[os.Path])
+    val d    = base.copy(loadConfig = path => ZIO.succeed { seen.set(Some(path)); loaded })
+    (d, seen)
+
+  /** `base` with an installer that records the request it was handed and succeeds. */
+  def recordingInstall(
+      base: AppDependencies,
+  ): (AppDependencies, AtomicReference[Option[InstallRequest]]) =
+    val seen = AtomicReference(Option.empty[InstallRequest])
+    val d    = base.copy(installFonts = (request, _) => ZIO.succeed(seen.set(Some(request))))
+    (d, seen)
+
+  /** The engine failure for family `Inter` whose latest-release download answered 404. */
+  val interDownload404: InstallError =
+    val inter = family("Inter")
+    InstallError.Family(
+      inter,
+      FamilyInstallError.Download(
+        ReleaseUrls.github.download(ReleaseSelector.Latest, inter),
+        HttpError.Status(404),
+      ),
+    )
 
   /** What one `Cli.run` produced. */
   final case class Run(code: Int, out: String, err: String)
