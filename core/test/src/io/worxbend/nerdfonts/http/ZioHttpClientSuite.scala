@@ -7,6 +7,7 @@ import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
+import scala.jdk.CollectionConverters.ListHasAsScala
 import scala.util.Using
 
 import com.sun.net.httpserver.HttpExchange
@@ -101,6 +102,25 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
               .get() == Map("User-Agent" -> "nerd-fonts-installer", "Accept" -> "application/vnd.github+json"),
           )
         }
+    ,
+    // Five caller headers push the merged map past `Map4`, so its iteration order is unspecified: the case
+    // must hold whichever of the two User-Agent spellings would otherwise be emitted last.
+    test("a caller User-Agent replaces the default regardless of header-name case"):
+      val seen                            = AtomicReference(List.empty[String])
+      val respond: HttpExchange => Served = exchange =>
+        seen.set(Option(exchange.getRequestHeaders.get("User-Agent")).fold(Nil)(_.asScala.toList))
+        Served(200, "ok")
+      withServer(respond): (client, url) =>
+        client
+          .getString(
+            HttpRequest(
+              url,
+              Map("user-agent" -> "custom", "X-A" -> "a", "X-B" -> "b", "X-C" -> "c", "X-D" -> "d"),
+            ),
+            limit,
+          )
+          .either
+          .map { result => assertTrue(result == Right("ok"), seen.get() == List("custom")) }
     ,
     test("a non-2xx response is a Status error carrying the code"):
       withServer(_ => Served(404, "nope")): (client, url) =>

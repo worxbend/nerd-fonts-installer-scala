@@ -1,6 +1,9 @@
 package io.worxbend.nerdfonts.http
 
-/** A GET request: the URL plus any headers beyond the adapter's defaults. */
+/**
+ * A GET request: the URL plus any headers beyond the adapter's defaults. A caller header replaces an adapter
+ * default of the same name, compared case-insensitively.
+ */
 final case class HttpRequest(url: Url, headers: Map[String, String] = Map.empty)
 
 object HttpRequest:

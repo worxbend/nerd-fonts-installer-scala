@@ -96,7 +96,11 @@ final class ZioHttpClient(client: Client) extends HttpClient:
     else request.headers.removeHeader(Header.Authorization)
 
   private def headersFor(request: HttpRequest): Headers =
-    val merged = Map("User-Agent" -> HttpRequest.userAgent) ++ request.headers
+    // Header names are case-insensitive (RFC 9110 §5.1), so a caller's `user-agent` must displace the
+    // default too; otherwise both reach zio-http, which keeps whichever the map happens to iterate last.
+    val defaults = Map("User-Agent" -> HttpRequest.userAgent)
+      .filterNot((name, _) => request.headers.keysIterator.exists(_.equalsIgnoreCase(name)))
+    val merged   = defaults ++ request.headers
     Headers(merged.toSeq.map((name, value) => Header.Custom(name, value)))
 
   private def contentLength(response: zio.http.Response): Option[Long] = response
