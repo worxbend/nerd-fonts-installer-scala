@@ -1,7 +1,6 @@
 package io.worxbend.nerdfonts.environment
 
 import io.worxbend.nerdfonts.Diagnostics
-import io.worxbend.nerdfonts.discard
 
 import scala.util.Try
 
@@ -41,7 +40,7 @@ object EnvironmentSuite extends ZIOSpecDefault:
       for
         missing  <- ZIO.attemptBlockingIO {
                       val created = os.temp.dir(prefix = "missing-cwd")
-                      os.remove(created).discard
+                      val _       = os.remove(created)
                       created
                     }
         resolved <- Environment.workingDirectoryFrom(missing.toNIO).either

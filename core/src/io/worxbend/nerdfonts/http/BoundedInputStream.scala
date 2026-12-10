@@ -1,7 +1,5 @@
 package io.worxbend.nerdfonts.http
 
-import io.worxbend.nerdfonts.discard
-
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicLong
 
@@ -36,7 +34,8 @@ final class BoundedInputStream(underlying: InputStream, limit: ByteLimit, overfl
     if remaining <= 0 then -1
     else
       val byte = underlying.read()
-      if byte >= 0 then count.incrementAndGet().discard
+      if byte >= 0 then
+        val _ = count.incrementAndGet()
       byte
 
   override def read(buffer: Array[Byte], offset: Int, length: Int): Int =
@@ -44,7 +43,8 @@ final class BoundedInputStream(underlying: InputStream, limit: ByteLimit, overfl
     else if remaining <= 0 then -1
     else
       val read = underlying.read(buffer, offset, math.min(length.toLong, remaining).toInt)
-      if read > 0 then count.addAndGet(read.toLong).discard
+      if read > 0 then
+        val _ = count.addAndGet(read.toLong)
       read
 
   override def available(): Int = math.min(underlying.available().toLong, remaining).toInt

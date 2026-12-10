@@ -1,7 +1,5 @@
 package io.worxbend.nerdfonts.install
 
-import io.worxbend.nerdfonts.discard
-
 import scala.collection.mutable.ArrayBuffer
 
 /**
@@ -13,7 +11,7 @@ final private[install] class RecordingSink(onEvent: InstallEvent => Unit = _ => 
   private val recorded = ArrayBuffer.empty[InstallEvent]
 
   def emit(event: InstallEvent): Unit =
-    recorded.append(event).discard
+    val _ = recorded.append(event)
     onEvent(event)
 
   def events: Vector[InstallEvent] = recorded.toVector

@@ -2,7 +2,6 @@ package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.TerminalSafe
-import io.worxbend.nerdfonts.discard
 import io.worxbend.nerdfonts.http.BoundedInputStream
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.Overflow
@@ -183,7 +182,8 @@ object ArchiveExtractor:
               _       <- sync(out, target)
               _       <- close(out, target)
             yield written
-          finally Try(out.close()).discard
+          finally
+            val _ = Try(out.close())
 
   private def targetOf(into: os.Path, base: String): Either[String, os.Path] =
     catching[IllegalArgumentException](into / base).left.map(Diagnostics.describe)

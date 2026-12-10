@@ -1,7 +1,5 @@
 package io.worxbend.nerdfonts.process
 
-import io.worxbend.nerdfonts.discard
-
 import java.util.concurrent.atomic.AtomicReference
 
 import zio.IO
@@ -22,9 +20,9 @@ final class FakeProcessRunner(
   /** Every spec passed to `run`, in call order. */
   def calls: Vector[ProcessSpec] = recorded.get()
 
-  def run(spec: ProcessSpec): IO[ProcessError, ProcessResult] = ZIO.succeed(
-    recorded.updateAndGet(_ :+ spec).discard,
-  ) *> ZIO.fromEither(
+  def run(spec: ProcessSpec): IO[ProcessError, ProcessResult] = ZIO
+    .succeed(recorded.updateAndGet(_ :+ spec))
+    .unit *> ZIO.fromEither(
     scripts
       .find(script => spec.command.startsWith(script.prefix))
       .map(_.result)
