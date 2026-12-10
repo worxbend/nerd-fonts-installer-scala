@@ -220,6 +220,17 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     test("a malformed HOCON file is a one-line Parse error"):
       parseFailure("fonts.conf", "families = [\n")
     ,
+    test("a HOCON include is rejected as a one-line Parse error"):
+      parseFailure("fonts.conf", "include file(\"/etc/hostname\")\nfamilies = [Hack]\n")
+    ,
+    test("a HOCON environment substitution is rejected as a Parse error, not resolved"):
+      parseFailure("fonts.conf", "release = ${HOME}\nfamilies = [Hack]\n")
+    ,
+    test("a HOCON substitution of a key in the same file still resolves"):
+      loaded("fonts.conf", "base = Hack\nfamilies = [${base}]\n").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
     test("the shipped config.example.yaml loads with the values it documents"):
       val example = sys.props
         .get("nerdfonts.repoRoot")

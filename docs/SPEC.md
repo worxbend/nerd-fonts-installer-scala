@@ -193,7 +193,9 @@ applied, and `InstallConfig.validated` enforces the rules in `core` (blank-after
 entries are each validated by `FamilyName`, duplicates are rejected, at least one family is required). Fine
 scalar coercion (e.g. `families: [3270]` taken as the string `"3270"`, boolean spellings for
 `refresh_font_cache`, a null leaving a default) follows the zio-config YAML provider and Typesafe Config; the
-schema, defaults and validation messages are the contract and do not depend on the format.
+schema, defaults and validation messages are the contract and do not depend on the format. HOCON/JSON
+`include` statements and substitution from environment variables are not supported: either is a `parse`
+error, while a `${key}` substitution of a key in the same file still resolves.
 
 Two mechanics of the zio-config binding are load-bearing and easy to break:
 

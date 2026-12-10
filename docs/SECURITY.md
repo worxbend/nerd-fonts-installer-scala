@@ -146,7 +146,9 @@ the real native binary on every CI run and asserts that nothing is left under `$
 `config/src/io/worxbend/nerdfonts/config/`. Unknown keys, repeated YAML keys and values of the wrong shape
 fail the load with the field named; nothing is coerced beyond the documented YAML scalar rules. Only a bare
 `~` or a leading `~/` in `destination` is expanded. A discovered config that exists but cannot be read,
-parsed or validated is an error, never silently skipped in favour of the next candidate.
+parsed or validated is an error, never silently skipped in favour of the next candidate. HOCON/JSON includes
+and environment-variable substitution are not supported, so a config file found in an untrusted working
+directory cannot fetch another file or URL or read the environment.
 
 ### Release artefacts
 

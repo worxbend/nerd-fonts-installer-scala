@@ -298,6 +298,11 @@ one concern per function; scaladoc on public types explains why, not what.
   the load runs, so provider construction is wrapped in `ZIO.attempt` and mapped to `ConfigError.Parse`. A raw
   `Config.Error` is never rendered directly — its `toString` embeds a ZIO fiber stack trace — so it is folded to
   a single line first.
+- **HOCON/JSON is parsed with includes rejected and the environment hidden.** `ConfigLoader` parses Typesafe
+  Config text with an includer that throws on every `include` form and resolves with
+  `setUseSystemEnvironment(false)`, then hands the result to `TypesafeConfigProvider.fromTypesafeConfig`. A
+  discovered file may sit in an untrusted working directory, and `include url(...)` would bypass the hardened
+  HTTP client; in-file substitutions still resolve.
 - **Format is chosen by extension, and an unknown extension is fatal.** `.json` → JSON, `.yaml`/`.yml` → YAML,
   `.conf`/`.hocon` → HOCON (the last extension, case-insensitive); any other extension, or none, is
   `ConfigError.UnsupportedFormat`, which like every other `ConfigError` exits 1 (exit 2 is reserved for
