@@ -49,13 +49,7 @@ private[cli] object ArgumentParser:
   private def flag(token: String, rest: List[String], options: CliOptions): Step =
     val (name, inline) = split(token)
     name match
-      case "--config"     => inline match
-          case Some(value) => Step.Continue(rest, options.copy(explicitConfig = Some(value)))
-          case None        => rest match
-              // An option's value is taken verbatim, even one that looks like a flag; only a missing
-              // trailing value is an error.
-              case value :: tail => Step.Continue(tail, options.copy(explicitConfig = Some(value)))
-              case Nil           => stop(TerminalOutcome.Usage(needsArgument(name)))
+      case "--config"     => valued(name, inline, rest, value => options.copy(explicitConfig = Some(value)))
       case "--dry-run"    =>
         boolean(name, inline, rest, enabled => options.copy(dryRun = DryRun.fromBoolean(enabled)))
       case "--font-names" => boolean(
@@ -65,6 +59,19 @@ private[cli] object ArgumentParser:
           enabled => options.copy(mode = if enabled then CliMode.FontNames else CliMode.Install),
         )
       case _              => stop(TerminalOutcome.Usage(notDefined(name)))
+
+  // A valued flag takes `--flag=value` or `--flag value`. The value is taken verbatim, even one that looks like
+  // a flag; only a missing trailing value is an error.
+  private def valued(
+      name: String,
+      inline: Option[String],
+      rest: List[String],
+      update: String => CliOptions,
+  ): Step = inline match
+    case Some(value) => Step.Continue(rest, update(value))
+    case None        => rest match
+        case value :: tail => Step.Continue(tail, update(value))
+        case Nil           => stop(TerminalOutcome.Usage(needsArgument(name)))
 
   // A boolean flag never consumes the next argument (`--flag` or `--flag=value`, never `--flag value`); an
   // inline value must parse, a bare flag means true.

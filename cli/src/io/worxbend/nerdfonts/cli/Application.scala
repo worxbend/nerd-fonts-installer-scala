@@ -85,7 +85,7 @@ object Application:
     case CliMode.FontNames => printFontNames(options, ctx.deps, ctx.out)
     case CliMode.Install   => resolveConfig(options, ctx.deps, ctx.err).flatMap(install(_, options.dryRun, ctx))
 
-  private[cli] def printFontNames(
+  private def printFontNames(
       options: CliOptions,
       deps: AppDependencies,
       out: PrintWriter,
@@ -118,7 +118,7 @@ object Application:
     out.println("families:")
     release.families.foreach(family => out.println(s"  - $family"))
 
-  private[cli] def resolveConfig(
+  private def resolveConfig(
       options: CliOptions,
       deps: AppDependencies,
       err: PrintWriter,
@@ -145,7 +145,7 @@ object Application:
   private def discover(deps: AppDependencies): IO[AppFailure, Option[DiscoveredConfig]] =
     deps.discoverConfig().mapError(AppFailure.DiscoveredConfig(_))
 
-  private[cli] def install(
+  private def install(
       config: InstallConfig,
       dryRun: DryRun,
       ctx: RunContext,
@@ -166,7 +166,8 @@ object Application:
 
 /**
  * What one application run threads through its steps: the seams, both output streams, and the phase an
- * interrupt is reported under. Built once per run, after the phase `Ref` exists.
+ * interrupt is reported under. Built once per run, after the phase `Ref` exists. Only the install step, which
+ * needs `phase`, takes the whole context; the others take only what they use.
  */
 final private[cli] case class RunContext(
     deps: AppDependencies,
