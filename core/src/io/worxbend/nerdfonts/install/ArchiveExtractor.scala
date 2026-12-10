@@ -7,16 +7,19 @@ import io.worxbend.nerdfonts.http.BoundedInputStream
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.Overflow
 
+import java.io.BufferedInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 import scala.annotation.tailrec
+import scala.reflect.TypeTest
 import scala.util.Try
 import scala.util.Using
 
@@ -36,12 +39,15 @@ import zio.ZIO
 object ArchiveExtractor:
   private val fontExtensions = Set("ttf", "otf", "ttc")
 
+  // `ZipInputStream` refills through a 512-byte buffer; reading the source in larger blocks avoids a
+  // syscall per refill. The bytes inflated are the same.
+  private val readBufferSize: Int = 64 * 1024
+
   /**
    * Extracts on the blocking pool: the whole algorithm below is a synchronous, local-filesystem walk that
    * never needs to be interrupted mid-entry, so it runs as a single blocking action rather than a
-   * fine-grained ZIO pipeline. Any exception escaping the (already carefully caught, see [[writeFont]])
-   * internals is a defect, matching the unhandled-exception behaviour the direct-style code had if closing
-   * the archive itself failed.
+   * fine-grained ZIO pipeline. Any exception escaping the internals (already carefully caught, see
+   * [[writeFont]]), such as a failure to close the archive, is a defect.
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
     ZIO.attemptBlockingIO(extractSync(zip, into, limits)).orDie.absolve
@@ -53,7 +59,7 @@ object ArchiveExtractor:
       into: os.Path,
       limits: SizeLimits,
   ): IO[ArchiveError, ExtractedCount] =
-    ZIO.attemptBlockingIO(extractOpened(ZipInputStream(source), zip, into, limits)).orDie.absolve
+    ZIO.attemptBlockingIO(extractOpened(zipStream(source), zip, into, limits)).orDie.absolve
 
   private def extractSync(
       zip: os.Path,
@@ -70,23 +76,18 @@ object ArchiveExtractor:
   ): Either[ArchiveError, ExtractedCount] =
     Using.resource(entries)(stream => extractAll(Session(zip, into, limits, stream), Progress.start))
 
-  /**
-   * A minimal `ox.either.catching[IOException]` replacement: runs `block`, turning only an `IOException`
-   * into a `Left`.
-   */
-  private def attemptIO[A](block: => A): Either[IOException, A] =
+  /** Runs `block`, turning only an exception of type `E` into a `Left`; anything else propagates. */
+  private def catching[E <: Throwable](using TypeTest[Throwable, E])[A](block: => A): Either[E, A] =
     try Right(block)
-    catch case error: IOException => Left(error)
+    catch case error: E => Left(error)
 
-  /** As [[attemptIO]], for the one call site whose failure is an `IllegalArgumentException` instead. */
-  private def attemptPathArg[A](block: => A): Either[IllegalArgumentException, A] =
-    try Right(block)
-    catch case error: IllegalArgumentException => Left(error)
+  private def zipStream(source: InputStream): ZipInputStream =
+    ZipInputStream(BufferedInputStream(source, readBufferSize))
 
   // Refuses a symlink at this path. It does not pin an inode from an earlier open; a verified download
   // is inflated from the channel that was hashed, not from this path open.
   private def open(zip: os.Path): Either[ArchiveError, ZipInputStream] =
-    attemptIO(ZipInputStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS))).left
+    catching[IOException](zipStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS))).left
       .map(error => ArchiveError.Open(zip, Diagnostics.describe(error)))
 
   @tailrec
@@ -101,7 +102,7 @@ object ArchiveExtractor:
   // A header that cannot be read is reported as an unopenable archive: a corrupt file is surfaced as a
   // single "cannot open" failure rather than a mid-stream read error.
   private def nextEntry(session: Session): Either[ArchiveError, Option[ZipEntry]] =
-    attemptIO(Option(session.entries.getNextEntry)).left
+    catching[IOException](Option(session.entries.getNextEntry)).left
       .map(error => ArchiveError.Open(session.zip, Diagnostics.describe(error)))
 
   private def handle(session: Session, entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
@@ -109,7 +110,7 @@ object ArchiveExtractor:
     if entry.isDirectory || !isFontFile(base) then skipCapped(session, entry, progress)
     else
       for
-        _       <- refuseDeclared(session, entry, declaredSize(entry), progress)
+        _       <- refuseDeclared(session, entry, progress)
         written <- writeEntry(session, entry, base)
         next     = progress.add(written)
         _       <- refuseTotal(session, next.totalBytes)
@@ -123,20 +124,25 @@ object ArchiveExtractor:
       progress: Progress,
   ): Either[ArchiveError, Progress] =
     for
-      _       <- refuseDeclared(session, entry, declaredSize(entry), progress)
+      _       <- refuseDeclared(session, entry, progress)
       drained <- drainCapped(session, entry.getName)
       next     = progress.addBytes(drained)
       _       <- refuseTotal(session, next.totalBytes)
     yield next
 
   private def drainCapped(session: Session, name: String): Either[ArchiveError, Long] =
+    transferCapped(session, OutputStream.nullOutputStream()) match
+      case Left(error)       => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))
+      case Right(None)       =>
+        Left(ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, session.limits.fontFile)))
+      case Right(Some(read)) => Right(read)
+
+  // Copies the current entry into `sink` capped at `fontFile + 1`, so an entry that runs past the limit is
+  // detected without buffering. `None` means the entry exceeded the limit.
+  private def transferCapped(session: Session, sink: OutputStream): Either[IOException, Option[Long]] =
     val limit  = session.limits.fontFile
     val capped = BoundedInputStream(session.entries, limit, Overflow.Reject)
-    attemptIO(capped.transferTo(OutputStream.nullOutputStream())) match
-      case Left(error)                           => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))
-      case Right(read) if limit.exceededBy(read) =>
-        Left(ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, limit)))
-      case Right(read)                           => Right(read)
+    catching[IOException](capped.transferTo(sink)).map(moved => Option.when(!limit.exceededBy(moved))(moved))
 
   private def finished(zip: os.Path, progress: Progress): Either[ArchiveError, ExtractedCount] =
     if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
@@ -149,9 +155,8 @@ object ArchiveExtractor:
   private def refuseDeclared(
       session: Session,
       entry: ZipEntry,
-      declared: Option[Long],
       progress: Progress,
-  ): Either[ArchiveError, Unit] = declared match
+  ): Either[ArchiveError, Unit] = declaredSize(entry) match
     case Some(size) if session.limits.fontFile.exceededBy(size) =>
       Left(ArchiveError.EntryTooLarge(session.zip, entry.getName, size, session.limits.fontFile))
     case Some(size)                                             => refuseTotal(session, progress.totalBytes + size)
@@ -181,32 +186,28 @@ object ArchiveExtractor:
           finally Try(out.close()).discard
 
   private def targetOf(into: os.Path, base: String): Either[String, os.Path] =
-    attemptPathArg(into / base).left.map(Diagnostics.describe)
+    catching[IllegalArgumentException](into / base).left.map(Diagnostics.describe)
 
   private def openOutput(target: os.Path): Either[ArchiveEntryError, FileOutputStream] =
-    attemptIO(FileOutputStream(target.toIO)).left
+    catching[IOException](FileOutputStream(target.toIO)).left
       .map(error => ArchiveEntryError.Create(target, Diagnostics.describe(error)))
 
-  // The cap is `limit + 1` so an entry that runs past its declared size is detected without buffering.
   private def copyCapped(
       session: Session,
       out: FileOutputStream,
       target: os.Path,
       name: String,
-  ): Either[ArchiveEntryError, Long] =
-    val limit  = session.limits.fontFile
-    val capped = BoundedInputStream(session.entries, limit, Overflow.Reject)
-    attemptIO(capped.transferTo(out)) match
-      case Left(error)                                 => Left(ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)))
-      case Right(written) if limit.exceededBy(written) => Left(ArchiveEntryError.Oversize(name, limit))
-      case Right(written)                              => Right(written)
+  ): Either[ArchiveEntryError, Long] = transferCapped(session, out) match
+    case Left(error)          => Left(ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)))
+    case Right(None)          => Left(ArchiveEntryError.Oversize(name, session.limits.fontFile))
+    case Right(Some(written)) => Right(written)
 
   private def sync(out: FileOutputStream, target: os.Path): Either[ArchiveEntryError, Unit] =
-    attemptIO(out.getFD.sync()).left
+    catching[IOException](out.getFD.sync()).left
       .map(error => ArchiveEntryError.Flush(target, Diagnostics.describe(error)))
 
   private def close(out: FileOutputStream, target: os.Path): Either[ArchiveEntryError, Unit] =
-    attemptIO(out.close()).left
+    catching[IOException](out.close()).left
       .map(error => ArchiveEntryError.Finalize(target, Diagnostics.describe(error)))
 
   // POSIX base-name and extension semantics: only `/` separates path elements, a backslash is an ordinary
@@ -215,7 +216,7 @@ object ArchiveExtractor:
 
   private def isFontFile(base: String): Boolean = base.lastIndexOf('.') match
     case -1    => false
-    case index => fontExtensions.contains(base.substring(index + 1).toLowerCase)
+    case index => fontExtensions.contains(base.substring(index + 1).toLowerCase(Locale.ROOT))
 
   /** One extraction pass: the archive being read and where its fonts go. */
   final private case class Session(zip: os.Path, into: os.Path, limits: SizeLimits, entries: ZipInputStream)
