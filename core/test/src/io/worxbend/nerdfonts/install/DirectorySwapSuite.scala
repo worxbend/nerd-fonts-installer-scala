@@ -1,5 +1,9 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.Diagnostics
+
+import java.io.IOException
+
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -63,5 +67,50 @@ object DirectorySwapSuite extends ZIOSpecDefault:
         DirectorySwap.replace(dir / "does-not-exist", dir / "Hack").either.map { result =>
           assertTrue(result.isLeft, os.list(dir).isEmpty)
         }
-      },
+      }
+    ,
+    test("a dangling symlink at the target is moved aside, not mistaken for an absent target"):
+      Workspace.use("directory-swap") { dir =>
+        val target = dir / "Hack"
+        ZIO.attemptBlockingIO(os.symlink(target, dir / "gone")) *>
+          DirectorySwap.replace(staged(dir, "new"), target).either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.isDir(target, followLinks = false),
+              os.read(target / "new.ttf") == "new",
+              !os.exists(dir / "Hack.old", followLinks = false),
+            )
+          }
+      }
+    ,
+    test("a self-referencing symlink at the target is moved aside"):
+      Workspace.use("directory-swap") { dir =>
+        val target = dir / "Hack"
+        ZIO.attemptBlockingIO(os.symlink(target, target)) *>
+          DirectorySwap.replace(staged(dir, "new"), target).either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.isDir(target, followLinks = false),
+              !os.exists(dir / "Hack.old", followLinks = false),
+            )
+          }
+      }
+    ,
+    test("a failed commit with nothing to restore reports the bare rename cause"):
+      val error = IOException("EXDEV")
+      val cause = DirectorySwap.moveIntoCause(error, os.root / "fonts" / "Hack.old", None)
+      assertTrue(cause == Diagnostics.describe(error))
+    ,
+    test("a failed rollback is appended to the commit cause"):
+      val error   = IOException("EXDEV")
+      val backup  = os.root / "fonts" / "Hack.old"
+      val cause   = DirectorySwap.moveIntoCause(error, backup, Some("EBUSY"))
+      val staging = os.root / "fonts" / ".Hack-staging"
+      val target  = os.root / "fonts" / "Hack"
+      assertTrue(
+        cause == s"${Diagnostics.describe(error)}; restore previous fonts from $backup failed: EBUSY",
+        SwapError.MoveInto(staging, target, cause).render ==
+          s"move extracted fonts $staging to $target: ${Diagnostics.describe(error)}; " +
+          s"restore previous fonts from $backup failed: EBUSY",
+      ),
   )

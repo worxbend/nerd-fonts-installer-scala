@@ -16,5 +16,8 @@ private[install] object Cleanup:
   def removeFile(path: os.Path): UIO[Unit] =
     ZIO.attemptBlockingIO(os.remove(path, checkExists = false)).ignore
 
-  def removeTree(path: os.Path): UIO[Unit] =
-    ZIO.attemptBlockingIO(if os.exists(path, followLinks = false) then os.remove.all(path)).ignore
+  def removeTree(path: os.Path): UIO[Unit] = ZIO.attemptBlockingIO(deleteTree(path)).ignore
+
+  /** Never follows a symlink at `path`, so a recursive delete cannot escape into the link's target. */
+  private[install] def deleteTree(path: os.Path): Unit =
+    if os.exists(path, followLinks = false) then os.remove.all(path)

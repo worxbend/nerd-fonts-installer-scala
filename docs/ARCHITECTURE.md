@@ -192,7 +192,8 @@ developer's own config and installs from it.
     `ConfigError.UnsupportedFormat`, never a silent YAML guess.
 12. **Installs are staged, then renamed.** A family is extracted into `<root>/.<Family>-<random>` and becomes
     live only through `DirectorySwap.replace`: remove a stale `<target>.old`, rename the existing target to
-    `.old`, rename the staging directory into place. The second rename is the commit point: before it a
+    `.old`, rename the staging directory into place; the existence checks on the target and the backup never follow a
+    symlink. The second rename is the commit point: before it a
     failure restores the previous fonts (a failed rollback is appended to the `MoveInto` cause), after it a
     cleanup failure is never reported. Only the two renames are masked from interruption; the `.old` delete
     runs after the mask, so an interrupt there leaves a `.old` that the next run removes. An existing

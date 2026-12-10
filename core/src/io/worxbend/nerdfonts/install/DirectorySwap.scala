@@ -42,11 +42,13 @@ object DirectorySwap:
   private def backupOf(target: os.Path): os.Path = target / os.up / s"${target.last}$backupSuffix"
 
   private def removeStale(backup: os.Path): IO[SwapError, Unit] = ZIO
-    .attemptBlockingIO(if os.exists(backup, followLinks = false) then os.remove.all(backup))
+    .attemptBlockingIO(Cleanup.deleteTree(backup))
     .mapError(error => SwapError.RemoveBackup(backup, Diagnostics.describe(error)))
 
   private def moveAside(target: os.Path, backup: os.Path): IO[SwapError, Previous] = ZIO
-    .attemptBlockingIO(os.exists(target))
+    // Not following links: a dangling or looping link at the target must be moved aside like any other
+    // entry, or the commit rename would fail against it on every run.
+    .attemptBlockingIO(os.exists(target, followLinks = false))
     .orDie
     .flatMap: exists =>
       if !exists then ZIO.succeed(Previous.Absent)
@@ -69,7 +71,11 @@ object DirectorySwap:
       ),
     )
 
-  private def moveIntoCause(error: IOException, backup: os.Path, restoreFailure: Option[String]): String =
+  private[install] def moveIntoCause(
+      error: IOException,
+      backup: os.Path,
+      restoreFailure: Option[String],
+  ): String =
     val cause = Diagnostics.describe(error)
     restoreFailure.fold(cause)(restoreCause =>
       s"$cause; restore previous fonts from $backup failed: $restoreCause",
