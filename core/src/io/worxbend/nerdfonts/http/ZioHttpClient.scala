@@ -2,6 +2,8 @@ package io.worxbend.nerdfonts.http
 
 import io.worxbend.nerdfonts.Diagnostics
 
+import zio.Exit
+import zio.IO
 import zio.Scope
 import zio.ZIO
 import zio.ZLayer
@@ -30,14 +32,17 @@ import zio.http.netty.client.NettyClientDriver
  *     host the redirect points at. [[followRedirects]] is a small hand-rolled loop instead, so an
  *     `Authorization` header — none is sent today, but this is the invariant that must hold if one ever is —
  *     is dropped the moment the redirect target's scheme, host or port differs from the original request's,
- *     and an `https` response may never redirect to plain `http`. The replaced JDK client got the latter for
- *     free from `Redirect.NORMAL`; nothing in zio-http provides it, so it is enforced here.
+ *     and an `https` response may never redirect to plain `http`; zio-http provides neither rule.
+ *
+ * Each redirect hop's response lives in its own child scope, closed before the next hop is requested, so a
+ * redirect chain holds at most one open connection; only the final response stays open until the caller's
+ * scope closes.
  */
 final class ZioHttpClient(client: Client) extends HttpClient:
   def get(
       request: HttpRequest,
       limit: ByteLimit,
-      overflow: Overflow = Overflow.Reject,
+      overflow: Overflow,
   ): ZIO[Scope, HttpError, HttpResponse] =
     for
       url       <- ZIO.fromEither(URL.decode(request.url.value)).mapError(transportError)
@@ -55,23 +60,34 @@ final class ZioHttpClient(client: Client) extends HttpClient:
 
   // `ZClient.streaming`, not the deprecated instance `request`/`batched`: `batched` materialises the whole
   // body in memory before this method even returns, which a 768 MiB font archive must never do.
+  // Each hop runs in a child of the caller's scope. A followed redirect closes its child before the next
+  // request; the final response's child (or a failed hop's) is closed with the caller's scope.
   private def followRedirects(request: Request, remaining: Int): ZIO[Scope, Throwable, zio.http.Response] =
-    ZClient
-      .streaming(request)
-      .provideSomeLayer[Scope](ZLayer.succeed(client))
-      .flatMap: response =>
-        if response.status.isRedirection && remaining > 0 then
-          response.header(Header.Location) match
-            case Some(Header.Location(location)) => request.url.resolve(location) match
-                case Right(next) if ZioHttpClient.downgrades(request.url, next) =>
-                  ZIO.fail(ZioHttpClient.DowngradedRedirect(request.url, next))
-                case Right(next)                                                => followRedirects(
-                    request.copy(url = next, headers = headersForRedirect(request, next)),
-                    remaining - 1,
-                  )
-                case Left(_)                                                    => ZIO.succeed(response)
-            case _                               => ZIO.succeed(response)
-        else ZIO.succeed(response)
+    for
+      hop       <- ZIO.scopeWith(_.fork)
+      response  <- hop.extend[Any](ZClient.streaming(request).provideSomeLayer[Scope](ZLayer.succeed(client)))
+      redirect  <- nextHop(request, response, remaining)
+      delivered <- redirect match
+                     case Some(next) => hop.close(Exit.unit) *> followRedirects(next, remaining - 1)
+                     case None       => ZIO.succeed(response)
+    yield delivered
+
+  /** The request a redirect response sends us to, if it is one this client follows; a downgrade fails. */
+  private def nextHop(
+      request: Request,
+      response: zio.http.Response,
+      remaining: Int,
+  ): IO[Throwable, Option[Request]] =
+    if !response.status.isRedirection || remaining <= 0 then ZIO.none
+    else
+      response.header(Header.Location) match
+        case Some(Header.Location(location)) => request.url.resolve(location) match
+            case Right(next) if ZioHttpClient.downgrades(request.url, next) =>
+              ZIO.fail(ZioHttpClient.DowngradedRedirect(request.url, next))
+            case Right(next)                                                =>
+              ZIO.some(request.copy(url = next, headers = headersForRedirect(request, next)))
+            case Left(_)                                                    => ZIO.none
+        case _                               => ZIO.none
 
   // Keyed on the whole origin, not the host alone: a same-host `https` -> `http` hop is a different origin
   // and must not carry credentials either.
@@ -83,8 +99,10 @@ final class ZioHttpClient(client: Client) extends HttpClient:
     val merged = Map("User-Agent" -> HttpRequest.userAgent) ++ request.headers
     Headers(merged.toSeq.map((name, value) => Header.Custom(name, value)))
 
-  private def contentLength(response: zio.http.Response): Option[Long] =
-    response.header(Header.ContentLength).collect { case Header.ContentLength(length) => length }
+  private def contentLength(response: zio.http.Response): Option[Long] = response
+    .header(Header.ContentLength)
+    .collect:
+      case Header.ContentLength(length) => length
 
   private def transportError(cause: Throwable): HttpError = HttpError.Transport(Diagnostics.describe(cause))
 
@@ -92,10 +110,9 @@ object ZioHttpClient:
   private val maxRedirects: Int = 5
 
   /**
-   * An `https` response may never send us to plain `http`. The replaced JDK client got this from
-   * `Redirect.NORMAL`; zio-http offers no equivalent, so it is enforced here. Exposed to the tests because
-   * proving it end to end would need a TLS loopback server whose certificate this client would — correctly —
-   * refuse.
+   * An `https` response may never send us to plain `http`; zio-http offers no such rule, so it is enforced
+   * here. Exposed to the tests because proving it end to end would need a TLS loopback server whose
+   * certificate this client would — correctly — refuse.
    */
   private[http] def downgrades(from: URL, to: URL): Boolean = isSecure(from) && !isSecure(to)
 

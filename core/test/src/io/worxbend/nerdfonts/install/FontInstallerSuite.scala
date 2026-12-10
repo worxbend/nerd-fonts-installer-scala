@@ -174,7 +174,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           def get(
               request: HttpRequest,
               limit: ByteLimit,
-              overflow: io.worxbend.nerdfonts.http.Overflow = io.worxbend.nerdfonts.http.Overflow.Reject,
+              overflow: io.worxbend.nerdfonts.http.Overflow,
           ): ZIO[Scope, HttpError, HttpResponse] = canned.get(request, limit, overflow).map { response =>
             if request.url == downloadUrl("Hack") then
               response.copy(body =
@@ -228,7 +228,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           def get(
               request: HttpRequest,
               limit: ByteLimit,
-              overflow: io.worxbend.nerdfonts.http.Overflow = io.worxbend.nerdfonts.http.Overflow.Reject,
+              overflow: io.worxbend.nerdfonts.http.Overflow,
           ): ZIO[Scope, HttpError, HttpResponse] =
             if downloads.contains(request.url) then
               ZIO.succeed(inFlight.incrementAndGet()) *>

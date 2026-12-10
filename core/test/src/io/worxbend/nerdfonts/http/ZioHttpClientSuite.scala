@@ -4,6 +4,7 @@ import io.worxbend.nerdfonts.http.HttpClient.getString
 
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 import scala.util.Using
@@ -11,6 +12,7 @@ import scala.util.Using
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import zio.IO
+import zio.Scope
 import zio.ZIO
 import zio.durationInt
 import zio.http.ClientSSLConfig
@@ -41,11 +43,20 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
 
   private def withServer[A](respond: HttpExchange => Served)(
       test: (HttpClient, Url) => IO[Nothing, A],
-  ): ZIO[HttpClient, Nothing, A] = ZIO.acquireReleaseWith(ZIO.succeed(startServer(respond)))(server =>
-    ZIO.succeed(server.stop(0)),
-  ): server =>
-    ZIO.serviceWithZIO[HttpClient]: client =>
-      test(client, Url(s"http://127.0.0.1:${server.getAddress.getPort}/asset"))
+  ): ZIO[HttpClient, Nothing, A] = ZIO.scoped:
+    for
+      origin <- serving(respond)
+      client <- ZIO.service[HttpClient]
+      result <- test(client, Url(s"$origin/asset"))
+    yield result
+
+  /** A loopback server stopped with the scope; yields its origin, `http://127.0.0.1:<port>`. */
+  private def serving(respond: HttpExchange => Served): ZIO[Scope, Nothing, String] = ZIO
+    .acquireRelease(ZIO.succeed(startServer(respond)))(server => ZIO.succeed(server.stop(0)))
+    .map(server => s"http://127.0.0.1:${server.getAddress.getPort}")
+
+  private def authorizationOf(exchange: HttpExchange): Option[String] =
+    Option(exchange.getRequestHeaders.getFirst("Authorization"))
 
   private def startServer(respond: HttpExchange => Served): HttpServer =
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -140,11 +151,42 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     ,
     test("a redirect chain longer than the cap stops instead of looping"):
       // Every hop redirects, so only the cap can end this. The last 3xx is delivered as a Status error.
-      withServer(_ => Served(302, "", location = Some("/next"))): (client, url) =>
+      val exchanges                       = AtomicInteger(0)
+      val respond: HttpExchange => Served = _ =>
+        val _ = exchanges.incrementAndGet()
+        Served(302, "", location = Some("/next"))
+      withServer(respond): (client, url) =>
         client
           .getString(HttpRequest(url), limit)
           .either
-          .map(result => assertTrue(result == Left(HttpError.Status(302))))
+          // The initial request plus the five redirects the cap allows.
+          .map(result => assertTrue(result == Left(HttpError.Status(302)), exchanges.get() == 6))
+    ,
+    test("a cross-origin redirect drops the Authorization header"):
+      val seenByTarget = AtomicReference(Option("not reached"))
+      ZIO.scoped:
+        for
+          target <- serving: exchange =>
+                      seenByTarget.set(authorizationOf(exchange))
+                      Served(200, "arrived")
+          origin <- serving(_ => Served(302, "", location = Some(s"$target/landing")))
+          client <- ZIO.service[HttpClient]
+          request = HttpRequest(Url(s"$origin/asset"), Map("Authorization" -> "token x"))
+          result <- client.getString(request, limit).either
+        yield assertTrue(result == Right("arrived"), seenByTarget.get().isEmpty)
+    ,
+    test("a same-origin redirect keeps the Authorization header"):
+      val seenAfterRedirect               = AtomicReference(Option.empty[String])
+      val respond: HttpExchange => Served = exchange =>
+        if exchange.getRequestURI.getPath == "/asset" then Served(302, "", location = Some("/moved"))
+        else
+          seenAfterRedirect.set(authorizationOf(exchange))
+          Served(200, "arrived")
+      withServer(respond): (client, url) =>
+        client
+          .getString(HttpRequest(url, Map("Authorization" -> "token x")), limit)
+          .either
+          .map(result => assertTrue(result == Right("arrived"), seenAfterRedirect.get().contains("token x")))
     ,
     test("a redirect without a Location header is delivered as its status"):
       withServer(_ => Served(302, "")): (client, url) =>

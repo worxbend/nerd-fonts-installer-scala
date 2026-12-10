@@ -32,7 +32,7 @@ final class InMemoryHttpClient(routes: Map[Url, InMemoryHttpClient.Response]) ex
   def get(
       request: HttpRequest,
       limit: ByteLimit,
-      overflow: Overflow = Overflow.Reject,
+      overflow: Overflow,
   ): ZIO[Scope, HttpError, HttpResponse] =
     ZIO.succeed(recorded.updateAndGet(_ :+ request)) *> (routes.get(request.url) match
       case None                                                            => ZIO.fail(HttpError.Transport(s"no route for ${request.url.value}"))

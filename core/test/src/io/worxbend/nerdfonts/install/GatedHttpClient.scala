@@ -24,7 +24,7 @@ final private[install] class GatedHttpClient(delegate: HttpClient, gates: Map[Ur
   def get(
       request: HttpRequest,
       limit: ByteLimit,
-      overflow: Overflow = Overflow.Reject,
+      overflow: Overflow,
   ): ZIO[Scope, HttpError, HttpResponse] = gates.get(request.url) match
     case None        => delegate.get(request, limit, overflow)
     case Some(latch) =>
