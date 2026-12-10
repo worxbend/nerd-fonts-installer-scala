@@ -3,7 +3,7 @@ package io.worxbend.nerdfonts.http
 import scala.concurrent.duration.FiniteDuration
 
 /**
- * Why a GET did not deliver a body to `consume`.
+ * Why a GET did not deliver its body.
  *
  * `TooLarge` carries the declared `Content-Length` when the adapter rejected the response on the header
  * alone, so that the message can print that number when it is known and only the bare limit otherwise.

@@ -5,7 +5,7 @@ final case class HttpRequest(url: Url, headers: Map[String, String] = Map.empty)
 
 object HttpRequest:
   /**
-   * The product identity string: the one place it is spelled, so `JdkHttpClient`'s default and any caller
+   * The product identity string: the one place it is spelled, so `ZioHttpClient.headersFor`'s default and any caller
    * that sends it explicitly (`GitHubReleaseCatalogue`, which the Accept header sits next to) cannot drift.
    */
   val userAgent: String = "nerd-fonts-installer"

@@ -68,8 +68,8 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     case Stderr.Discard => Redirect.DISCARD
 
   // Stdout is drained before waiting so a chatty child can never fill the pipe and deadlock against us. The
-  // drain is a classic pipe read, which ignores fiber/thread interruption (a background-process-group `stty`
-  // blocked on `tcsetattr` after SIGTTOU is the case that matters): it runs on a forked fiber that is never
+  // drain is a classic pipe read, which ignores fiber/thread interruption (a child blocked on its terminal
+  // is the case that matters): it runs on a forked fiber that is never
   // joined if the caller is interrupted first, and interrupting the join (a pure ZIO await, always
   // interruptible) destroys the process instead, which EOFs the pipe and lets the forked fiber finish on its
   // own. `waitFor` itself is genuinely interruptible: unlike the pipe read, the JDK implements it so that
@@ -115,7 +115,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // A `PATH` search must never resolve a binary relative to the current directory: the resolved binary
   // would then depend on the working directory and be trivially hijackable. An empty entry is exactly that
   // case (`.` to a shell), and so is a bare relative entry (`sub/dir`). Only absolute entries are searched,
-  // so a leading/trailing `:` or a `.` on `PATH` can never make this resolve `fc-cache` or `stty` to a
+  // so a leading/trailing `:` or a `.` on `PATH` can never make this resolve `fc-cache` or any other program to a
   // binary the user did not put there.
   private def searchPath: UIO[Vector[os.Path]] = env
     .variable("PATH")

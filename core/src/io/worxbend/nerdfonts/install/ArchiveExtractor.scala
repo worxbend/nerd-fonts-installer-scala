@@ -239,7 +239,7 @@ object ExtractedCount:
   extension (count: ExtractedCount) def value: Int = count
 
 /**
- * Why an archive could not be extracted. Each case carries the archive path even though the caller's
+ * Why an archive could not be extracted. Every case except `Entry` carries the archive path even though the caller's
  * `extract <zip> to <staging>: ` prefix already repeats it; that doubling is intentional and is part of
  * the message this program emits.
  */

@@ -21,9 +21,9 @@ enum InstallEvent:
 /**
  * Where the engine's progress goes.
  *
- * Contract: `emit` is invoked from one thread at a time, in submission order. `FontInstaller` serialises the
- * concurrent family workers through an Ox `Actor`, so an implementation is a plain writer and must not add
- * locking of its own.
+ * Contract: `FontInstaller` serialises every `emit` through a run-scoped single-permit `Semaphore`, so `emit`
+ * is called from one fiber at a time, in submission order; an implementation is a plain writer and must not
+ * add locking of its own.
  */
 trait InstallEventSink:
   def emit(event: InstallEvent): Unit

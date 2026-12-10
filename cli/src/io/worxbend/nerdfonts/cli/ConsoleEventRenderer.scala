@@ -13,7 +13,7 @@ import java.io.PrintWriter
  *
  * The `match` is exhaustive without a wildcard so a new event cannot ship unrendered. There is no locking:
  * the `InstallEventSink` contract promises one caller at a time, and `FontInstaller` keeps that promise
- * through its actor. Glyphs are part of the wording and survive `Plain` mode; only colour is dropped.
+ * through a per-run semaphore. Glyphs are part of the wording and survive `Plain` mode; only colour is dropped.
  */
 final class ConsoleEventRenderer(out: PrintWriter, err: PrintWriter, colours: ColourMode)
     extends InstallEventSink:

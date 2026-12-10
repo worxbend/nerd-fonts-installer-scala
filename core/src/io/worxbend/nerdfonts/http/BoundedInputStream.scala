@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicLong
  * that [[exceeded]] can tell "exactly at the limit" from "over it" without buffering anything. In
  * `Overflow.Truncate` mode the stream reports EOF at the limit and the excess is never read.
  *
- * The HTTP port caps its own bodies with a chunk-aware `ZStream` operator instead (see
- * [[ResponseDelivery.cappedBody]]); this class now backs only [[io.worxbend.nerdfonts.install.ArchiveExtractor]],
+ * The HTTP port caps its own bodies with a chunk-aware `ZStream` operator in `ResponseDelivery` instead;
+ * this class now backs only [[io.worxbend.nerdfonts.install.ArchiveExtractor]],
  * which reads a local, already-downloaded zip through a plain synchronous `InputStream`. The counter is an
  * `AtomicLong` only to avoid a mutable field; a stream is used from one thread at a time.
  */

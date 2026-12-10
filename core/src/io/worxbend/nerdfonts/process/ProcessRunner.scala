@@ -4,7 +4,7 @@ import zio.IO
 import zio.UIO
 
 /**
- * The one way this application starts a subprocess (`fc-cache`, `stty`). Everything goes through an argv
+ * The one way this application starts a subprocess (such as `fc-cache`). Everything goes through an argv
  * vector, never a shell, so a destination path containing `$` or a space cannot become shell syntax.
  */
 trait ProcessRunner:
@@ -26,7 +26,7 @@ final case class ProcessSpec(
   /** The program name for messages; empty when the spec is (mis)constructed without one. */
   def program: String = command.headOption.getOrElse("")
 
-/** Where a child's stdin comes from; `FromFile` exists for `stty`, which must talk to `/dev/tty`. */
+/** Where a child's stdin comes from; `FromFile` redirects the child's stdin from a file (for example `/dev/tty`). */
 enum Stdin:
   case Inherit
   case FromFile(path: os.Path)
