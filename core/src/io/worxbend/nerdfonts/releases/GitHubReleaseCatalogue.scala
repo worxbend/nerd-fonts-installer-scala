@@ -8,6 +8,8 @@ import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.HttpRequest
 import io.worxbend.nerdfonts.http.Url
 
+import java.util.Locale
+
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
@@ -22,9 +24,9 @@ import zio.json.ast.Json
  *
  * Pagination stops when a raw page is empty, not when filtering emptied it: a page of only drafts or
  * asset-less releases must not hide usable releases further on. Each page has one overall deadline
- * covering connect, headers, body and decode — a single 30s budget per page; the port itself
- * only bounds connect and read separately. The page body is capped so a hostile or broken API cannot make
- * the process buffer without bound.
+ * covering connect, headers, body and decode. The HTTP port bounds only the connect attempt, so this
+ * per-page deadline is the only bound on headers, body and decode. The page body is capped so a hostile
+ * or broken API cannot make the process buffer without bound.
  */
 final class GitHubReleaseCatalogue private (
     http: HttpClient,
@@ -64,8 +66,7 @@ final class GitHubReleaseCatalogue private (
     Map("Accept" -> "application/vnd.github+json", "User-Agent" -> HttpRequest.userAgent),
   )
 
-  private def timedOut: ReleaseError =
-    ReleaseError.Http(HttpError.Transport(s"timed out after ${pageBudget.pageTimeout}"))
+  private def timedOut: ReleaseError = ReleaseError.Http(HttpError.timedOut(pageBudget.pageTimeout))
 
 object GitHubReleaseCatalogue:
   val defaultBaseUrl: Url                = Url("https://api.github.com/repos/ryanoasis/nerd-fonts/releases")
@@ -98,12 +99,11 @@ private[releases] object ReleasePageDecoder:
     for
       json   <- parse(body)
       items  <- json.asArray.map(_.toVector).toRight(malformed("expected a JSON array of releases"))
-      usable <- items.foldLeft[Either[ReleaseError, Vector[Release]]](Right(Vector.empty)): (acc, item) =>
-                  acc.flatMap(releases => decodeRelease(item).map(releases ++ _))
+      usable <- traverse(items)(decodeRelease).map(_.flatten)
     yield ReleasePage(items.size, usable)
 
   private[releases] def familiesFromAssets(assets: Vector[String]): Vector[String] = assets
-    .filter(_.toLowerCase.endsWith(zipSuffix))
+    .filter(_.toLowerCase(Locale.ROOT).endsWith(zipSuffix))
     .map(_.dropRight(zipSuffix.length))
     .filter(_.nonEmpty)
     .distinct
@@ -134,9 +134,7 @@ private[releases] object ReleasePageDecoder:
       case None         => Right(Vector.empty)
       case Some(assets) => assets.asArray
           .toRight(malformed("field assets: expected an array"))
-          .flatMap: entries =>
-            entries.foldLeft[Either[ReleaseError, Vector[String]]](Right(Vector.empty)): (acc, asset) =>
-              acc.flatMap(names => assetName(asset).map(names :+ _))
+          .flatMap(entries => traverse(entries.toVector)(assetName))
 
   private def assetName(asset: Json): Either[ReleaseError, String] =
     asset.asObject.toRight(malformed("asset entry is not an object")).flatMap(optionalString(_, "name"))
@@ -150,5 +148,11 @@ private[releases] object ReleasePageDecoder:
     fields.get(key).filterNot(_ == Json.Null) match
       case None        => Right(false)
       case Some(value) => value.asBoolean.toRight(malformed(s"field $key: expected a boolean"))
+
+  /** Applies `f` in order, stopping at the first error. */
+  private def traverse[A, B](items: Vector[A])(
+      f: A => Either[ReleaseError, B],
+  ): Either[ReleaseError, Vector[B]] = items.foldLeft[Either[ReleaseError, Vector[B]]](Right(Vector.empty)):
+    (acc, item) => acc.flatMap(done => f(item).map(done :+ _))
 
   private def malformed(message: String): ReleaseError = ReleaseError.Decode(message)

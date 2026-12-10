@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.http
 
+import scala.concurrent.duration.FiniteDuration
+
 /**
  * Why a GET did not deliver a body to `consume`.
  *
@@ -19,6 +21,9 @@ enum HttpError:
     case TooLarge(limit, None)           => s"exceeds ${limit.render} byte limit"
 
 object HttpError:
+  /** A request that did not finish within `after`; the one wording every deadline uses. */
+  def timedOut(after: FiniteDuration): HttpError = Transport(s"timed out after $after")
+
   extension (status: Status)
     /**
      * `"<code> <reason>"`, or just `"<code>"` for an unregistered code. `java.net.http` exposes no reason

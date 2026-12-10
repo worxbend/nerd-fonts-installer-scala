@@ -98,11 +98,10 @@ final class FontInstaller(
       selector: ReleaseSelector,
       emit: InstallEvent => UIO[Unit],
   ): UIO[Map[FamilyName, Sha256Digest]] =
-    val request  = HttpRequest(urls.checksums(selector))
-    val timedOut = HttpError.Transport(s"timed out after $manifestTimeout")
+    val request = HttpRequest(urls.checksums(selector))
     http
       .getString(request, limits.manifest, Overflow.Truncate)
-      .timeoutFail(timedOut)(Duration.fromScala(manifestTimeout))
+      .timeoutFail(HttpError.timedOut(manifestTimeout))(Duration.fromScala(manifestTimeout))
       .foldZIO(
         error => emit(InstallEvent.ChecksumManifestUnavailable(error.render)).as(Map.empty),
         text => ZIO.succeed(ChecksumManifest.parse(text)),

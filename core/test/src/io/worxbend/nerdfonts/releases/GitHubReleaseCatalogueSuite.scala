@@ -9,9 +9,12 @@ import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 import io.worxbend.nerdfonts.http.Url
 
+import java.util.Locale
+
 import scala.concurrent.duration.DurationInt
 
 import zio.Chunk
+import zio.ZIO
 import zio.json.*
 import zio.json.ast.Json
 import zio.test.Spec
@@ -42,6 +45,12 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
 
   private def tag(value: String): ReleaseTag =
     ReleaseTag.parse(value).getOrElse(throw AssertionError(s"blank tag $value"))
+
+  /** Sets the JVM default locale and returns the one it replaced, so a test can restore it. */
+  private def swapDefaultLocale(next: Locale): Locale =
+    val previous = Locale.getDefault
+    Locale.setDefault(next)
+    previous
 
   private def catalogue(http: InMemoryHttpClient, maxPages: Int): GitHubReleaseCatalogue =
     GitHubReleaseCatalogue(http, baseUrl = base, maxPages = maxPages)
@@ -207,6 +216,14 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val assets =
         Vector("JetBrainsMono.zip", "README.md", "Hack.ZIP", "JetBrainsMono.zip", "SymbolsOnly.tar.xz")
       assertTrue(ReleasePageDecoder.familiesFromAssets(assets) == Vector("Hack", "JetBrainsMono"))
+    ,
+    test("an upper-case .ZIP asset is a family under a Turkish default locale"):
+      // The families are computed inside the locale window; the assertion runs after it is restored.
+      ZIO
+        .acquireReleaseWith(ZIO.succeed(swapDefaultLocale(Locale.forLanguageTag("tr"))))(previous =>
+          ZIO.succeed(swapDefaultLocale(previous)),
+        )(_ => ZIO.succeed(ReleasePageDecoder.familiesFromAssets(Vector("Foo.ZIP"))))
+        .map(families => assertTrue(families == Vector("Foo")))
     ,
     test("page URLs append to an existing query string"):
       val url = GitHubReleaseCatalogue.pageUrl(Url("https://example.test/releases?existing=1"), 3)
