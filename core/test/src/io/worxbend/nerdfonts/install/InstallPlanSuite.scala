@@ -1,10 +1,10 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.fonts.DryRun
-import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
-import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.Url
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
@@ -13,10 +13,6 @@ import zio.test.assertTrue
 
 object InstallPlanSuite extends ZIOSpecDefault:
   private val root = os.Path("/fonts")
-
-  private def family(name: String): FamilyName = FamilyName.parse(name) match
-    case Right(value) => value
-    case Left(error)  => throw new AssertionError(s"unsafe $name: ${error.render}")
 
   private def request(selector: ReleaseSelector, names: String*): InstallRequest =
     InstallRequest(selector, root, names.toVector.map(family), RefreshFontCache.Disabled, DryRun.Disabled)
@@ -44,8 +40,7 @@ object InstallPlanSuite extends ZIOSpecDefault:
       assertTrue(plan.families.map(_.name.value) == Vector("Z", "A", "M"))
     ,
     test("a tagged selector plans the tagged download URL"):
-      val tag  = ReleaseTag.parse("v3.4.0").getOrElse(throw new AssertionError("blank tag"))
-      val plan = InstallPlan.of(request(ReleaseSelector.Tagged(tag), "Hack"))
+      val plan = InstallPlan.of(request(ReleaseSelector.Tagged(tag("v3.4.0")), "Hack"))
       assertTrue(
         plan.families.map(_.url.value) ==
           Vector("https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/Hack.zip"),

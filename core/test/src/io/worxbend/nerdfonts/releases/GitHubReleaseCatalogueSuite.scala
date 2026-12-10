@@ -1,7 +1,7 @@
 package io.worxbend.nerdfonts.releases
 
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
-import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.InMemoryHttpClient
@@ -42,9 +42,6 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
   private def json(entries: Json.Obj*): Response = Response.ok(Json.Arr(Chunk.from(entries)).toJson)
 
   private val emptyPage = json()
-
-  private def tag(value: String): ReleaseTag =
-    ReleaseTag.parse(value).getOrElse(throw AssertionError(s"blank tag $value"))
 
   /** Sets the JVM default locale and returns the one it replaced, so a test can restore it. */
   private def swapDefaultLocale(next: Locale): Locale =

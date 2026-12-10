@@ -1,8 +1,8 @@
 package io.worxbend.nerdfonts.releases
 
-import io.worxbend.nerdfonts.fonts.FamilyName
+import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
-import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.Url
 
 import zio.test.ZIOSpecDefault
@@ -13,12 +13,7 @@ import zio.test.assertTrue
  * classes.
  */
 object ReleaseUrlsSuite extends ZIOSpecDefault:
-  private def family(name: String): FamilyName = FamilyName.parse(name) match
-    case Right(value) => value
-    case Left(error)  => throw new AssertionError(s"unsafe $name: ${error.render}")
-
-  private def tagged(tag: String): ReleaseSelector =
-    ReleaseSelector.Tagged(ReleaseTag.parse(tag).getOrElse(throw new AssertionError(s"blank $tag")))
+  private def tagged(value: String): ReleaseSelector = ReleaseSelector.Tagged(tag(value))
 
   def spec = suite("ReleaseUrls")(
     test("the latest selector uses the latest/download shape"):

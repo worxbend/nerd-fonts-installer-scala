@@ -1,6 +1,6 @@
 package io.worxbend.nerdfonts.install
 
-import io.worxbend.nerdfonts.fonts.FamilyName
+import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.HttpError
@@ -16,10 +16,6 @@ import zio.test.assertTrue
 
 /** The message table of SPEC §6.3, one row per test. */
 object InstallErrorSuite extends ZIOSpecDefault:
-  private def family(name: String): FamilyName = FamilyName.parse(name) match
-    case Right(value) => value
-    case Left(error)  => throw new AssertionError(error.render)
-
   private def digest(hex: String): Sha256Digest = Sha256Digest.parse(hex) match
     case Some(value) => value
     case None        => throw new AssertionError(s"bad digest $hex")

@@ -1,6 +1,6 @@
 package io.worxbend.nerdfonts.releases
 
-import io.worxbend.nerdfonts.fonts.FamilyName
+import io.worxbend.nerdfonts.TestValues.family
 
 import java.security.MessageDigest
 
@@ -10,10 +10,6 @@ import zio.test.assertTrue
 object ChecksumManifestSuite extends ZIOSpecDefault:
   private val hackDigest      = "a" * 64
   private val jetBrainsDigest = "b" * 64
-
-  private def family(name: String): FamilyName = FamilyName.parse(name) match
-    case Right(value) => value
-    case Left(error)  => throw new AssertionError(s"unsafe $name: ${error.render}")
 
   private def digest(hex: String): Sha256Digest = Sha256Digest.parse(hex) match
     case Some(value) => value

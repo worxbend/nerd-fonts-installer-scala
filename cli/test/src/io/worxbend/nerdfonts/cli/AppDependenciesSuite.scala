@@ -4,6 +4,7 @@ import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
+import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.install.InstallEvent
 import io.worxbend.nerdfonts.install.InstallEventSink
 import io.worxbend.nerdfonts.install.InstallRequest
@@ -31,7 +32,9 @@ object AppDependenciesSuite extends ZIOSpecDefault:
     DryRun.Enabled,
   )
 
-  private def plannedUrls(variables: Map[String, String]): ZIO[Any, Throwable, Vector[String]] = ZIO.scoped:
+  private def plannedUrls(
+      variables: Map[String, String],
+  ): ZIO[Any, Throwable, (Either[InstallError, Unit], Vector[String])] = ZIO.scoped:
     for
       deps   <- AppDependencies.production(environment(variables), tempDir)
       seen    = AtomicReference(Vector.empty[String])
@@ -40,26 +43,30 @@ object AppDependenciesSuite extends ZIOSpecDefault:
                     case InstallEvent.WouldInstall(_, url, _) => val _ = seen.updateAndGet(_ :+ url.value)
                     case _                                    => ()
       result <- deps.installFonts(request, sink).either
-    yield
-      val _ = result
-      seen.get
+    yield (result, seen.get)
 
   override def spec: Spec[TestEnvironment, Any] = suite("AppDependencies")(
     test("production builds release URLs against GitHub by default"):
-      plannedUrls(Map.empty).map(urls =>
+      plannedUrls(Map.empty).map((result, urls) =>
         assertTrue(
+          result == Right(()),
           urls == Vector("https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Hack.zip"),
         ),
       )
     ,
     test("production honours the undocumented base URL test hook"):
-      plannedUrls(Map(AppDependencies.baseUrlVariable -> "http://127.0.0.1:9/releases/")).map(urls =>
-        assertTrue(urls == Vector("http://127.0.0.1:9/releases/latest/download/Hack.zip")),
+      plannedUrls(Map(AppDependencies.baseUrlVariable -> "http://127.0.0.1:9/releases/")).map(
+        (result, urls) =>
+          assertTrue(
+            result == Right(()),
+            urls == Vector("http://127.0.0.1:9/releases/latest/download/Hack.zip"),
+          ),
       )
     ,
     test("a blank base URL variable keeps the GitHub base"):
-      plannedUrls(Map(AppDependencies.baseUrlVariable -> "  ")).map(urls =>
+      plannedUrls(Map(AppDependencies.baseUrlVariable -> "  ")).map((result, urls) =>
         assertTrue(
+          result == Right(()),
           urls == Vector("https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Hack.zip"),
         ),
       ),

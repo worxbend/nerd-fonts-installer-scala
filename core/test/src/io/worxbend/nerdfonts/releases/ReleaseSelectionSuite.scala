@@ -1,16 +1,13 @@
 package io.worxbend.nerdfonts.releases
 
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
-import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.HttpError
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
 object ReleaseSelectionSuite extends ZIOSpecDefault:
-  private def tag(value: String): ReleaseTag =
-    ReleaseTag.parse(value).getOrElse(throw new AssertionError(s"blank tag $value"))
-
   private val newest   = Release("v3.4.0", tag("v3.4.0"), Vector("Hack"))
   private val older    = Release("v3.3.0", tag("v3.3.0"), Vector("Hack"))
   private val releases = Vector(newest, older)
