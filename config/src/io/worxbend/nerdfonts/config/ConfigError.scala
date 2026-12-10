@@ -9,13 +9,12 @@ import io.worxbend.nerdfonts.fonts.Quoting
  *
  * `render` yields the detail only: the CLI prefixes it with `load config <path>: ` or
  * `load discovered config <path>: ` depending on how the path was chosen, so one error type serves both routes.
- * `NotFound` is kept apart from `Unreadable` because discovery skips only the former; a candidate that
- * exists but cannot be read or parsed is fatal, since it is almost certainly the file the user meant.
+ * `NotFound` is kept apart from `Unreadable` because discovery skips the former (and an `Unreadable` under a
+ * regular-file parent, which cannot exist); a candidate that exists but cannot be read or parsed is fatal,
+ * since it is almost certainly the file the user meant.
  *
- * `Parse` carries any failure zio-config reports for a file that was read: a syntax error thrown when the
- * provider is built, or a schema/value error folded down to one line from a `Config.Error`. Strict per-key
- * decoding (unknown fields, wrong-typed leaves) is gone with the hand-rolled stack: zio-config accepts unknown
- * keys and coerces scalars, so the only remaining format failure is a file that will not parse at all.
+ * zio-config accepts unknown keys and coerces scalars, so `Parse` is either a provider syntax error or a value
+ * that does not fit the schema, folded to one line.
  */
 enum ConfigError:
   case NotFound(path: os.Path)
@@ -24,6 +23,18 @@ enum ConfigError:
   case UnsupportedFormat(path: os.Path, extension: String)
   case Invalid(path: os.Path, cause: ConfigValidationError)
   case NoWorkingDirectory(cause: EnvironmentError)
+
+  /**
+   * The config file this error is about; `None` only when no candidate could be built. Named apart from the
+   * cases' own `path` field, which a member of the same name would clash with.
+   */
+  def configPath: Option[os.Path] = this match
+    case NotFound(path)             => Some(path)
+    case Unreadable(path, _)        => Some(path)
+    case Parse(path, _)             => Some(path)
+    case UnsupportedFormat(path, _) => Some(path)
+    case Invalid(path, _)           => Some(path)
+    case NoWorkingDirectory(_)      => None
 
   def render: String = this match
     case NotFound(path)               => s"open $path: no such file or directory"

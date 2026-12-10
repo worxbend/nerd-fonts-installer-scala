@@ -47,7 +47,7 @@ object AppFailure:
     else s"$noConfigFound; pass --config, set $variable, or create one of: ${candidates.mkString(", ")}"
 
   // A missing working directory has no candidate path to name, so that error is returned unwrapped.
-  private def renderDiscovered(cause: ConfigError): String = configPath(cause) match
+  private def renderDiscovered(cause: ConfigError): String = cause.configPath match
     case Some(path) => s"load discovered config $path: ${cause.render}"
     case None       => cause.render
 
@@ -57,17 +57,9 @@ object AppFailure:
   // path, so the inner error would otherwise disagree with the raw spelling the outer wrap shows). A
   // discovered candidate has no separate raw spelling — it is already the path `renderDiscovered` prints — so
   // this is a no-op there.
-  private def renderAsTyped(cause: ConfigError, raw: String): String = configPath(cause) match
+  private def renderAsTyped(cause: ConfigError, raw: String): String = cause.configPath match
     case Some(path) => cause.render.replace(path.toString, raw)
     case None       => cause.render
-
-  private def configPath(cause: ConfigError): Option[os.Path] = cause match
-    case ConfigError.NotFound(path)             => Some(path)
-    case ConfigError.Unreadable(path, _)        => Some(path)
-    case ConfigError.Parse(path, _)             => Some(path)
-    case ConfigError.UnsupportedFormat(path, _) => Some(path)
-    case ConfigError.Invalid(path, _)           => Some(path)
-    case ConfigError.NoWorkingDirectory(_)      => None
 
 /**
  * Where an interrupt landed. A SIGINT during the install is reported with the `install fonts: ` prefix, and
