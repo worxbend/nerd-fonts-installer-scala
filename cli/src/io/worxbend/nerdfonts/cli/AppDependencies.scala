@@ -19,6 +19,7 @@ import io.worxbend.nerdfonts.install.FontInstaller
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.install.InstallEventSink
 import io.worxbend.nerdfonts.install.InstallRequest
+import io.worxbend.nerdfonts.install.SizeLimits
 import io.worxbend.nerdfonts.process.JdkProcessRunner
 import io.worxbend.nerdfonts.releases.GitHubReleaseCatalogue
 import io.worxbend.nerdfonts.releases.Release
@@ -70,8 +71,9 @@ object AppDependencies:
       urls     <- releaseUrls(env)
     yield
       val processes = JdkProcessRunner(env)
-      val catalogue = GitHubReleaseCatalogue(http)
-      val installer = FontInstaller(http, tempDir, FcCacheRefresher(processes), urls = urls)
+      val limits    = SizeLimits.default
+      val catalogue = GitHubReleaseCatalogue(http, pageLimit = limits.apiPage)
+      val installer = FontInstaller(http, tempDir, FcCacheRefresher(processes), limits = limits, urls = urls)
       AppDependencies(
         environment = env,
         colours = colours,

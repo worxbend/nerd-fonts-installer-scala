@@ -56,7 +56,7 @@ the only thing that decides which host a run downloads from.
 | Fan-out | `FontInstaller.installAll` | `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`; a run-scoped `Semaphore.make(1)` guards every `sink.emit`. The first family to fail short-circuits `foreachPar`, which interrupts the in-flight fibers |
 | Family | `FontInstaller.installFamily` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip and staging dir are removed via `acquireReleaseWith`; `.timeoutFail(TimedOut)(familyDeadline)` wraps only the download-through-swap step, *inside* the temp zip's `acquireReleaseWith`, not the whole family body — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
 | Font cache | `FontInstaller.refreshCache` | `refresher.availability` decides between the `FontCacheUnavailable` warning and `RefreshingFontCache` → `refresh(root)` → `FontCacheRefreshed`; `FcCacheRefresher` runs `fc-cache -f <root>` with every stream inherited |
-| Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries |
+| Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries; `AppDependencies.production` hands `apiPage` to `GitHubReleaseCatalogue` as its `pageLimit` |
 | Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `acquireReleaseWith` finalizers and after a swap's commit point, outside its uninterruptible region; swallows non-fatal exceptions only, so an interrupt still propagates |
 
 Deadlines and concurrency constants live on the `FontInstaller` companion: `maxConcurrentInstalls = 4`,
@@ -279,7 +279,9 @@ one concern per function; scaladoc on public types explains why, not what.
   blank value as "absent" rather than as an error; `InstallConfig.validated` turns absence into the
   `release is required` / `destination is required` messages.
 - **`GitHubReleaseCatalogue` owns its page cap default (8 MiB).** `SizeLimits` lives in `install`, which is
-  built after this package; the engine passes its own value if it wants a single source of truth.
+  built after this package, so `releases` must not import it. `AppDependencies.production` hands
+  `SizeLimits.apiPage` (whose default is `GitHubReleaseCatalogue.defaultPageLimit`) to the catalogue as
+  `pageLimit`, so the composition root wires one source of truth.
 - **Control characters and backslashes in a family name are quoted (`Quoting`)** so a name containing NUL or a
   backslash renders escaped and never reaches the terminal raw.
 - **JSON decoding is strict.** A `tag_name` that is not a string, or `assets` that is not an array, is a

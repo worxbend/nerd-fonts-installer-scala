@@ -578,7 +578,9 @@ reasoning.
   `fontFile + 1` cap and the running total. `ArchiveEntryError.InvalidName` names a base name the filesystem
   cannot represent.
 - **§3.1 `GitHubReleaseCatalogue` owns its 8 MiB page cap default** rather than reading `SizeLimits.apiPage`,
-  which lives in the later-built `install` package.
+  which lives in the later-built `install` package. `SizeLimits.apiPage` defaults to
+  `GitHubReleaseCatalogue.defaultPageLimit`, and the composition root (`AppDependencies.production`) wires
+  `SizeLimits.apiPage` into the catalogue's `pageLimit`, so there is one source of truth.
 - **§4 empty documents and BOM** now follow zio-config's YAML provider and Typesafe Config rather than the
   pre-ZIO scala-yaml/ujson stack; the outcome is unchanged — an empty or absent document leaves
   every key unset, so validation reports `at least one font family is required`.

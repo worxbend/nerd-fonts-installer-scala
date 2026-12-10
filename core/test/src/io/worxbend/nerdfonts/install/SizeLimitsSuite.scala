@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.http.ByteLimit
+import io.worxbend.nerdfonts.releases.GitHubReleaseCatalogue
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
@@ -30,6 +31,9 @@ object SizeLimitsSuite extends ZIOSpecDefault:
     ,
     test("the default API page cap is 8 MiB"):
       assertTrue(SizeLimits.default.apiPage == ByteLimit.mebibytes(8))
+    ,
+    test("the default API page cap is the catalogue's own page limit"):
+      assertTrue(SizeLimits.default.apiPage == GitHubReleaseCatalogue.defaultPageLimit)
     ,
     test("the default download cap admits the largest known Nerd Fonts archive (Noto.zip)"):
       assertTrue(SizeLimits.default.download.value >= minNotoBytes)
