@@ -221,8 +221,11 @@ developer's own config and installs from it.
     that may reach a display before (or without ever passing through) any validation. `TerminalSafe.sanitize`
     (`core`, package `io.worxbend.nerdfonts`) replaces every C0 control character, `DEL` and the C1 range
     one-for-one with `?` — length-preserving for callers that track display positions. It runs in
-    `ConsoleEventRenderer.paint` (both colour modes, ahead of `fansi`) and in `ArchiveError`/`ArchiveEntryError.render`
-    for every embedded entry name.
+    `ConsoleEventRenderer.paint` (both colour modes, ahead of `fansi`) and on the checksum-manifest warning's cause,
+    in `ArchiveError`/`ArchiveEntryError.render` for every embedded entry name, on the final `AppFailure.render`
+    line `Cli` prints to stderr (family names, paths), and on the `Using config <path>` announcement.
+    `--font-names` writes `Release.tag` and `Release.families` to stdout verbatim (SPEC §5, machine-readable
+    output); it is the only upstream-text path that skips `TerminalSafe`, and changing that is a SPEC decision.
 19. **`AppFailure.render` is the only place the top-level `load config`/`load discovered config`/`install fonts`
     wording is added — the ADTs it wraps may already carry a prefix of their own.** `load config <path>: `,
     `load discovered config <path>: ` and `install fonts: ` are spelled once, in `cli`, so the same `ConfigError`

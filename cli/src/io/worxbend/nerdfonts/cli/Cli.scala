@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.environment.Environment
 
 import java.io.PrintWriter
@@ -54,7 +55,7 @@ object Cli:
     Application
       .run(options, deps, out, err, restore)
       .map: result =>
-        result.left.foreach(failure => err.println(failure.render))
+        result.left.foreach(failure => err.println(TerminalSafe.sanitize(failure.render)))
         ExitCode.of(result)
 
   // `--help`/`--version` go to stdout with exit 0; a usage error prints the message and the usage to stderr

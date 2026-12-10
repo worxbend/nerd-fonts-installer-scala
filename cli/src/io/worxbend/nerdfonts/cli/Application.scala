@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.config.ConfigLocations
 import io.worxbend.nerdfonts.config.DiscoveredConfig
@@ -120,6 +121,7 @@ object Application:
     if releases.isEmpty then Left(AppFailure.Release(ReleaseError.NoReleases))
     else ReleaseSelection.select(releases, selector).left.map(AppFailure.Release(_))
 
+  // The one sanctioned raw upstream-text path (ARCHITECTURE invariant 18): SPEC §5 requires the stems verbatim.
   private def writeFontNames(release: Release, out: PrintWriter): Unit =
     out.println(s"# ${release.tag.value}")
     out.println("families:")
@@ -132,7 +134,9 @@ object Application:
   ): IO[AppFailure, InstallConfig] = explicitPath(options, deps.environment).flatMap:
     case Some(raw) => loadExplicit(raw, deps)
     case None      => discover(deps).flatMap:
-        case Some(found) => ZIO.succeed(err.println(s"Using config ${found.path}")).as(found.config)
+        case Some(found) => ZIO
+            .succeed(err.println(s"Using config ${TerminalSafe.sanitize(found.path.toString)}"))
+            .as(found.config)
         case None        => deps.configCandidates().flatMap(c => ZIO.fail(AppFailure.NoConfig(c)))
 
   // The flag wins over the variable; a blank variable falls through to discovery.

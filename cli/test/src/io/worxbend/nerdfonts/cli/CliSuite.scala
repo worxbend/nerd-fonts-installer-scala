@@ -366,6 +366,30 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("a failing family whose name carries an escape character is reported with it neutralised"):
+      val hostile = family("Hack\u001b[2J")
+      val failure = InstallError.Family(
+        hostile,
+        FamilyInstallError.Download(
+          ReleaseUrls.github.download(ReleaseSelector.Latest, hostile),
+          HttpError.Status(404),
+        ),
+      )
+      runCli(withConfig().copy(installFonts = (_, _) => ZIO.fail(failure)), "--config", "fonts.yaml").map(
+        result =>
+          assertTrue(
+            result.code == 1,
+            !result.err.contains("\u001b"),
+            result.err.contains("family Hack?[2J"),
+          ),
+      )
+    ,
+    test("a discovered config path carrying an escape character is announced with it neutralised"):
+      val found = DiscoveredConfig(cwd / "evil\u001b[2J.yaml", hackConfig)
+      runCli(deps().copy(discoverConfig = () => ZIO.succeed(Some(found)))).map(result =>
+        assertTrue(result.code == 0, result.err == "Using config /workspace/evil?[2J.yaml\n"),
+      )
+    ,
     test("a destination that cannot be expanded exits 1"):
       val d = withConfig().copy(expandDestination = _ => ZIO.fail(PathError.NoHome))
       runCli(d, "--config", "fonts.yaml").map(result =>

@@ -100,5 +100,12 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
         !plain.contains(esc),
         plain.contains("Hack?]0;pwned?[2J"),
         !stripAnsi(coloured).contains(esc),
-      ),
+      )
+    ,
+    test("a checksum-manifest cause carrying an escape character is sanitised in plain mode"):
+      val err      = StringWriter()
+      val renderer =
+        ConsoleEventRenderer(PrintWriter(StringWriter(), true), PrintWriter(err, true), ColourMode.Plain)
+      renderer.emit(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause"))
+      assertTrue(!err.toString.contains(esc), err.toString.contains("(bad?[2Jcause)")),
   )

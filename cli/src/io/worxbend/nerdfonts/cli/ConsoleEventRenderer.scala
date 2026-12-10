@@ -32,7 +32,7 @@ final class ConsoleEventRenderer(out: PrintWriter, err: PrintWriter, colours: Co
         s"${paint("✅", success)} Installed ${paint(family.value, font)} into ${paint(target.toString, path)}",
       )
     case InstallEvent.ChecksumManifestUnavailable(cause) => err.println(
-        s"${paint("•", warning)} Checksum manifest unavailable ($cause); installing without integrity verification.",
+        s"${paint("•", warning)} Checksum manifest unavailable (${TerminalSafe.sanitize(cause)}); installing without integrity verification.",
       )
     case InstallEvent.FontCacheUnavailable               =>
       err.println(s"${paint("•", warning)} fc-cache is not available; skipping font cache refresh.")
