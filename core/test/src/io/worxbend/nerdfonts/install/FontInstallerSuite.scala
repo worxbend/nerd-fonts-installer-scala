@@ -393,6 +393,26 @@ object FontInstallerSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("a manifest without an entry for the family installs it unverified and without a warning"):
+      Workspace.use("font-installer") { ws =>
+        val root     = ws / "fonts"
+        val sink     = RecordingSink()
+        val manifest = Response.ok(s"${"b" * 64}  JetBrainsMono.zip\n")
+        installer(ws, InMemoryHttpClient(routes(manifest, "Hack")))
+          .install(request(root, Vector(hack)), sink)
+          .either
+          .map { result =>
+            assertTrue(
+              result == Right(()),
+              os.read(root / "Hack" / "Hack.ttf") == "font",
+              sink.events == Vector(
+                InstallEvent.Started(hack, ReleaseUrls.github.download(ReleaseSelector.Latest, hack)),
+                InstallEvent.Installed(hack, root / "Hack"),
+              ),
+            )
+          }
+      }
+    ,
     test("a missing manifest warns with the status line and proceeds"):
       Workspace.use("font-installer") { ws =>
         val root = ws / "fonts"

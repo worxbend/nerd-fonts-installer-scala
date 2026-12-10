@@ -59,6 +59,15 @@ final class FontInstaller(
   /** The plan a run follows; pure, so a dry run and the real run cannot disagree. */
   def plan(request: InstallRequest): InstallPlan = InstallPlan.of(request, urls)
 
+  /**
+   * Runs `request` and reports progress through `sink`.
+   *
+   * A dry run emits only `WouldInstall` (one per family) and `WouldRefreshCache`, and touches neither the disk
+   * nor the network. A real run fails with exactly one `InstallError`: the first failing family interrupts its
+   * in-flight siblings (§6.5), while families that already finished stay installed. An interrupted family has
+   * its temp zip and staging directory removed but leaves `<root>` and any existing `<root>/<Family>` in place
+   * (§6.3, §6.8). `sink.emit` calls are serialised, so the sink sees one call at a time, in order.
+   */
   def install(request: InstallRequest, sink: InstallEventSink): IO[InstallError, Unit] =
     val planned = plan(request)
     request.dryRun match
@@ -114,7 +123,7 @@ final class FontInstaller(
       emit: InstallEvent => UIO[Unit],
   ): IO[InstallError, Unit] = ZIO
     .foreachPar(plan.families)(family =>
-      installFamily(family, root, digests.get(family.name), emit)
+      installFamily(FontInstaller.FamilyJob(family, root, digests.get(family.name)), emit)
         .mapError(InstallError.Family(family.name, _)),
     )
     .withParallelism(parallelism(plan))
@@ -128,33 +137,30 @@ final class FontInstaller(
   // finalizer inside the timeout has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and
   // stream interruption.
   private def installFamily(
-      planned: PlannedFamily,
-      root: os.Path,
-      expected: Option[Sha256Digest],
+      job: FontInstaller.FamilyJob,
       emit: InstallEvent => UIO[Unit],
   ): IO[FamilyInstallError, Unit] =
+    val planned = job.planned
     for
       _ <- emit(InstallEvent.Started(planned.name, planned.url))
       _ <- withTempZip(zip =>
-             fetchAndStage(planned, root, expected, zip)
+             fetchAndStage(job, zip)
                .timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(Duration.fromScala(familyDeadline)),
            )
       _ <- emit(InstallEvent.Installed(planned.name, planned.targetDir))
     yield ()
 
-  private def fetchAndStage(
-      planned: PlannedFamily,
-      root: os.Path,
-      expected: Option[Sha256Digest],
-      zip: os.Path,
-  ): IO[FamilyInstallError, Unit] = ZIO.scoped:
-    for
-      channel <- openZipChannel(planned.url, zip)
-      actual  <- download(planned.url, channel, zip)
-      _       <- verify(actual, expected)
-      _       <-
-        withStaging(root, planned.name)(staging => extractAndSwap(channel, zip, staging, planned.targetDir))
-    yield ()
+  private def fetchAndStage(job: FontInstaller.FamilyJob, zip: os.Path): IO[FamilyInstallError, Unit] =
+    ZIO.scoped:
+      val planned = job.planned
+      for
+        channel <- openZipChannel(planned.url, zip)
+        actual  <- download(planned.url, channel, zip)
+        _       <- verify(actual, job.expected)
+        _       <- withStaging(job.root, planned.name)(staging =>
+                     extractAndSwap(channel, zip, staging, planned.targetDir),
+                   )
+      yield ()
 
   private def extractAndSwap(
       channel: FileChannel,
@@ -220,12 +226,11 @@ final class FontInstaller(
     .succeed(MessageDigest.getInstance("SHA-256"))
     .flatMap(digest =>
       body
-        .runForeachChunk(chunk =>
+        .runForeachChunk[Any, HttpError | IOException](chunk =>
           ZIO.attemptBlockingIO:
             val bytes = chunk.toArray
             digest.update(bytes)
-            writeFully(channel, ByteBuffer.wrap(bytes))
-          : ZIO[Any, HttpError | IOException, Unit],
+            writeFully(channel, ByteBuffer.wrap(bytes)),
         )
         .as(Sha256Digest.fromBytes(digest.digest())),
     )
@@ -288,6 +293,9 @@ final class FontInstaller(
     yield ()
 
 object FontInstaller:
+  /** One family's unit of work: what to fetch, the root it installs under, and the digest it must match. */
+  final private case class FamilyJob(planned: PlannedFamily, root: os.Path, expected: Option[Sha256Digest])
+
   /** Downloads all target one host and are bandwidth bound; a small fan-out captures most of the speedup. */
   val maxConcurrentInstalls: Int = 4
 
