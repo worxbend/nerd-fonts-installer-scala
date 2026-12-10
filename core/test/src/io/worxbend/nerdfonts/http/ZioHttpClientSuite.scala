@@ -12,6 +12,8 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import zio.IO
 import zio.ZIO
+import zio.durationInt
+import zio.http.ClientSSLConfig
 import zio.http.URL
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -165,6 +167,17 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         assertTrue(
           !ZioHttpClient.downgrades(url("http://example.test/a"), url("https://example.test/a")),
           !ZioHttpClient.downgrades(url("https://github.com/a"), url("https://objects.example/a")),
+        ),
+      )
+    ,
+    test("the hardened client times only the connect attempt"):
+      val config = ZioHttpClient.clientConfig
+      ZIO.succeed(
+        assertTrue(
+          config.ssl.contains(ClientSSLConfig.FromJavaxNetSsl()),
+          config.connectionTimeout.contains(30.seconds),
+          config.idleTimeout.isEmpty,
+          config.bodyReadTimeout.isEmpty,
         ),
       )
     ,

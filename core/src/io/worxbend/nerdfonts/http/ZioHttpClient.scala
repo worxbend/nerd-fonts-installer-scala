@@ -5,6 +5,7 @@ import io.worxbend.nerdfonts.Diagnostics
 import zio.Scope
 import zio.ZIO
 import zio.ZLayer
+import zio.durationInt
 import zio.http.Client
 import zio.http.ClientSSLConfig
 import zio.http.DnsResolver
@@ -116,12 +117,19 @@ object ZioHttpClient:
 
   private def scheme(url: URL): String = url.scheme.map(_.encode).getOrElse("unknown")
 
+  private[http] val clientConfig: ZClient.Config = ZClient.Config.default
+    .ssl(ClientSSLConfig.FromJavaxNetSsl())
+    .connectionTimeout(30.seconds)
+    .noIdleTimeout
+
   /**
    * The TLS-hardened `Client` layer: `ClientSSLConfig.FromJavaxNetSsl()` uses the JDK's default trust
    * manager, which — unlike `Client.default` — actually rejects expired and self-signed certificates.
+   * The only client timer is the connect attempt. zio-http's default idle timeout of 50 seconds would
+   * install a Netty read timeout and close a quiet transfer inside the caller's deadline.
    */
   val hardenedClient: ZLayer[Any, Throwable, Client] = ZLayer.make[Client](
-    ZLayer.succeed(ZClient.Config.default.ssl(ClientSSLConfig.FromJavaxNetSsl())),
+    ZLayer.succeed(clientConfig),
     ZClient.customized,
     NettyClientDriver.live,
     ZLayer.succeed(NettyConfig.default),

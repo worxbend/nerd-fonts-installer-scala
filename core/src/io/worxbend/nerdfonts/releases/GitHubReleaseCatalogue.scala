@@ -26,30 +26,36 @@ import zio.json.ast.Json
  * only bounds connect and read separately. The page body is capped so a hostile or broken API cannot make
  * the process buffer without bound.
  */
-final class GitHubReleaseCatalogue(
+final class GitHubReleaseCatalogue private (
     http: HttpClient,
-    baseUrl: Url = GitHubReleaseCatalogue.defaultBaseUrl,
-    maxPages: Int = GitHubReleaseCatalogue.defaultMaxPages,
-    pageLimit: ByteLimit = GitHubReleaseCatalogue.defaultPageLimit,
-    pageTimeout: FiniteDuration = GitHubReleaseCatalogue.defaultPageTimeout,
+    baseUrl: Url,
+    pageBudget: GitHubReleaseCatalogue.PageBudget,
 ) extends ReleaseCatalogue:
+
+  def this(
+      http: HttpClient,
+      baseUrl: Url = GitHubReleaseCatalogue.defaultBaseUrl,
+      maxPages: Int = GitHubReleaseCatalogue.defaultMaxPages,
+      pageLimit: ByteLimit = GitHubReleaseCatalogue.defaultPageLimit,
+      pageTimeout: FiniteDuration = GitHubReleaseCatalogue.defaultPageTimeout,
+  ) = this(http, baseUrl, GitHubReleaseCatalogue.PageBudget(maxPages, pageLimit, pageTimeout))
 
   def releases(): IO[ReleaseError, Vector[Release]] = collect(1, Vector.empty).flatMap: all =>
     if all.isEmpty then ZIO.fail(ReleaseError.NoReleases) else ZIO.succeed(all)
 
   private def collect(page: Int, collected: Vector[Release]): IO[ReleaseError, Vector[Release]] =
-    if page > maxPages then ZIO.succeed(collected)
+    if page > pageBudget.maxPages then ZIO.succeed(collected)
     else
       fetchPage(page).flatMap: fetched =>
         if fetched.rawCount == 0 then ZIO.succeed(collected ++ fetched.releases)
         else collect(page + 1, collected ++ fetched.releases)
 
   private def fetchPage(page: Int): IO[ReleaseError, ReleasePage] =
-    fetchPageNow(page).timeoutFail(timedOut)(Duration.fromScala(pageTimeout))
+    fetchPageNow(page).timeoutFail(timedOut)(Duration.fromScala(pageBudget.pageTimeout))
 
   private def fetchPageNow(page: Int): IO[ReleaseError, ReleasePage] =
     for
-      body    <- http.getString(request(page), pageLimit).mapError(ReleaseError.Http(_))
+      body    <- http.getString(request(page), pageBudget.pageLimit).mapError(ReleaseError.Http(_))
       decoded <- ZIO.fromEither(ReleasePageDecoder.decode(body))
     yield decoded
 
@@ -58,7 +64,8 @@ final class GitHubReleaseCatalogue(
     Map("Accept" -> "application/vnd.github+json", "User-Agent" -> HttpRequest.userAgent),
   )
 
-  private def timedOut: ReleaseError = ReleaseError.Http(HttpError.Transport(s"timed out after $pageTimeout"))
+  private def timedOut: ReleaseError =
+    ReleaseError.Http(HttpError.Transport(s"timed out after ${pageBudget.pageTimeout}"))
 
 object GitHubReleaseCatalogue:
   val defaultBaseUrl: Url                = Url("https://api.github.com/repos/ryanoasis/nerd-fonts/releases")
@@ -66,6 +73,9 @@ object GitHubReleaseCatalogue:
   val defaultPageLimit: ByteLimit        = ByteLimit.mebibytes(8)
   val defaultPageTimeout: FiniteDuration = 30.seconds
   val perPage: Int                       = 100
+
+  /** One fetch budget, so a page count cannot be passed where a byte cap belongs. */
+  final private case class PageBudget(maxPages: Int, pageLimit: ByteLimit, pageTimeout: FiniteDuration)
 
   /** Appends `page` and `per_page` to whatever query the base already carries. */
   private[releases] def pageUrl(base: Url, page: Int): Url =
