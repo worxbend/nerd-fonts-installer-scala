@@ -1,7 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
 import io.worxbend.nerdfonts.TerminalSafe
-import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.config.ConfigLocations
 import io.worxbend.nerdfonts.config.DiscoveredConfig
 import io.worxbend.nerdfonts.environment.Environment
@@ -13,7 +12,6 @@ import io.worxbend.nerdfonts.releases.Release
 import io.worxbend.nerdfonts.releases.ReleaseSelection
 
 import java.io.PrintWriter
-import java.nio.file.Path
 
 import zio.IO
 import zio.Ref
@@ -139,23 +137,10 @@ object Application:
       case None           => EnvironmentValues.nonBlankVariable(env, ConfigLocations.configVariable)
 
   private def loadExplicit(raw: String, deps: AppDependencies): IO[AppFailure, InstallConfig] =
-    resolvePath(raw, deps.environment).flatMap(deps.loadConfig).mapError(AppFailure.Config(_, raw))
-
-  // The loader needs an absolute path while the message keeps the raw text (`AppFailure.renderAsTyped`
-  // substitutes it back in). An absolute path needs no working directory, so its absence only fails a relative
-  // one. Anything argv or an environment variable can carry is a well-formed POSIX path (no NUL), so `Path.of`
-  // cannot throw here. `--config ""` resolves to the working directory itself, which must not be opened as a
-  // file: reporting `NotFound` directly gives the expected `no such file or directory` and avoids reading the
-  // cwd as a file and getting a different error shape (`Is a directory`).
-  private def resolvePath(raw: String, env: Environment): IO[ConfigError, os.Path] =
-    val path = Path.of(raw)
-    if path.isAbsolute then ZIO.succeed(os.Path(path.normalize()))
-    else
-      env.workingDirectory
-        .mapError(ConfigError.NoWorkingDirectory(_))
-        .flatMap: cwd =>
-          if raw.isEmpty then ZIO.fail(ConfigError.NotFound(cwd))
-          else ZIO.succeed(os.Path(cwd.toNIO.resolve(path).normalize()))
+    ConfigLocations
+      .resolveExplicit(raw, deps.environment)
+      .flatMap(deps.loadConfig)
+      .mapError(AppFailure.Config(_, raw))
 
   private def discover(deps: AppDependencies): IO[AppFailure, Option[DiscoveredConfig]] =
     deps.discoverConfig().mapError(AppFailure.DiscoveredConfig(_))

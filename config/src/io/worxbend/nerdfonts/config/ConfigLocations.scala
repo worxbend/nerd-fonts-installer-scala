@@ -2,10 +2,13 @@ package io.worxbend.nerdfonts.config
 
 import io.worxbend.nerdfonts.environment.Environment
 
+import java.nio.file.Path
+
 import scala.util.Try
 
 import zio.IO
 import zio.UIO
+import zio.ZIO
 
 /**
  * The ordered, de-duplicated list of places a config file is looked for (§4): the working directory first, then
@@ -33,6 +36,26 @@ object ConfigLocations:
       cwd  <- env.workingDirectory.mapError(ConfigError.NoWorkingDirectory(_))
       home <- configHome(env)
     yield (shapes(cwd) ++ home.toVector.flatMap(shapes)).distinct
+
+  /**
+   * Resolves an explicit (`--config` or `$NERD_FONTS_INSTALLER_CONFIG`) path to the absolute path the loader
+   * needs, against the working directory when it is relative; the caller keeps the raw text for its message.
+   *
+   * An absolute path needs no working directory, so its absence only fails a relative one. Anything argv or an
+   * environment variable can carry is a well-formed POSIX path (no NUL), so `Path.of` cannot throw here. An empty
+   * `raw` would resolve to the working directory itself, which must not be opened as a file: reporting
+   * `NotFound(cwd)` directly gives the expected `no such file or directory` instead of a different error shape
+   * (`Is a directory`).
+   */
+  def resolveExplicit(raw: String, env: Environment): IO[ConfigError, os.Path] =
+    val path = Path.of(raw)
+    if path.isAbsolute then ZIO.succeed(os.Path(path.normalize()))
+    else
+      env.workingDirectory
+        .mapError(ConfigError.NoWorkingDirectory(_))
+        .flatMap: cwd =>
+          if raw.isEmpty then ZIO.fail(ConfigError.NotFound(cwd))
+          else ZIO.succeed(os.Path(cwd.toNIO.resolve(path).normalize()))
 
   private def shapes(base: os.Path): Vector[os.Path] =
     extensions.map(extension => base / s"$appName.$extension") ++

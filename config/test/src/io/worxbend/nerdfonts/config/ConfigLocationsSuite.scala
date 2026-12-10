@@ -76,5 +76,34 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
           assertTrue(
             result.left.map(_.render) == Left("locate current directory: getwd: no such file or directory"),
           ),
-        ),
+        )
+    ,
+    test("an absolute explicit path is normalised"):
+      ConfigLocations
+        .resolveExplicit("/etc/./fonts/../fonts.yaml", env())
+        .map(path => assertTrue(path == os.Path("/etc/fonts.yaml")))
+    ,
+    test("a relative explicit path resolves against the working directory"):
+      ConfigLocations
+        .resolveExplicit("conf/../fonts.yaml", env())
+        .map(path => assertTrue(path == cwd / "fonts.yaml"))
+    ,
+    test("an empty explicit path is NotFound at the working directory rather than opening it"):
+      ConfigLocations
+        .resolveExplicit("", env())
+        .either
+        .map(result => assertTrue(result == Left(ConfigError.NotFound(cwd))))
+    ,
+    test("a relative explicit path without a working directory is NoWorkingDirectory"):
+      val gone = EnvironmentError.NoWorkingDirectory("getwd: no such file or directory")
+      ConfigLocations
+        .resolveExplicit("fonts.yaml", env(cwd = Left(gone)))
+        .either
+        .map(result => assertTrue(result == Left(ConfigError.NoWorkingDirectory(gone))))
+    ,
+    test("an absolute explicit path needs no working directory"):
+      val gone = EnvironmentError.NoWorkingDirectory("getwd: no such file or directory")
+      ConfigLocations
+        .resolveExplicit("/etc/fonts.yaml", env(cwd = Left(gone)))
+        .map(path => assertTrue(path == os.Path("/etc/fonts.yaml"))),
   )
