@@ -9,13 +9,19 @@ package io.worxbend.nerdfonts.http
 opaque type ByteLimit = Long
 
 object ByteLimit:
+  private val BytesPerMebibyte: Long = 1024L * 1024L
+  private val BytesPerGibibyte: Long = BytesPerMebibyte * 1024L
+
   /** A cap in bytes; a negative value is a programming error, not input, so it is rejected loudly. */
   def bytes(value: Long): ByteLimit =
     require(value >= 0, s"byte limit must not be negative: $value")
     value
 
-  def mebibytes(value: Long): ByteLimit = bytes(value * 1024L * 1024L)
-  def gibibytes(value: Long): ByteLimit = bytes(value * 1024L * 1024L * 1024L)
+  /** A cap in MiB; a product that overflows `Long` is a programming error and throws `ArithmeticException`. */
+  def mebibytes(value: Long): ByteLimit = bytes(Math.multiplyExact(value, BytesPerMebibyte))
+
+  /** A cap in GiB; a product that overflows `Long` is a programming error and throws `ArithmeticException`. */
+  def gibibytes(value: Long): ByteLimit = bytes(Math.multiplyExact(value, BytesPerGibibyte))
 
   extension (limit: ByteLimit)
     /** The cap in bytes. */
