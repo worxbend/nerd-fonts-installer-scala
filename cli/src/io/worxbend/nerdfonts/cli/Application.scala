@@ -73,10 +73,12 @@ object Application:
           // every multi-family install -- while a single-family install, which `foreachPar` runs inline
           // without forking, reported correctly. `failureOrCause` reads the typed failure if there is one
           // and only yields the raw cause when there is not, so a genuine interrupt still lands below.
+          // For the same reason a defect beside a sibling interrupt, `Both(Die(defect), Interrupt(...))`, must
+          // propagate as the defect: only a cause made of interrupts alone is reported as "interrupted".
           cause.failureOrCause match
             case Left(failure) => ZIO.succeed(Left(failure))
             case Right(rest)   =>
-              if rest.isInterrupted then phase.get.map(p => Left(AppFailure.Interrupted(p)))
+              if rest.isInterruptedOnly then phase.get.map(p => Left(AppFailure.Interrupted(p)))
               else ZIO.failCause(rest)
         ,
         outcome => ZIO.succeed(Right(outcome)),

@@ -18,6 +18,8 @@ import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.releases.ReleaseError
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.concurrent.atomic.AtomicReference
 
 import zio.Cause
@@ -26,6 +28,10 @@ import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
+import zio.test.Assertion.dies
+import zio.test.Assertion.equalTo
+import zio.test.Assertion.hasMessage
+import zio.test.assert
 import zio.test.assertTrue
 
 /** Every exit-code path of SPEC §7 `cli`, driven through `Cli.run` with fake dependencies. */
@@ -365,6 +371,20 @@ object CliSuite extends ZIOSpecDefault:
           result.err == "install fonts: install Nerd Font family Inter: download https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Inter.zip: 404 Not Found\n",
         ),
       )
+    ,
+    test("a defect while a sibling is interrupted propagates as the defect, not as interrupted"):
+      // The same `foreachPar` shape as above, but with a defect instead of a typed failure: `isInterrupted`
+      // is true for `Both(Die(defect), Interrupt(sibling))`, so only `isInterruptedOnly` keeps the defect.
+      val err           = StringWriter()
+      val parallelCause = Cause.Both(Cause.die(RuntimeException("boom")), Cause.interrupt(FiberId.None))
+      val d             = withConfig().copy(installFonts = (_, _) => ZIO.failCause(parallelCause))
+      Cli
+        .run(Array("--config", "fonts.yaml"), PrintWriter(StringWriter(), true), PrintWriter(err, true), d)
+        .exit
+        .map(exit =>
+          assert(exit)(dies(hasMessage(equalTo("boom")))) &&
+            assertTrue(!err.toString.contains("install fonts: interrupted")),
+        )
     ,
     test("a failing family whose name carries an escape character is reported with it neutralised"):
       val hostile = family("Hack\u001b[2J")
