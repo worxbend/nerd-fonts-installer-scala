@@ -10,7 +10,6 @@ import io.worxbend.nerdfonts.fonts.InstallConfig
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.releases.Release
-import io.worxbend.nerdfonts.releases.ReleaseError
 import io.worxbend.nerdfonts.releases.ReleaseSelection
 
 import java.io.PrintWriter
@@ -108,13 +107,12 @@ object Application:
     case Some(raw) => loadExplicit(raw, deps).map(_.selector)
     case None      => discover(deps).map(_.fold(ReleaseSelector.Latest)(_.config.selector))
 
-  /** An empty listing is `ErrNoReleases` whatever the selector asked for. */
+  /** An empty listing is `NoReleases` whatever the selector asked for (the rule lives in `ReleaseSelection`). */
   private[cli] def selectRelease(
       releases: Vector[Release],
       selector: ReleaseSelector,
   ): Either[AppFailure, Release] =
-    if releases.isEmpty then Left(AppFailure.Release(ReleaseError.NoReleases))
-    else ReleaseSelection.select(releases, selector).left.map(AppFailure.Release(_))
+    ReleaseSelection.fromListing(releases, selector).left.map(AppFailure.Release(_))
 
   // The one sanctioned raw upstream-text path (ARCHITECTURE invariant 18): SPEC §5 requires the stems verbatim.
   private def writeFontNames(release: Release, out: PrintWriter): Unit =

@@ -31,6 +31,21 @@ object ReleaseSelectionSuite extends ZIOSpecDefault:
         result.left.map(_.render) == Left("nerd fonts release \"v1.2.3\" was not found"),
       )
     ,
+    test("fromListing on an empty listing is NoReleases whatever the selector"):
+      assertTrue(
+        ReleaseSelection.fromListing(Vector.empty, ReleaseSelector.Latest) == Left(ReleaseError.NoReleases),
+        ReleaseSelection.fromListing(Vector.empty, ReleaseSelector.Tagged(tag("v3.3.0"))) ==
+          Left(ReleaseError.NoReleases),
+      )
+    ,
+    test("fromListing on a non-empty listing selects as select does"):
+      assertTrue(
+        ReleaseSelection.fromListing(releases, ReleaseSelector.Latest) == Right(newest),
+        ReleaseSelection.fromListing(releases, ReleaseSelector.Tagged(tag("v3.3.0"))) == Right(older),
+        ReleaseSelection.fromListing(releases, ReleaseSelector.Tagged(tag("v1.2.3"))) ==
+          Left(ReleaseError.NotFound(tag("v1.2.3"))),
+      )
+    ,
     test("NoReleases renders its message and is distinct from NotFound"):
       assertTrue(
         ReleaseError.NoReleases.render == "no Nerd Fonts releases found",

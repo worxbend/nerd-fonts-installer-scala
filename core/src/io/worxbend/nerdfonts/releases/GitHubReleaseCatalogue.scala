@@ -49,8 +49,8 @@ final class GitHubReleaseCatalogue private (
     if page > pageBudget.maxPages then ZIO.succeed(collected)
     else
       fetchPage(page).flatMap: fetched =>
-        if fetched.rawCount == 0 then ZIO.succeed(collected ++ fetched.releases)
-        else collect(page + 1, collected ++ fetched.releases)
+        val all = collected ++ fetched.releases
+        if fetched.rawCount == 0 then ZIO.succeed(all) else collect(page + 1, all)
 
   private def fetchPage(page: Int): IO[ReleaseError, ReleasePage] =
     fetchPageNow(page).timeoutFail(timedOut)(Duration.fromScala(pageBudget.pageTimeout))
@@ -140,14 +140,17 @@ private[releases] object ReleasePageDecoder:
     asset.asObject.toRight(malformed("asset entry is not an object")).flatMap(optionalString(_, "name"))
 
   private def optionalString(fields: Json.Obj, key: String): Either[ReleaseError, String] =
-    fields.get(key).filterNot(_ == Json.Null) match
-      case None        => Right("")
-      case Some(value) => value.asString.toRight(malformed(s"field $key: expected a string"))
+    optional(fields, key, "", "a string")(_.asString)
 
   private def optionalBool(fields: Json.Obj, key: String): Either[ReleaseError, Boolean] =
-    fields.get(key).filterNot(_ == Json.Null) match
-      case None        => Right(false)
-      case Some(value) => value.asBoolean.toRight(malformed(s"field $key: expected a boolean"))
+    optional(fields, key, false, "a boolean")(_.asBoolean)
+
+  // An absent or `null` field takes `default`; a present one must project to `A` or it is a decode error.
+  private def optional[A](fields: Json.Obj, key: String, default: A, kind: String)(
+      project: Json => Option[A],
+  ): Either[ReleaseError, A] = fields.get(key).filterNot(_ == Json.Null) match
+    case None        => Right(default)
+    case Some(value) => project(value).toRight(malformed(s"field $key: expected $kind"))
 
   /** Applies `f` in order, stopping at the first error. */
   private def traverse[A, B](items: Vector[A])(
