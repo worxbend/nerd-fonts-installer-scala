@@ -226,7 +226,8 @@ developer's own config and installs from it.
 17. **Extraction trusts nothing in the archive.** Entries are chosen by extension (`.ttf`/`.otf`/`.ttc`,
     case-insensitive) and flattened to their base name, so a path inside the zip never decides where a byte
     lands; the declared size is refused before inflating, the stream is capped at `fontFile + 1`, the total
-    at `archive`; every file is fsynced and closed explicitly; zero font files is an error.
+    at `archive`; each font file is opened with `NOFOLLOW_LINKS`, so a symlink at `<into>/<base>` is refused
+    rather than written through; every file is fsynced and closed explicitly; zero font files is an error.
 18. **Upstream text is sanitised before it reaches a terminal, in every colour mode.** `FamilyName.parse`
     deliberately allows control characters, and a release tag, family stem or zip entry name is untrusted text
     that may reach a display before (or without ever passing through) any validation. `TerminalSafe.sanitize`

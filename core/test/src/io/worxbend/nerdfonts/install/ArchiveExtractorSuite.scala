@@ -93,6 +93,32 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
           }
       }
     ,
+    test("a symlink planted at a font's output path is refused rather than followed"):
+      Workspace.use("archive-extractor") { dir =>
+        ZIO
+          .attemptBlockingIO {
+            val zip     = FontZips.write(dir, "font.zip", FontZips.deflated("Hack.ttf" -> "font"))
+            val outside = dir / "outside.txt"
+            os.write(outside, "untouched")
+            val out     = dir / "out"
+            os.makeDir(out)
+            os.symlink(out / "Hack.ttf", outside)
+            (zip, out, outside)
+          }
+          .flatMap { (zip, out, outside) =>
+            ArchiveExtractor.extract(zip, out, SizeLimits.default).either.map { result =>
+              assertTrue(
+                result match
+                  case Left(ArchiveError.Entry("Hack.ttf", ArchiveEntryError.Create(target, _))) =>
+                    target == out / "Hack.ttf"
+                  case _                                                                         => false
+                ,
+                os.read(outside) == "untouched",
+              )
+            }
+          }
+      }
+    ,
     test("a missing archive is an Open error"):
       Workspace.use("archive-extractor") { dir =>
         val missing = dir / "absent.zip"

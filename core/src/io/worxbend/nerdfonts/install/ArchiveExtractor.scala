@@ -8,7 +8,6 @@ import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.Overflow
 
 import java.io.BufferedInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -16,6 +15,7 @@ import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -47,7 +47,7 @@ object ArchiveExtractor:
    * Extracts on the blocking pool, one entry per blocking step. An interrupt (SIGINT, a failing sibling, the
    * family deadline) is honoured between entries; a single entry's inflate, write and fsync run to completion,
    * because `attemptBlockingIO` never interrupts its thread. Any exception escaping the internals (already
-   * carefully caught, see [[writeFont]]), such as a failure to close the archive, is a defect.
+   * carefully caught: the per-entry writer catches its own I/O failures), such as a failure to close the archive, is a defect.
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
     extractFrom(blockingStep(open(zip)), zip, into, limits)
@@ -147,9 +147,8 @@ object ArchiveExtractor:
   // Copies the current entry into `sink` capped at `fontFile + 1`, so an entry that runs past the limit is
   // detected without buffering. `None` means the entry exceeded the limit.
   private def transferCapped(session: Session, sink: OutputStream): Either[IOException, Option[Long]] =
-    val limit  = session.limits.fontFile
-    val capped = BoundedInputStream(session.entries, limit, Overflow.Reject)
-    catching[IOException](capped.transferTo(sink)).map(moved => Option.when(!limit.exceededBy(moved))(moved))
+    val capped = BoundedInputStream(session.entries, session.limits.fontFile, Overflow.Reject)
+    catching[IOException](capped.transferTo(sink)).map(moved => Option.when(!capped.exceeded)(moved))
 
   private def finished(zip: os.Path, progress: Progress): Either[ArchiveError, ExtractedCount] =
     if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
@@ -157,7 +156,9 @@ object ArchiveExtractor:
 
   // A streaming reader only knows the size when the local header carries it; `-1` means "in the trailing
   // data descriptor", in which case the stream cap and the running total after the copy are the guards.
-  private def declaredSize(entry: ZipEntry): Option[Long] = Option(entry.getSize).filter(_ >= 0)
+  private def declaredSize(entry: ZipEntry): Option[Long] =
+    val size = entry.getSize
+    Option.when(size >= 0)(size)
 
   private def refuseDeclared(
       session: Session,
@@ -183,26 +184,35 @@ object ArchiveExtractor:
     targetOf(session.into, base).left
       .map(ArchiveEntryError.InvalidName(name, _))
       .flatMap: target =>
-        openOutput(target).flatMap: out =>
+        openOutput(target).flatMap: channel =>
           try
             for
-              written <- copyCapped(session, out, target, name)
-              _       <- sync(out, target)
-              _       <- close(out, target)
+              written <- copyCapped(session, Channels.newOutputStream(channel), target, name)
+              _       <- sync(channel, target)
+              _       <- close(channel, target)
             yield written
           finally
-            val _ = Try(out.close())
+            val _ = Try(channel.close())
 
   private def targetOf(into: os.Path, base: String): Either[String, os.Path] =
     catching[IllegalArgumentException](into / base).left.map(Diagnostics.describe)
 
-  private def openOutput(target: os.Path): Either[ArchiveEntryError, FileOutputStream] =
-    catching[IOException](FileOutputStream(target.toIO)).left
-      .map(error => ArchiveEntryError.Create(target, Diagnostics.describe(error)))
+  // `NOFOLLOW_LINKS` refuses a symlink planted at `<into>/<base>` (ELOOP), so a font byte never lands
+  // outside `into`; a regular file left there by a duplicate entry is still truncated and overwritten.
+  private def openOutput(target: os.Path): Either[ArchiveEntryError, FileChannel] = catching[IOException](
+    FileChannel.open(
+      target.toNIO,
+      StandardOpenOption.WRITE,
+      StandardOpenOption.CREATE,
+      StandardOpenOption.TRUNCATE_EXISTING,
+      LinkOption.NOFOLLOW_LINKS,
+    ),
+  ).left
+    .map(error => ArchiveEntryError.Create(target, Diagnostics.describe(error)))
 
   private def copyCapped(
       session: Session,
-      out: FileOutputStream,
+      out: OutputStream,
       target: os.Path,
       name: String,
   ): Either[ArchiveEntryError, Long] = transferCapped(session, out) match
@@ -210,12 +220,12 @@ object ArchiveExtractor:
     case Right(None)          => Left(ArchiveEntryError.Oversize(name, session.limits.fontFile))
     case Right(Some(written)) => Right(written)
 
-  private def sync(out: FileOutputStream, target: os.Path): Either[ArchiveEntryError, Unit] =
-    catching[IOException](out.getFD.sync()).left
+  private def sync(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
+    catching[IOException](channel.force(true)).left
       .map(error => ArchiveEntryError.Flush(target, Diagnostics.describe(error)))
 
-  private def close(out: FileOutputStream, target: os.Path): Either[ArchiveEntryError, Unit] =
-    catching[IOException](out.close()).left
+  private def close(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
+    catching[IOException](channel.close()).left
       .map(error => ArchiveEntryError.Finalize(target, Diagnostics.describe(error)))
 
   /** The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`). */
