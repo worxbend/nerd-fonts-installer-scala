@@ -52,12 +52,11 @@ object AppFailure:
     case Some(path) => s"load discovered config $path: ${cause.render}"
     case None       => cause.render
 
-  // `ConfigError.render` always spells the path as the absolute `os.Path` the loader had to read the file
-  // with; an explicit `--config`/`$NERD_FONTS_INSTALLER_CONFIG` value is echoed as typed everywhere else in
-  // the message, so the same absolute spelling is substituted back to `raw` here (the loader absolutises the
-  // path, so the inner error would otherwise disagree with the raw spelling the outer wrap shows). A
-  // discovered candidate has no separate raw spelling — it is already the path `renderDiscovered` prints — so
-  // this is a no-op there.
+  // Serves only the explicit `--config`/`$NERD_FONTS_INSTALLER_CONFIG` case. `ConfigError.render` always spells
+  // the path as the absolute `os.Path` the loader had to read the file with; an explicit value is echoed as
+  // typed everywhere else in the message, so the same absolute spelling is substituted back to `raw` here (the
+  // loader absolutises the path, so the inner error would otherwise disagree with the raw spelling the outer
+  // wrap shows).
   private def renderAsTyped(cause: ConfigError, raw: String): String = cause.configPath match
     case Some(path) => cause.render.replace(path.toString, raw)
     case None       => cause.render

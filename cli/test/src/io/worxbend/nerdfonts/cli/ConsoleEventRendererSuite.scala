@@ -43,45 +43,42 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
     "⠋ Refreshing font cache for /fonts\n" +
     "✅ Font cache refreshed\n"
 
-  private def render(colours: ColourMode): (String, String) =
+  /** Feeds `events` to a fresh renderer and returns what it wrote to (stdout, stderr). */
+  private def emitted(colours: ColourMode, events: Seq[InstallEvent]): (String, String) =
     val out      = StringWriter()
     val err      = StringWriter()
     val renderer = ConsoleEventRenderer(PrintWriter(out, true), PrintWriter(err, true), colours)
     events.foreach(renderer.emit)
     (out.toString, err.toString)
 
+  private def render(colours: ColourMode): (String, String) = emitted(colours, events)
+
   private def stripAnsi(text: String): String = text.replaceAll("\u001b\\[[0-9;]*m", "")
 
   private def hostileEmission(colours: ColourMode): String =
-    val hostile  = family(s"Hack${esc}]0;pwned${esc}[2J${esc}[8m")
-    val out      = StringWriter()
-    val err      = StringWriter()
-    val renderer = ConsoleEventRenderer(PrintWriter(out, true), PrintWriter(err, true), colours)
-    renderer.emit(InstallEvent.Installed(hostile, target))
-    out.toString + err.toString
+    val hostile    = family(s"Hack${esc}]0;pwned${esc}[2J${esc}[8m")
+    val (out, err) = emitted(colours, Vector(InstallEvent.Installed(hostile, target)))
+    out + err
 
   private def hostileRootEmission(colours: ColourMode): String =
     val hostileRoot = os.Path(s"/fonts${esc}[2J")
-    val out         = StringWriter()
-    val err         = StringWriter()
-    val renderer    = ConsoleEventRenderer(PrintWriter(out, true), PrintWriter(err, true), colours)
-    Vector(
-      InstallEvent.WouldInstall(hack, url, hostileRoot / "Hack"),
-      InstallEvent.WouldRefreshCache(hostileRoot),
-      InstallEvent.Installed(hack, hostileRoot / "Hack"),
-      InstallEvent.RefreshingFontCache(hostileRoot),
-    ).foreach(renderer.emit)
-    out.toString + err.toString
+    val (out, err)  = emitted(
+      colours,
+      Vector(
+        InstallEvent.WouldInstall(hack, url, hostileRoot / "Hack"),
+        InstallEvent.WouldRefreshCache(hostileRoot),
+        InstallEvent.Installed(hack, hostileRoot / "Hack"),
+        InstallEvent.RefreshingFontCache(hostileRoot),
+      ),
+    )
+    out + err
 
   /** Every ESC in `text` opens an SGR colour code; none starts any other sequence. */
   private def onlyColourEscapes(text: String): Boolean =
     text.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*"))
 
   private def manifestCauseEmission(colours: ColourMode): String =
-    val err      = StringWriter()
-    val renderer = ConsoleEventRenderer(PrintWriter(StringWriter(), true), PrintWriter(err, true), colours)
-    renderer.emit(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause"))
-    err.toString
+    emitted(colours, Vector(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause")))._2
 
   override def spec: Spec[TestEnvironment, Any] = suite("ConsoleEventRenderer")(
     test("plain mode prints the wording with glyphs and routes plan lines to stdout"):
