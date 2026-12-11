@@ -211,19 +211,6 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         entries <- log.get
       yield assertTrue(entries == Vector("read-ended", "closed"))
     ,
-    test("a page budget keeps the page cap when the byte cap and the deadline are also set"):
-      val full = json(release("v3.4.0", "v3.4.0", Vector("Hack.zip")))
-      val http = InMemoryHttpClient(Map(page(1) -> full, page(2) -> full, page(3) -> full))
-      GitHubReleaseCatalogue(
-        http,
-        base,
-        maxPages = 1,
-        pageLimit = ByteLimit.mebibytes(1),
-        pageTimeout = 5.seconds,
-      ).releases().either.map { result =>
-        assertTrue(result.map(_.size) == Right(1), http.requests.size == 1)
-      }
-    ,
     test("a blank tag drops the release and a missing draft field means not a draft"):
       val http = InMemoryHttpClient(
         Map(

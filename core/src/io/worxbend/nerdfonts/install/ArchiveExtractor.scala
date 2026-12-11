@@ -57,7 +57,7 @@ object ArchiveExtractor:
    * @param limits
    *   the per-entry and whole-archive byte caps
    * @return
-   *   the number of font files written, always at least 1; `ArchiveError.NoFontFiles` when no entry matches
+   *   the number of font entries written, always at least 1; `ArchiveError.NoFontFiles` when no entry matches
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
     extractFrom(blockingStep(open(zip)), zip, into, limits)
@@ -258,14 +258,18 @@ object ArchiveExtractor:
   private object Progress:
     val start: Progress = Progress(0, 0L)
 
-/** How many font files an extraction wrote; distinct from a bare `Int` so it cannot be confused with a size. */
+/**
+ * How many font entries an extraction wrote; distinct from a bare `Int` so it cannot be confused with a size.
+ * Entries are flattened to their base name, so a later entry with the same base name overwrites an earlier
+ * one and both are counted: the count can exceed the number of files left on disk.
+ */
 opaque type ExtractedCount = Int
 
 object ExtractedCount:
   private[install] def apply(value: Int): ExtractedCount = value
 
   extension (count: ExtractedCount)
-    /** The number of font files written. */
+    /** The number of font entries written, same-base-name overwrites included. */
     def value: Int = count
 
 /**
