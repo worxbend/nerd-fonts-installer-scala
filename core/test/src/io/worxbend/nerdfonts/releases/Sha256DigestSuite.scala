@@ -4,9 +4,11 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 
+import zio.test.Assertion.throwsA
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
+import zio.test.assert
 import zio.test.assertTrue
 
 object Sha256DigestSuite extends ZIOSpecDefault:
@@ -48,13 +50,5 @@ object Sha256DigestSuite extends ZIOSpecDefault:
       assertTrue(Sha256Digest.fromBytes(bytes).value == "00" + "11" * 31)
     ,
     test("a digest of the wrong byte length is a programming error"):
-      assertTrue(
-        scala.util
-          .Try(Sha256Digest.fromBytes(Array.ofDim[Byte](20)))
-          .failed
-          .toOption
-          .exists(
-            _.isInstanceOf[IllegalArgumentException],
-          ),
-      ),
+      assert(Sha256Digest.fromBytes(Array.ofDim[Byte](20)))(throwsA[IllegalArgumentException]),
   )

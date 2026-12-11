@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.http
 
 import io.worxbend.nerdfonts.Deadline
+import io.worxbend.nerdfonts.TerminalSafe
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -15,9 +16,12 @@ enum HttpError:
   case Status(code: Int)
   case TooLarge(limit: ByteLimit, contentLength: Option[Long])
 
+  // A transport cause can echo remote bytes (a redirect target, a server-supplied message). `HttpError` is
+  // public and a library caller may print `render` directly, so the cause is sanitised here as well as on
+  // `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
   /** The failure text without any operation prefix; callers add `download <url>: ` and friends. */
   def render: String = this match
-    case Transport(cause)                => cause
+    case Transport(cause)                => TerminalSafe.sanitize(cause)
     case status: Status                  => status.statusLine
     case TooLarge(limit, Some(declared)) => s"size $declared bytes exceeds ${limit.render} byte limit"
     case TooLarge(limit, None)           => s"exceeds ${limit.render} byte limit"

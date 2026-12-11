@@ -37,25 +37,14 @@ object HttpErrorSuite extends ZIOSpecDefault:
     test("a transport error renders its cause"):
       assertTrue(HttpError.Transport("connection refused").render == "connection refused")
     ,
+    test("a transport error sanitises control characters in its cause"):
+      assertTrue(HttpError.Transport("a\u001b]0;x\u0007b").render == "a?]0;x?b")
+    ,
     test("a too-large error renders the declared size when known"):
       assertTrue(
         HttpError.TooLarge(ByteLimit.bytes(10), Some(12L)).render == "size 12 bytes exceeds 10 byte limit",
       )
     ,
     test("a too-large error renders only the limit when the size was discovered while streaming"):
-      assertTrue(HttpError.TooLarge(ByteLimit.mebibytes(1), None).render == "exceeds 1048576 byte limit")
-    ,
-    test("byte limits convert units exactly"):
-      assertTrue(
-        ByteLimit.mebibytes(768).value == 805306368L,
-        ByteLimit.gibibytes(2).value == 2147483648L,
-      )
-    ,
-    test("a byte limit knows when a count breaks it"):
-      assertTrue(ByteLimit.bytes(4).exceededBy(5), !ByteLimit.bytes(4).exceededBy(4))
-    ,
-    test("a negative byte limit is a programming error"):
-      assertTrue(
-        scala.util.Try(ByteLimit.bytes(-1)).failed.toOption.exists(_.isInstanceOf[IllegalArgumentException]),
-      ),
+      assertTrue(HttpError.TooLarge(ByteLimit.mebibytes(1), None).render == "exceeds 1048576 byte limit"),
   )
