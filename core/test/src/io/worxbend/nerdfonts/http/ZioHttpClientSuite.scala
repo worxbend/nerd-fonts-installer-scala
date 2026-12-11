@@ -8,12 +8,11 @@ import java.security.KeyStore
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
 
 import scala.jdk.CollectionConverters.ListHasAsScala
 import scala.util.Using
-
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -22,15 +21,15 @@ import com.sun.net.httpserver.HttpsServer
 import zio.IO
 import zio.Scope
 import zio.ZIO
-import zio.durationInt
 import zio.ZLayer
+import zio.durationInt
 import zio.http.Client
 import zio.http.ClientSSLConfig
 import zio.http.DnsResolver
+import zio.http.URL
 import zio.http.ZClient
 import zio.http.netty.NettyConfig
 import zio.http.netty.client.NettyClientDriver
-import zio.http.URL
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
