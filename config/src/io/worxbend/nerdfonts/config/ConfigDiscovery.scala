@@ -19,6 +19,13 @@ import zio.ZIO
  * such as one denied by permissions, stays fatal.
  */
 object ConfigDiscovery:
+  /**
+   * Loads the first candidate of [[ConfigLocations.candidates]] that exists.
+   *
+   * `load` must report a missing file as [[ConfigError.NotFound]]. That case, and an [[ConfigError.Unreadable]]
+   * under a regular-file parent (ENOTDIR), move on to the next candidate; any other error fails the effect. The
+   * result is `None` when no candidate exists. Production passes [[ConfigLoader.load]].
+   */
   def discover(
       env: Environment,
       load: os.Path => IO[ConfigError, InstallConfig],

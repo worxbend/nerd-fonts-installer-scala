@@ -12,9 +12,9 @@ import java.util.concurrent.atomic.AtomicLong
  * `Overflow.Truncate` mode the stream reports EOF at the limit and the excess is never read.
  *
  * The HTTP port caps its own bodies with a chunk-aware `ZStream` operator in `ResponseDelivery` instead;
- * this class now backs only [[io.worxbend.nerdfonts.install.ArchiveExtractor]],
- * which reads a local, already-downloaded zip through a plain synchronous `InputStream`. The counter is an
- * `AtomicLong` only to avoid a mutable field; a stream is used from one thread at a time.
+ * this class is used where a plain synchronous `InputStream` must be capped, such as reading an
+ * already-downloaded archive. The counter is an `AtomicLong` only to avoid a mutable field; a stream is used
+ * from one thread at a time.
  */
 final class BoundedInputStream(underlying: InputStream, limit: ByteLimit, overflow: Overflow)
     extends InputStream:

@@ -30,6 +30,10 @@ object ConfigLocations:
 
   private val xdgConfigHomeVariable = "XDG_CONFIG_HOME"
 
+  /**
+   * The candidate list for `env`. Fails only with [[ConfigError.NoWorkingDirectory]]; a missing or invalid home
+   * directory (with no absolute `$XDG_CONFIG_HOME`) silently omits the config-home candidates (SPEC §4).
+   */
   def candidates(env: Environment): IO[ConfigError, Vector[os.Path]] =
     for
       cwd  <- env.workingDirectory.mapError(ConfigError.NoWorkingDirectory(_))

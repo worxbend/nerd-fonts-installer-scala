@@ -32,6 +32,10 @@ final class GitHubReleaseCatalogue private (
     pageBudget: GitHubReleaseCatalogue.PageBudget,
 ) extends ReleaseCatalogue:
 
+  /**
+   * @param maxPages
+   *   the most pages fetched; a value below 1 sends no request and yields [[ReleaseError.NoReleases]]
+   */
   def this(
       http: HttpClient,
       baseUrl: Url = GitHubReleaseCatalogue.defaultBaseUrl,

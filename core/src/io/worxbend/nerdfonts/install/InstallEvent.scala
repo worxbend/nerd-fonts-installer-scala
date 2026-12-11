@@ -26,6 +26,10 @@ enum InstallEvent:
  * Contract: `FontInstaller` serialises every `emit` through a run-scoped single-permit `Semaphore`, so `emit`
  * is called from one fiber at a time, in submission order; an implementation is a plain writer and must not
  * add locking of its own.
+ *
+ * `emit` runs synchronously inside the engine's effect, so it must not throw: an exception is a defect that
+ * aborts the run outside the typed `InstallError` channel. It should not block for long either, because every
+ * family's progress waits on the same permit.
  */
 trait InstallEventSink:
   def emit(event: InstallEvent): Unit
