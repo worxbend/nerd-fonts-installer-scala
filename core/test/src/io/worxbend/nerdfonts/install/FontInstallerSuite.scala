@@ -5,6 +5,7 @@ import io.worxbend.nerdfonts.Permissions.readOnly
 import io.worxbend.nerdfonts.Permissions.skipAsRoot
 import io.worxbend.nerdfonts.TestValues.digest
 import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.FamilyName
@@ -22,6 +23,7 @@ import io.worxbend.nerdfonts.process.ExitStatus
 import io.worxbend.nerdfonts.process.FakeProcessRunner
 import io.worxbend.nerdfonts.process.FakeProcessRunner.Script
 import io.worxbend.nerdfonts.process.ProcessSpec
+import io.worxbend.nerdfonts.releases.DownloadUrl
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import java.io.IOException
@@ -58,26 +60,25 @@ object FontInstallerSuite extends ZIOSpecDefault:
   private val manifestUrl = ReleaseUrls.github.checksums(ReleaseSelector.Latest)
   private val noManifest  = Response.status(404)
 
-  private def downloadUrl(name: String): Url =
-    ReleaseUrls.github.download(ReleaseSelector.Latest, family(name)).url
+  private def latestDownload(name: FamilyName): DownloadUrl =
+    ReleaseUrls.github.download(ReleaseSelector.Latest, name)
+
+  private def downloadUrl(name: String): Url = latestDownload(family(name)).url
 
   private def download404(name: FamilyName): InstallError = InstallError.Family(
     name,
-    FamilyInstallError.Download(
-      ReleaseUrls.github.download(ReleaseSelector.Latest, name),
-      HttpError.Status(404),
-    ),
+    FamilyInstallError.Download(latestDownload(name), HttpError.Status(404)),
   )
 
-  private def started(name: FamilyName): InstallEvent =
-    InstallEvent.Started(name, ReleaseUrls.github.download(ReleaseSelector.Latest, name))
+  private def started(name: FamilyName): InstallEvent = InstallEvent.Started(name, latestDownload(name))
 
   private def request(
       root: os.Path,
       families: Vector[FamilyName],
       refresh: RefreshFontCache = RefreshFontCache.Disabled,
       dryRun: DryRun = DryRun.Disabled,
-  ): InstallRequest = InstallRequest(ReleaseSelector.Latest, root, families, refresh, dryRun)
+      selector: ReleaseSelector = ReleaseSelector.Latest,
+  ): InstallRequest = InstallRequest(selector, root, families, refresh, dryRun)
 
   private def routes(manifest: Response, families: String*): Map[Url, Response] = families
     .map(name => downloadUrl(name) -> Response.ok(FontZips.family(name)))
@@ -92,10 +93,11 @@ object FontInstallerSuite extends ZIOSpecDefault:
       refresher: FontCacheRefresher = noFcCache,
       familyDeadline: FiniteDuration = FontInstaller.defaultFamilyDeadline,
       manifestTimeout: FiniteDuration = FontInstaller.defaultManifestTimeout,
+      urls: ReleaseUrls = ReleaseUrls.github,
   ): FontInstaller =
     val tmp = ws / "tmp"
     os.makeDir.all(tmp)
-    FontInstaller(http, tmp, refresher, limits, familyDeadline, manifestTimeout)
+    FontInstaller(http, tmp, refresher, limits, familyDeadline, manifestTimeout, urls = urls)
 
   private def tempZips(ws: os.Path): Seq[String] = os.list(ws / "tmp").map(_.last)
 
@@ -164,7 +166,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
               InstallEvent
                 .WouldInstall(
                   hack,
-                  ReleaseUrls.github.download(ReleaseSelector.Latest, hack),
+                  latestDownload(hack),
                   root / "Hack",
                 ),
               InstallEvent.WouldRefreshCache(root),
@@ -207,7 +209,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
             result == Right(()),
             sink.events == Vector(
               InstallEvent
-                .WouldInstall(hack, ReleaseUrls.github.download(ReleaseSelector.Latest, hack), root / "Hack"),
+                .WouldInstall(hack, latestDownload(hack), root / "Hack"),
             ),
             http.requests == Vector.empty,
           )
@@ -310,6 +312,10 @@ object FontInstallerSuite extends ZIOSpecDefault:
           fiber   <- installer(ws, gated).install(request(root, families), sink).fork
           _       <- awaitCondition("four downloads to be in flight"):
                        inFlight.get() >= math.min(FontInstaller.maxConcurrentInstalls, names.size)
+          // The grace period gives a fifth worker time to enter if the cap were missing; no permit frees
+          // before the release, so a correct engine stays at exactly four.
+          _       <- ZIO.sleep(zio.Duration.fromMillis(200))
+          peak    <- ZIO.succeed(inFlight.get())
           _       <- ZIO.succeed(release.countDown())
           outcome <- fiber.join.either.timeout(zio.Duration.fromScala(5.seconds))
         yield
@@ -322,6 +328,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           }.toMap
           assertTrue(
             outcome == Some(Right(())),
+            peak == FontInstaller.maxConcurrentInstalls,
             perFamily == names.map(_ -> (true, true, Some("font"))).toMap,
             sink.events.size == 1 + 2 * names.size,
             sink.events.distinct.size == sink.events.size,
@@ -594,6 +601,51 @@ object FontInstallerSuite extends ZIOSpecDefault:
               InstallEvent.ChecksumManifestUnavailable("dial tcp: connection refused"),
             ),
           )
+        }
+      }
+    ,
+    test("a tagged install verifies against the tagged release's manifest"):
+      inWorkspace { (ws, root) =>
+        val tagged   = ReleaseSelector.Tagged(tag("v3.4.0"))
+        val manifest = ReleaseUrls.github.checksums(tagged)
+        val download = ReleaseUrls.github.download(tagged, hack).url
+        val http     = InMemoryHttpClient(
+          Map(
+            manifest -> Response.ok(s"${"a" * 64}  Hack.zip\n"),
+            download -> Response.ok(FontZips.family("Hack")),
+          ),
+        )
+        installer(ws, http)
+          .install(request(root, Vector(hack), selector = tagged), RecordingSink())
+          .either
+          .map { result =>
+            assertTrue(
+              result == Left(
+                InstallError.Family(
+                  hack,
+                  FamilyInstallError
+                    .ChecksumMismatch(FontZips.digest(FontZips.family("Hack")), digest("a" * 64)),
+                ),
+              ),
+              http.requests.map(_.url) == Vector(manifest, download),
+            )
+          }
+      }
+    ,
+    test("an injected ReleaseUrls base serves both the manifest and the zip"):
+      inWorkspace { (ws, root) =>
+        val mirror   = ReleaseUrls(Url("http://mirror.test/"))
+        val manifest = mirror.checksums(ReleaseSelector.Latest)
+        val download = mirror.download(ReleaseSelector.Latest, hack).url
+        val http     = InMemoryHttpClient(
+          Map(manifest -> noManifest, download -> Response.ok(FontZips.family("Hack"))),
+        )
+        installer(ws, http, urls = mirror).install(request(root, Vector(hack)), RecordingSink()).either.map {
+          result =>
+            assertTrue(
+              result == Right(()),
+              http.requests.map(_.url) == Vector(manifest, download),
+            )
         }
       }
     ,
