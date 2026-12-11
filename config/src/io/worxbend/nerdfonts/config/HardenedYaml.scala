@@ -28,7 +28,7 @@ private[config] object HardenedYaml:
    * that to `ConfigError.Parse`.
    */
   def provider(text: String): ConfigProvider =
-    Load(settings).loadFromString(text): Unit
+    val _ = Load(settings).loadFromString(text)
     YamlConfigProvider.fromYamlString(text)
 
   // snakeyaml-engine treats `${NAME}` as a substitution only when an `EnvConfig` is set (without one it stays a

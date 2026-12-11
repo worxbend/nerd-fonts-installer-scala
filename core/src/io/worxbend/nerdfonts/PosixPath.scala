@@ -27,6 +27,13 @@ private[nerdfonts] object PosixPath:
     if raw.startsWith("/") then building(os.Path(raw)).toOption else None
 
   /**
+   * The absolute `path` as an `os.Path`, normalised lexically first: os-lib counts `..` segments before it
+   * normalises and throws on one that climbs past the root, while lexical normalisation clamps it to `/`
+   * (`/tmp/../..` is `/`). The caller must pass an absolute path.
+   */
+  def lexicallyAbsolute(path: java.nio.file.Path): os.Path = os.Path(path.normalize())
+
+  /**
    * Builds a path value: os-lib and `java.nio` report an unbuildable path as `IllegalArgumentException`, so only
    * that is caught; anything else is a bug and stays a defect.
    */

@@ -55,13 +55,13 @@ object ConfigLocations:
    */
   def resolveExplicit(raw: String, env: Environment): IO[ConfigError, os.Path] = ZIO.suspendSucceed:
     val path = Path.of(raw)
-    if path.isAbsolute then ZIO.succeed(os.Path(path.normalize()))
+    if path.isAbsolute then ZIO.succeed(PosixPath.lexicallyAbsolute(path))
     else
       env.workingDirectory
         .mapError(ConfigError.NoWorkingDirectory(_))
         .flatMap: cwd =>
           if raw.isEmpty then ZIO.fail(ConfigError.NotFound(cwd))
-          else ZIO.succeed(os.Path(cwd.toNIO.resolve(path).normalize()))
+          else ZIO.succeed(PosixPath.lexicallyAbsolute(cwd.toNIO.resolve(path)))
 
   private def shapes(base: os.Path): Vector[os.Path] =
     extensions.map(extension => base / s"$appName.$extension") ++

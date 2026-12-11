@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts
 
+import java.nio.file.Path
+
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
@@ -24,6 +26,12 @@ object PosixPathSuite extends ZIOSpecDefault:
     ,
     test("absolute rejects a relative or empty value instead of resolving it"):
       assertTrue(PosixPath.absolute("x").isEmpty, PosixPath.absolute("").isEmpty)
+    ,
+    test("lexicallyAbsolute clamps .. past the root to the root"):
+      assertTrue(
+        PosixPath.lexicallyAbsolute(Path.of("/tmp/../..")) == os.root,
+        PosixPath.lexicallyAbsolute(Path.of("/a/./b/../c")) == os.root / "a" / "c",
+      )
     ,
     test("extension is the text after the last dot, folded to lower case"):
       val cases = List(
