@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.environment.PathError

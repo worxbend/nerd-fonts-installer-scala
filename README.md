@@ -477,7 +477,7 @@ themselves, run against this repository:
 | --- | --- | --- |
 | `core` | 253 | `InMemoryHttpClient`, `FakeProcessRunner`, `FontZips`, `GatedHttpClient` (latch-held requests for interrupt/deadline tests) |
 | `config` | 81 | `ConfigFiles` (fixture writer) |
-| `cli` | 92 | `Fakes` (every `AppDependencies` seam replaced with a pure function) |
+| `cli` | 92 | `Fakes` (every effectful `AppDependencies` seam faked; destination expansion and config candidates run the real code over a fixed environment) |
 | `app` | 2 | the `Main` entry point loads; native-image build wiring |
 | **Total** | **428**, 0 failed, 0 ignored | across **40** test classes |
 

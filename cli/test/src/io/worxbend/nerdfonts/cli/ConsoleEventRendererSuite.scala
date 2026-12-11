@@ -1,6 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
-import io.worxbend.nerdfonts.cli.Fakes.*
+import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.environment.ColourMode
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.install.InstallEvent

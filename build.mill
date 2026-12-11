@@ -109,7 +109,8 @@ object config extends NerdFontsModule:
     Deps.snakeyamlEngine,
     Deps.typesafeConfig,
   )
-  object test extends NerdFontsTests
+  object test extends NerdFontsTests:
+    def moduleDeps = super.moduleDeps ++ Seq(core.test)
 
 /** Argument parsing, exit codes and application wiring. */
 object cli extends NerdFontsModule:
@@ -147,7 +148,8 @@ object cli extends NerdFontsModule:
     )
     PathRef(Task.dest)
 
-  object test extends NerdFontsTests
+  object test extends NerdFontsTests:
+    def moduleDeps = super.moduleDeps ++ Seq(core.test)
 
 /** Process entry point and the GraalVM native image. */
 object app extends NerdFontsModule, NativeImageModule:

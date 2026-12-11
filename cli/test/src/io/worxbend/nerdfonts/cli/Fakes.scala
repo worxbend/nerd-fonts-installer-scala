@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.environment.ColourMode
 import io.worxbend.nerdfonts.environment.Environment
@@ -10,7 +12,6 @@ import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.fonts.InstallConfig
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
-import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.install.FamilyInstallError
 import io.worxbend.nerdfonts.install.InstallError
@@ -26,18 +27,15 @@ import zio.UIO
 import zio.ZIO
 
 /**
- * Pure stand-ins for every seam in `AppDependencies`, plus a runner that captures both streams. The defaults
- * describe a machine with no config anywhere, a catalogue of two releases and no terminal, so each test
- * overrides only the seam it is about. Every effectful seam is a `ZIO` value, so the fakes never touch the
- * network or the disk and interruption is expressed as `ZIO.interrupt`.
+ * Stand-ins for the `AppDependencies` seams, plus a runner that captures both streams. The defaults describe a
+ * machine with no config anywhere, a catalogue of two releases and no terminal, so each test overrides only the
+ * seam it is about. Every effectful seam is a `ZIO` fake that never touches the network or the disk, and
+ * interruption is expressed as `ZIO.interrupt`; `expandDestination` and `configCandidates` run the real
+ * `PathExpander` and `ConfigLocations` over the fixed `Environment`.
  */
 private[cli] object Fakes:
   val cwd: os.Path  = os.Path("/workspace")
   val home: os.Path = os.Path("/home/test")
-
-  def tag(value: String): ReleaseTag = ReleaseTag.parse(value).getOrElse(sys.error(s"blank tag $value"))
-
-  def family(value: String): FamilyName = FamilyName.parse(value).getOrElse(sys.error(s"unsafe $value"))
 
   val latest: Release           = Release("v3.4.0", tag("v3.4.0"), Vector("Hack", "JetBrainsMono"))
   val previous: Release         = Release("v3.3.0", tag("v3.3.0"), Vector("FiraCode", "Meslo"))
