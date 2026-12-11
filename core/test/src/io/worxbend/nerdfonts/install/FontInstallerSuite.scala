@@ -13,10 +13,10 @@ import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.HttpClient
 import io.worxbend.nerdfonts.http.HttpError
-import io.worxbend.nerdfonts.http.HttpResponse
 import io.worxbend.nerdfonts.http.InMemoryHttpClient
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
+import io.worxbend.nerdfonts.http.StallingResponse
 import io.worxbend.nerdfonts.http.Url
 import io.worxbend.nerdfonts.process.ExitStatus
 import io.worxbend.nerdfonts.process.FakeProcessRunner
@@ -861,23 +861,15 @@ object FontInstallerSuite extends ZIOSpecDefault:
     test("an interrupted manifest fetch ends its read before the response scope closes"):
       inWorkspace { (ws, root) =>
         for
-          started  <- Promise.make[Nothing, Unit]
-          log      <- Ref.make(Vector.empty[String])
-          readEnded = ZIO.sleep(Duration.fromMillis(100)) *> log.update(_ :+ "read-ended")
-          stall     = (started.succeed(()) *> ZIO.never).onInterrupt(readEnded)
-          canned    = InMemoryHttpClient(routes(noManifest, "Hack"))
-          // The manifest response logs `closed` when its `Scope` closes; its body logs `read-ended` only after
-          // a pause once interrupted, so a `Scope` that closes before the read has ended logs `closed` first.
-          http      = TappedHttpClient(canned): (request, answer) =>
-                        if request.url == manifestUrl then
-                          ZIO
-                            .addFinalizer(log.update(_ :+ "closed"))
-                            .as(HttpResponse(ZStream.fromZIO(stall)))
-                        else answer
-          fiber    <- installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).fork
-          _        <- started.await
-          _        <- fiber.interrupt
-          entries  <- log.get
+          started <- Promise.make[Nothing, Unit]
+          log     <- Ref.make(Vector.empty[String])
+          canned   = InMemoryHttpClient(routes(noManifest, "Hack"))
+          http     = TappedHttpClient(canned): (request, answer) =>
+                       if request.url == manifestUrl then StallingResponse(started, log) else answer
+          fiber   <- installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).fork
+          _       <- started.await
+          _       <- fiber.interrupt
+          entries <- log.get
         yield assertTrue(entries == Vector("read-ended", "closed"))
       },
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(Duration.fromSeconds(60))

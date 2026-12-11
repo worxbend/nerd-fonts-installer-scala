@@ -44,7 +44,7 @@ canned response, records requests, serves bodies through the same `ResponseDeliv
 uses) and
 `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table).
 The `install` suites add package-private helpers only (`FontZips` builds zips in memory, `RecordingSink` is a
-deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch, `TappedHttpClient` wraps a delegate client and hands each request and its pending answer to a test-supplied tap, to delay it, add a finalizer to its response `Scope` or rewrite its body); `config` and `cli`
+deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch, `TappedHttpClient` wraps a delegate client and hands each request and its pending answer to a test-supplied tap, to delay it, add a finalizer to its response `Scope` or rewrite its body, `StallingResponse` is a response whose body stalls until interrupted and logs when its read ends and when its `Scope` closes); `config` and `cli`
 tests do not depend on `core.test`; `cli` drives the engine through `AppDependencies.installFonts` fakes in
 `cli.Fakes`.
 Root-package helpers (`private[nerdfonts]`, `core.test`): `TestValues` (family/tag/digest from a literal; a bad

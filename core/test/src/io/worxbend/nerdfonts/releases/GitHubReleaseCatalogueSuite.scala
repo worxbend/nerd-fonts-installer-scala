@@ -10,6 +10,7 @@ import io.worxbend.nerdfonts.http.InMemoryHttpClient
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 import io.worxbend.nerdfonts.http.Overflow
+import io.worxbend.nerdfonts.http.StallingResponse
 import io.worxbend.nerdfonts.http.Url
 
 import scala.concurrent.duration.DurationInt
@@ -21,7 +22,6 @@ import zio.Scope
 import zio.ZIO
 import zio.json.*
 import zio.json.ast.Json
-import zio.stream.ZStream
 import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
@@ -58,17 +58,11 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
   private def catalogue(http: InMemoryHttpClient, maxPages: Int): GitHubReleaseCatalogue =
     GitHubReleaseCatalogue(http, baseUrl = base, maxPages = maxPages)
 
-  /**
-   * Logs `closed` when the response `Scope` closes; its body completes `started`, then blocks until
-   * interrupted and logs `read-ended` only after a short pause, so a `Scope` that closes before the read has
-   * ended logs `closed` first.
-   */
+  /** Serves every request with a [[StallingResponse]]. */
   final private class StallingHttpClient(started: Promise[Nothing, Unit], log: Ref[Vector[String]])
       extends HttpClient:
     def get(request: HttpRequest, limit: ByteLimit, overflow: Overflow): ZIO[Scope, HttpError, HttpResponse] =
-      val readEnded = ZIO.sleep(zio.Duration.fromMillis(100)) *> log.update(_ :+ "read-ended")
-      val stall     = (started.succeed(()) *> ZIO.never).onInterrupt(readEnded)
-      ZIO.addFinalizer(log.update(_ :+ "closed")).as(HttpResponse(ZStream.fromZIO(stall)))
+      StallingResponse(started, log)
 
   override def spec: Spec[TestEnvironment, Any] = suite("GitHubReleaseCatalogue")(
     test(
