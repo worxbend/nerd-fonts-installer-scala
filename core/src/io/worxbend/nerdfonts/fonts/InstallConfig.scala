@@ -5,8 +5,9 @@ import io.worxbend.nerdfonts.Quoting
 /**
  * A validated install configuration: what to install, where, and whether to refresh the font cache.
  *
- * Every field is already a domain type, so holding an `InstallConfig` proves that the §4 validation rules
- * held at construction time. Raw input enters only through [[InstallConfig.validated]].
+ * Each field is a validated domain value. The collection rules (at least one family, no duplicates) are
+ * guaranteed only for values produced by [[InstallConfig.validated]]: `apply` and `copy` stay public for
+ * compatibility and do not re-check them. Raw input should enter through [[InstallConfig.validated]].
  */
 final case class InstallConfig(
     selector: ReleaseSelector,

@@ -47,9 +47,10 @@ printed by `--font-names` but never touch a path or URL. URL segments are additi
 
 ### Every network body is byte-capped
 
-`core/src/io/worxbend/nerdfonts/install/SizeLimits.scala` holds the caps; `ResponseDelivery` and
-`BoundedInputStream` (`core/src/io/worxbend/nerdfonts/http/`) enforce them for every `HttpClient`
-implementation, including the test fake, so the production cap logic is what the tests exercise.
+`core/src/io/worxbend/nerdfonts/install/SizeLimits.scala` holds the caps. `ResponseDelivery`
+(`core/src/io/worxbend/nerdfonts/http/`) enforces them for every `HttpClient` implementation, including the
+test fake, so the production cap logic is what the tests exercise; `ArchiveExtractor` enforces the per-entry
+and total extraction caps (through `BoundedInputStream`).
 
 | Cap | Value | Applies to |
 | --- | --- | --- |

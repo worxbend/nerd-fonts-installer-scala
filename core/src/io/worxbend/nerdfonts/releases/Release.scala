@@ -15,4 +15,8 @@ final case class Release(name: String, tag: ReleaseTag, families: Vector[String]
 
 /** Where releases come from; the production adapter is [[GitHubReleaseCatalogue]]. */
 trait ReleaseCatalogue:
+  /**
+   * The usable releases, newest first; the listing may be empty. Callers select with
+   * [[ReleaseSelection.fromListing]], which turns an empty listing into [[ReleaseError.NoReleases]].
+   */
   def releases(): IO[ReleaseError, Vector[Release]]

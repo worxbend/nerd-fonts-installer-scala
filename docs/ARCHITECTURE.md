@@ -33,13 +33,14 @@ terminal code; zio-http appears only inside its own `http` adapter (`ZioHttpClie
 | `process` | Subprocesses as a port | `ProcessRunner`, `ProcessSpec` (+ `Stdin`, `Stdout`, `Stderr`), `ProcessResult`, `ExitStatus`, `ProcessError`, `JdkProcessRunner` |
 | `install` | The install engine | `InstallRequest`, `InstallPlan` (+ `InstallPlan.of`, `PlannedFamily`), `SizeLimits`, `InstallEvent` + `InstallEventSink`, `FontInstaller`, `ArchiveExtractor` (+ `ArchiveError`, `ArchiveEntryError`, `ExtractedCount`), `DirectorySwap` (+ `SwapError`), `FontCacheRefresher` (+ `FontCacheAvailability`, `FontCacheError`) with `FcCacheRefresher`, `InstallError`, `FamilyInstallError` |
 
-Test-side fakes, public and reusable from every module's tests: `http.InMemoryHttpClient` (routes `Url` →
+Test-side fakes, public within `core.test` and reusable from any `core` suite: `http.InMemoryHttpClient` (routes `Url` →
 canned response, records requests, serves bodies through the same `ResponseDelivery` the production adapter
 uses) and
 `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table).
 The `install` suites add package-private helpers only (`FontZips` builds zips in memory, `RecordingSink` is a
-deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch); other modules drive
-the engine through `InstallEventSink` and the two public fakes.
+deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch); `config` and `cli`
+tests do not depend on `core.test`; `cli` drives the engine through `AppDependencies.installFonts` fakes in
+`cli.Fakes`.
 
 ### The install engine — `io.worxbend.nerdfonts.install`
 
@@ -266,8 +267,8 @@ one concern per function; scaladoc on public types explains why, not what.
   verification for all five launcher variants. The build header overrides the Scalafix plugin's older
   interface dependency with 0.14.9. See [DEPENDENCIES.md](DEPENDENCIES.md) for the audit and publication holds.
 - **ZIO 2.1.26, not direct-style Ox.** The application is a ZIO program end to end: `Main` is a `ZIOAppDefault`,
-  every port returns a `ZIO`/`ZStream`, cancellation is fiber interruption and cleanup is `.ensuring`/
-  `acquireRelease`. This replaced the earlier direct-style stack (Ox structured concurrency, `either:`/`.ok()`
+  every port returns a `ZIO`/`ZStream`, cancellation is fiber interruption and cleanup is
+  `acquireRelease`/`acquireReleaseWith` finalizers. This replaced the earlier direct-style stack (Ox structured concurrency, `either:`/`.ok()`
   error handling, a loan-shaped `HttpClient`). One effect system gives the fan-out (`ZIO.foreachPar` +
   `withParallelism`), the per-family deadlines (`.timeoutFail`), the event serialisation (`Semaphore`) and the
   interrupt-safe finalizers a single, well-specified interruption model instead of hand-maintained `finally`
@@ -351,15 +352,18 @@ one concern per function; scaladoc on public types explains why, not what.
   actually lands. This does not
   happen with a non-stream blocking effect (e.g. `ZIO.attemptBlockingInterrupt`) under the same interrupt, and
   does not happen without `.timeoutFail` in the mix; it needs both together. The fix moves `.timeoutFail` to wrap
-  only `fetchAndStage` *inside* `withTempZip`'s `use`, so `withTempZip`'s `.ensuring` sits outside the timeout, on
-  the same fiber `foreachPar` directly interrupts and awaits — the ordering `foreachPar` relies on then holds.
+  only `fetchAndStage` *inside* `withTempZip`'s `use`, so `withTempZip`'s `acquireReleaseWith` finalizer sits outside the timeout,
+  on the same fiber `foreachPar` directly interrupts and awaits — the ordering `foreachPar` relies on then holds
+  (the comment above `FontInstaller.withTempZip` explains why `acquireReleaseWith`, not `ensuring`, is used).
   `withStaging` (one level deeper) was left as-is: `ArchiveExtractor.extract`/`DirectorySwap.replace` run through
   a single `ZIO.attemptBlockingIO`, never a `ZStream`, so it does not hit this failure mode. Lesson for future
   work in this codebase: never let `.timeoutFail`/`.timeout`/`race*` wrap an effect that both (a) uses zio-streams
   internally and (b) has a resource-cleanup finalizer that must be observed by an external interrupter — put the
   finalizer outside the race instead.
 - **`ZipInputStream`, as the spec chose, with its two consequences accepted.** A file that is not a zip has no
-  entries and is reported as `no font files found`; a corrupt header mid-stream is `ArchiveError.Open`. A
+  entries and is reported as `no font files found`; a corrupt header mid-stream is `ArchiveError.Open`. More generally, a read failure on
+  a member that is not being written (a header, or a skipped member's data) is one `ArchiveError.Open`; only a
+  failure while writing a font file is an entry-level `ArchiveEntryError.Copy`. A
   streamed entry may not declare its size (`-1` when it lives in the data descriptor),
   so the declared checks are skipped for it and the `fontFile + 1` cap plus the running total after the copy
   are the guards; `zip`-built Nerd Fonts archives declare sizes, so production still fails fast.

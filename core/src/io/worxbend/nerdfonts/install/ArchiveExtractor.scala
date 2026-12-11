@@ -130,6 +130,8 @@ object ArchiveExtractor:
       _       <- refuseTotal(session, next.totalBytes)
     yield next
 
+  // A read failure on a member that is not being written (a header, or a skipped member's data) is reported
+  // as one `ArchiveError.Open`; only a failure while writing a font file is an entry-level `Copy` error.
   private def drainCapped(session: Session, name: String): Either[ArchiveError, Long] =
     transferCapped(session, OutputStream.nullOutputStream()) match
       case Left(error)       => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))

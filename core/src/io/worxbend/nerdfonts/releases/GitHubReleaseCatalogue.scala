@@ -40,6 +40,10 @@ final class GitHubReleaseCatalogue private (
       pageTimeout: FiniteDuration = GitHubReleaseCatalogue.defaultPageTimeout,
   ) = this(http, baseUrl, GitHubReleaseCatalogue.PageBudget(maxPages, pageLimit, pageTimeout))
 
+  /**
+   * Fails with [[ReleaseError.NoReleases]] early on an empty listing. The port allows this: it gives the
+   * same result as [[ReleaseSelection.fromListing]] on an empty listing.
+   */
   def releases(): IO[ReleaseError, Vector[Release]] = collect(1, Vector.empty).flatMap: all =>
     if all.isEmpty then ZIO.fail(ReleaseError.NoReleases) else ZIO.succeed(all)
 
