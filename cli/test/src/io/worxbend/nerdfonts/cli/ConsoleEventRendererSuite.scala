@@ -53,12 +53,18 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
   private def stripAnsi(text: String): String = text.replaceAll("\u001b\\[[0-9;]*m", "")
 
   private def hostileEmission(colours: ColourMode): String =
-    val hostile  = family(s"Hack${esc}]0;pwned${esc}[2J")
+    val hostile  = family(s"Hack${esc}]0;pwned${esc}[2J${esc}[8m")
     val out      = StringWriter()
     val err      = StringWriter()
     val renderer = ConsoleEventRenderer(PrintWriter(out, true), PrintWriter(err, true), colours)
     renderer.emit(InstallEvent.Installed(hostile, target))
     out.toString + err.toString
+
+  private def manifestCauseEmission(colours: ColourMode): String =
+    val err      = StringWriter()
+    val renderer = ConsoleEventRenderer(PrintWriter(StringWriter(), true), PrintWriter(err, true), colours)
+    renderer.emit(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause"))
+    err.toString
 
   override def spec: Spec[TestEnvironment, Any] = suite("ConsoleEventRenderer")(
     test("plain mode prints the wording with glyphs and routes plan lines to stdout"):
@@ -98,14 +104,20 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
       val coloured = hostileEmission(ColourMode.Ansi)
       assertTrue(
         !plain.contains(esc),
-        plain.contains("Hack?]0;pwned?[2J"),
-        !stripAnsi(coloured).contains(esc),
+        plain.contains("Hack?]0;pwned?[2J?[8m"),
+        coloured.contains("Hack?]0;pwned?[2J?[8m"),
+        !coloured.contains(s"$esc[8m"),
+        coloured.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*")),
       )
     ,
     test("a checksum-manifest cause carrying an escape character is sanitised in plain mode"):
-      val err      = StringWriter()
-      val renderer =
-        ConsoleEventRenderer(PrintWriter(StringWriter(), true), PrintWriter(err, true), ColourMode.Plain)
-      renderer.emit(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause"))
-      assertTrue(!err.toString.contains(esc), err.toString.contains("(bad?[2Jcause)")),
+      val err = manifestCauseEmission(ColourMode.Plain)
+      assertTrue(!err.contains(esc), err.contains("(bad?[2Jcause)"))
+    ,
+    test("a checksum-manifest cause carrying an escape character is sanitised in ansi mode"):
+      val err = manifestCauseEmission(ColourMode.Ansi)
+      assertTrue(
+        err.contains("bad?[2Jcause"),
+        err.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*")),
+      ),
   )

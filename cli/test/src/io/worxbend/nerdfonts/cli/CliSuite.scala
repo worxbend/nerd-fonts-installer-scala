@@ -156,7 +156,7 @@ object CliSuite extends ZIOSpecDefault:
       runCli(deps(), "--config").map(result =>
         assertTrue(
           result.code == 2,
-          result.err.startsWith("flag needs an argument: --config\n"),
+          result.err == s"flag needs an argument: --config\n${Cli.usageText}",
           result.out == "",
         ),
       )
@@ -222,6 +222,57 @@ object CliSuite extends ZIOSpecDefault:
     test("positionals are ignored and stop option parsing, so a later --dry-run has no effect"):
       val (d, seen) = recordingInstall(withConfig())
       runCli(d, "--config", "fonts.yaml", "extra", "--dry-run").map(result =>
+        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
+      )
+    ,
+    test("-- terminates option parsing, so a later --dry-run has no effect"):
+      val (d, seen) = recordingInstall(withConfig())
+      runCli(d, "--config", "fonts.yaml", "--", "--dry-run").map(result =>
+        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
+      )
+    ,
+    test("--config=fonts.yaml takes the inline value and resolves it against the working directory"):
+      val (d, seen) = recordingLoad(deps())
+      runCli(d, "--config=fonts.yaml").map(result =>
+        assertTrue(result.code == 0, seen.get() == Some(cwd / "fonts.yaml")),
+      )
+    ,
+    test("--config takes a following flag-like token verbatim as its value"):
+      val (d, seen) = recordingLoad(deps())
+      runCli(d, "--config", "--dry-run").map(result =>
+        assertTrue(result.code == 0, seen.get() == Some(cwd / "--dry-run")),
+      )
+    ,
+    test("an inline boolean outside the accepted set is a usage error followed by the usage text"):
+      runCli(withConfig(), "--config", "fonts.yaml", "--dry-run=yes").map(result =>
+        assertTrue(
+          result.code == 2,
+          result.err == s"invalid boolean value \"yes\" for --dry-run\n${Cli.usageText}",
+          result.out == "",
+        ),
+      )
+    ,
+    test("--dry-run=t enables dry run"):
+      val (d, seen) = recordingInstall(withConfig())
+      runCli(d, "--config", "fonts.yaml", "--dry-run=t").map(result =>
+        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Enabled)),
+      )
+    ,
+    test("--dry-run=0 leaves dry run off"):
+      val (d, seen) = recordingInstall(withConfig())
+      runCli(d, "--config", "fonts.yaml", "--dry-run=0").map(result =>
+        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
+      )
+    ,
+    test("--font-names=false runs the install instead of listing names"):
+      val (d, seen) = recordingInstall(withConfig())
+      runCli(d, "--config", "fonts.yaml", "--font-names=false").map(result =>
+        assertTrue(result.code == 0, result.out == "", seen.get().isDefined),
+      )
+    ,
+    test("a bare - is a positional, so it stops option parsing and a later --dry-run has no effect"):
+      val (d, seen) = recordingInstall(withConfig())
+      runCli(d, "--config", "fonts.yaml", "-", "--dry-run").map(result =>
         assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
       )
     ,
