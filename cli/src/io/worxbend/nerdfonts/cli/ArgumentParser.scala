@@ -49,36 +49,36 @@ private[cli] object ArgumentParser:
     case _                         => flag(token, rest, options)
 
   private def flag(token: String, rest: List[String], options: CliOptions): Step =
-    val (name, inline) = split(token)
+    val (name, attached) = split(token)
     name match
-      case "--config"     => valued(name, inline, rest, value => options.copy(explicitConfig = Some(value)))
+      case "--config"     => valued(name, attached, rest, value => options.copy(explicitConfig = Some(value)))
       case "--dry-run"    =>
-        boolean(name, inline, rest, enabled => options.copy(dryRun = DryRun.fromBoolean(enabled)))
+        boolean(name, attached, rest, enabled => options.copy(dryRun = DryRun.fromBoolean(enabled)))
       case "--font-names" =>
-        boolean(name, inline, rest, enabled => options.copy(mode = CliMode.fromBoolean(enabled)))
+        boolean(name, attached, rest, enabled => options.copy(mode = CliMode.fromBoolean(enabled)))
       case _              => stop(TerminalOutcome.Usage(notDefined(name)))
 
   // A valued flag takes `--flag=value` or `--flag value`. The value is taken verbatim, even one that looks like
   // a flag; only a missing trailing value is an error.
   private def valued(
       name: String,
-      inline: Option[String],
+      attached: Option[String],
       rest: List[String],
       update: String => CliOptions,
-  ): Step = inline match
+  ): Step = attached match
     case Some(value) => Step.Continue(rest, update(value))
     case None        => rest match
         case value :: tail => Step.Continue(tail, update(value))
         case Nil           => stop(TerminalOutcome.Usage(needsArgument(name)))
 
   // A boolean flag never consumes the next argument (`--flag` or `--flag=value`, never `--flag value`); an
-  // inline value must parse, a bare flag means true.
+  // attached `=value` must parse, a bare flag means true.
   private def boolean(
       name: String,
-      inline: Option[String],
+      attached: Option[String],
       rest: List[String],
       update: Boolean => CliOptions,
-  ): Step = inline match
+  ): Step = attached match
     case None      => Step.Continue(rest, update(true))
     case Some(raw) => parseBoolean(raw) match
         case Some(value) => Step.Continue(rest, update(value))

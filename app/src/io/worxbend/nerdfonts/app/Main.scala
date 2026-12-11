@@ -54,7 +54,7 @@ object Main extends ZIOAppDefault:
       _       <- exit(ExitCode(code))
     yield ()
 
-  private[app] def codeOf(exit: Exit[Nothing, Int]): UIO[Int] = exit match
+  private[app] def codeOf(outcome: Exit[Nothing, Int]): UIO[Int] = outcome match
     case Exit.Success(code)                             => ZIO.succeed(code)
     // `Cli` already printed its one stderr line inside its mask; this only maps the interrupted exit to 1.
     case Exit.Failure(cause) if cause.isInterruptedOnly => ZIO.succeed(CliExitCode.failure)

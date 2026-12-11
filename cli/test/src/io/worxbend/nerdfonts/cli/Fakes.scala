@@ -83,7 +83,7 @@ private[cli] object Fakes:
 
   /** The default dependencies with a config loader that always yields `hackConfig` under `selector`. */
   def withConfig(selector: ReleaseSelector = ReleaseSelector.Latest): AppDependencies =
-    deps().copy(loadConfig = _ => ZIO.succeed(config(selector, "/tmp/fonts", "Hack")))
+    deps().copy(loadConfig = _ => ZIO.succeed(hackConfig.copy(selector = selector)))
 
   /** `base` with a config loader that records the path it was asked for and yields `loaded`. */
   def recordingLoad(
@@ -91,7 +91,7 @@ private[cli] object Fakes:
       loaded: InstallConfig = hackConfig,
   ): (AppDependencies, AtomicReference[Option[os.Path]]) =
     val seen = AtomicReference(Option.empty[os.Path])
-    val d    = base.copy(loadConfig = path => ZIO.succeed { seen.set(Some(path)); loaded })
+    val d    = base.copy(loadConfig = path => ZIO.succeed(seen.set(Some(path))).as(loaded))
     (d, seen)
 
   /** `base` with an installer that records the request it was handed and succeeds. */

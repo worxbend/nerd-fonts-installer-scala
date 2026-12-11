@@ -76,7 +76,9 @@ object Application:
    * which `foreachPar` runs inline without forking, reported correctly. `failureOrCause` reads the typed failure
    * if there is one and only yields the raw cause when there is not, so a genuine interrupt still lands below.
    * For the same reason a defect beside a sibling interrupt, `Both(Die(defect), Interrupt(...))`, must propagate
-   * as the defect: only a cause made of interrupts alone is reported as "interrupted".
+   * as the defect: only a cause made of interrupts alone is reported as "interrupted". A defect beside a typed
+   * failure, `Both(Fail(e), Die(t))`, is dropped in favour of the typed failure, because the user-facing line
+   * must be the real diagnostic.
    */
   private[cli] def recover[E <: AppFailure](
       cause: Cause[E],

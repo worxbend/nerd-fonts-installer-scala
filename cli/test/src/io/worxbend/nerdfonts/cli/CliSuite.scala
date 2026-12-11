@@ -76,7 +76,7 @@ object CliSuite extends ZIOSpecDefault:
         h    <- runCli(deps(), "-h")
         help <- runCli(deps(), "--help")
         long <- runCli(deps(), "-help")
-      yield assertTrue(h.out == help.out, long.code == 0)
+      yield assertTrue(h == help, long == help)
     ,
     test("--font-names prints the latest release in YAML shape and never installs"):
       val d = deps().copy(installFonts = (_, _) => ZIO.dieMessage("install must not run"))
@@ -354,6 +354,15 @@ object CliSuite extends ZIOSpecDefault:
       cliEffect(d, err, "--config", "fonts.yaml").exit.map(exit =>
         assert(exit)(dies(hasMessage(equalTo("boom")))) && assertTrue(err.toString == ""),
       )
+    ,
+    test("a typed failure beside a defect is reported as the typed failure, not the defect"):
+      // `failureOrCause` prefers the typed failure, so `Both(Fail(real), Die(defect))` keeps the real
+      // diagnostic as the user-facing line.
+      val failure = AppFailure.Install(interDownload404)
+      val cause   = Cause.Both(Cause.fail(failure), Cause.die(RuntimeException("boom")))
+      Application
+        .recover(cause, ZIO.succeed(InterruptPhase.Install))
+        .map(result => assertTrue(result == Left(failure)))
     ,
     test("a failing family whose name carries an escape character is reported with it neutralised"):
       val hostile = family("Hack\u001b[2J")
