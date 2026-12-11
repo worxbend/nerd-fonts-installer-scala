@@ -81,13 +81,10 @@ final class ZioHttpClient(client: Client) extends HttpClient:
     if !response.status.isRedirection || remaining <= 0 then ZIO.none
     else
       response.header(Header.Location) match
-        case Some(Header.Location(location)) => request.url.resolve(location) match
-            case Right(next) if ZioHttpClient.downgrades(request.url, next) =>
-              ZIO.fail(ZioHttpClient.DowngradedRedirect(request.url, next))
-            case Right(next)                                                =>
-              ZIO.some(request.copy(url = next, headers = headersForRedirect(request, next)))
-            case Left(_)                                                    => ZIO.none
-        case _                               => ZIO.none
+        case None                            => ZIO.none
+        case Some(Header.Location(location)) => ZIO
+            .fromEither(ZioHttpClient.redirectTarget(request.url, location))
+            .map(_.map(next => request.copy(url = next, headers = headersForRedirect(request, next))))
 
   // Keyed on the whole origin, not the host alone: a same-host `https` -> `http` hop is a different origin
   // and must not carry credentials either.
@@ -113,12 +110,19 @@ final class ZioHttpClient(client: Client) extends HttpClient:
 object ZioHttpClient:
   private val maxRedirects: Int = 5
 
-  /**
-   * An `https` response may never send us to plain `http`; zio-http offers no such rule, so it is enforced
-   * here. Exposed to the tests because proving it end to end would need a TLS loopback server whose
-   * certificate this client would — correctly — refuse.
-   */
+  /** An `https` response may never send us to plain `http`; zio-http offers no such rule, so it is enforced here. */
   private[http] def downgrades(from: URL, to: URL): Boolean = isSecure(from) && !isSecure(to)
+
+  /**
+   * Where a `Location` sends a request for `from`: `None` when it does not resolve (the redirect is then
+   * delivered as its own status), a [[DowngradedRedirect]] when it would leave `https` for plain `http`.
+   * Pure, so the downgrade refusal is tested directly rather than through a trusted TLS server that redirects.
+   */
+  private[http] def redirectTarget(from: URL, location: URL): Either[DowngradedRedirect, Option[URL]] =
+    from.resolve(location) match
+      case Left(_)                               => Right(None)
+      case Right(next) if downgrades(from, next) => Left(DowngradedRedirect(from, next))
+      case Right(next)                           => Right(Some(next))
 
   /** Credentials travel only within one origin; a scheme or port change is a different origin than the host alone. */
   private[http] def sameOrigin(from: URL, to: URL): Boolean =
@@ -131,7 +135,7 @@ object ZioHttpClient:
    * path as any other transport problem and surfaces as `HttpError.Transport`; `Diagnostics.describe` reads
    * `getMessage`, so the message is the whole user-visible text.
    */
-  final private class DowngradedRedirect(from: URL, to: URL)
+  final private[http] class DowngradedRedirect(from: URL, to: URL)
       extends RuntimeException(
         s"refusing to follow a redirect from ${scheme(from)} to ${scheme(to)}: ${to.encode}",
       )

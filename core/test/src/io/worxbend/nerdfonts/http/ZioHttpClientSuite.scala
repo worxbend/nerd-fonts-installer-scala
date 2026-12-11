@@ -4,19 +4,32 @@ import io.worxbend.nerdfonts.http.HttpClient.getString
 
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 import scala.jdk.CollectionConverters.ListHasAsScala
 import scala.util.Using
 
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
 import zio.IO
 import zio.Scope
 import zio.ZIO
 import zio.durationInt
+import zio.ZLayer
+import zio.http.Client
 import zio.http.ClientSSLConfig
+import zio.http.DnsResolver
+import zio.http.ZClient
+import zio.http.netty.NettyConfig
+import zio.http.netty.client.NettyClientDriver
 import zio.http.URL
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -78,6 +91,65 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     )
     server.start()
     server
+
+  // Self-signed test certificates; `resources/tls/README.md` says how they were made. `wrong-host.p12`
+  // names only `dns:wrong.invalid`; `loopback.p12` names `ip:127.0.0.1`, the control that proves a swapped
+  // trust store is honoured, so the wrong-host refusal can only be the hostname check.
+  private val wrongHost        = "tls/wrong-host.p12"
+  private val loopback         = "tls/loopback.p12"
+  private val keyStorePassword = "changeit"
+
+  /** A loopback TLS server presenting `keyStore`'s certificate, stopped with the scope; yields its origin. */
+  private def servingTls(keyStore: String): ZIO[Scope, Throwable, String] = ZIO
+    .acquireRelease(ZIO.attempt(startTlsServer(keyStore)))(server => ZIO.succeed(server.stop(0)))
+    .map(server => s"https://127.0.0.1:${server.getAddress.getPort}")
+
+  private def startTlsServer(keyStore: String): HttpsServer =
+    val keys   = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)
+    keys.init(loadKeyStore(keyStore), keyStorePassword.toCharArray)
+    val tls    = SSLContext.getInstance("TLS")
+    tls.init(keys.getKeyManagers, Array.empty, SecureRandom())
+    val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.setHttpsConfigurator(HttpsConfigurator(tls))
+    server.createContext("/", exchange => exchange.sendResponseHeaders(200, -1L))
+    server.start()
+    server
+
+  private def loadKeyStore(resource: String): KeyStore =
+    val keyStore = KeyStore.getInstance("PKCS12")
+    Using.resource(getClass.getClassLoader.getResourceAsStream(resource))(stream =>
+      keyStore.load(stream, keyStorePassword.toCharArray),
+    )
+    keyStore
+
+  /** `ZioHttpClient.hardenedClient`'s wiring and config, with only the trust store swapped for `keyStore`. */
+  private def clientTrusting(keyStore: String): ZLayer[Any, Throwable, HttpClient] = ZLayer.make[Client](
+    ZLayer.succeed(
+      ZioHttpClient.clientConfig.ssl(
+        ClientSSLConfig
+          .FromJavaxNetSsl()
+          .trustManagerKeyStoreType("PKCS12")
+          .trustManagerResource(keyStore)
+          .trustManagerPassword(keyStorePassword)
+          .build(),
+      ),
+    ),
+    ZClient.customized,
+    NettyClientDriver.live,
+    ZLayer.succeed(NettyConfig.default),
+    DnsResolver.default,
+  ) >>> ZioHttpClient.layer
+
+  private def tlsGet(served: String): ZIO[HttpClient, Throwable, Either[HttpError, String]] = ZIO.scoped:
+    for
+      origin <- servingTls(served)
+      client <- ZIO.service[HttpClient]
+      result <- client.getString(HttpRequest(Url(s"$origin/")), limit).either
+    yield result
+
+  private def isTransport(result: Either[HttpError, String]): Boolean = result match
+    case Left(HttpError.Transport(_)) => true
+    case _                            => false
 
   private def url(raw: String): URL = URL.decode(raw).getOrElse(throw IllegalArgumentException(raw))
 
@@ -167,13 +239,14 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
                   )
         client <- ZIO.service[HttpClient]
         result <- client.getString(HttpRequest(Url(s"http://127.0.0.1:$port/")), limit).either
-      yield assertTrue(result.left.exists(_.isInstanceOf[HttpError.Transport]))
+      // Netty's text names the native transport and errno, so only the case is portable.
+      yield assertTrue(isTransport(result))
     ,
     test("a malformed URL is a Transport error rather than an exception"):
       for
         client <- ZIO.service[HttpClient]
         result <- client.getString(HttpRequest(Url("not a url")), limit).either
-      yield assertTrue(result.left.exists(_.isInstanceOf[HttpError.Transport]))
+      yield assertTrue(result == Left(HttpError.Transport("Invalid URL: \"not a url\"")))
     ,
     test("a redirect is followed to the final body"):
       val respond: HttpExchange => Served = exchange =>
@@ -254,6 +327,44 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           !ZioHttpClient.downgrades(url("https://github.com/a"), url("https://objects.example/a")),
         ),
       )
+    ,
+    test("redirectTarget refuses an https to http hop with the user-visible reason"):
+      val refused = ZioHttpClient.redirectTarget(url("https://github.com/a"), url("http://evil.example/a"))
+      ZIO.succeed(
+        assertTrue(
+          refused.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to http: http://evil.example/a"),
+        ),
+      )
+    ,
+    test("redirectTarget resolves a relative Location against the current URL"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.redirectTarget(url("https://github.com/a/b"), url("c")) ==
+            Right(Some(url("https://github.com/a/c"))),
+        ),
+      )
+    ,
+    test("redirectTarget follows an https to https hop to another host"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.redirectTarget(url("https://github.com/a"), url("https://objects.example/b")) ==
+            Right(Some(url("https://objects.example/b"))),
+        ),
+      )
+    ,
+    // The TLS refusals below surface only zio-http's generic "Channel closed" text, so the case is all a test
+    // can pin; the loopback control is what ties the wrong-host refusal to the hostname check.
+    test("the hardened client refuses a certificate the JDK trust store does not vouch for"):
+      tlsGet(loopback).map(result => assertTrue(isTransport(result)))
+    ,
+    test("a trusted certificate naming the host it is reached on is accepted"):
+      tlsGet(loopback).provideLayer(clientTrusting(loopback)).map(result => assertTrue(result == Right("")))
+    ,
+    // Hostname checking comes from Netty 4.2's default endpoint identification, not from this code or
+    // zio-http: trusting the certificate must still not let it vouch for 127.0.0.1.
+    test("a trusted certificate for another host is still refused"):
+      tlsGet(wrongHost).provideLayer(clientTrusting(wrongHost)).map(result => assertTrue(isTransport(result)))
     ,
     test("the hardened client times only the connect attempt"):
       val config = ZioHttpClient.clientConfig
