@@ -43,10 +43,13 @@ object ConfigDiscovery:
       )
     case _            => ZIO.succeed(None)
 
+  // No wildcard: a new `ConfigError` case is meant to be a compile error here, so whether discovery may skip
+  // it is decided on purpose rather than defaulting to fatal.
   private def skippable(error: ConfigError): UIO[Boolean] = error match
     case ConfigError.NotFound(_)         => ZIO.succeed(true)
     case ConfigError.Unreadable(path, _) => underRegularFile(path)
-    case _                               => ZIO.succeed(false)
+    case ConfigError.Parse(_, _) | ConfigError.UnsupportedFormat(_, _) | ConfigError.Invalid(_, _) |
+        ConfigError.NoWorkingDirectory(_) => ZIO.succeed(false)
 
   // ENOTDIR: some proper ancestor is a regular file (links followed), so `path` cannot exist. An I/O error
   // while probing counts as "not a regular file", which keeps the original error fatal.

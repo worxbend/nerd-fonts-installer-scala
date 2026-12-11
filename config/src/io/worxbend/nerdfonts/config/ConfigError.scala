@@ -44,4 +44,4 @@ enum ConfigError:
     case UnsupportedFormat(path, "")  => s"$path: config file has no extension"
     case UnsupportedFormat(path, ext) => s"$path: unsupported config extension ${Quoting.quote(ext)}"
     case Invalid(_, cause)            => cause.render
-    case NoWorkingDirectory(cause)    => s"locate current directory: ${cause.render}"
+    case NoWorkingDirectory(cause)    => cause.renderAsStep

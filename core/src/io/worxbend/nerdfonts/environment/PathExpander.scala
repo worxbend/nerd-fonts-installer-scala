@@ -59,7 +59,7 @@ enum PathError:
 
   def render: String = this match
     case NoHome                    => "$HOME is not defined"
-    case NoWorkingDirectory(cause) => s"locate current directory: ${cause.render}"
+    case NoWorkingDirectory(cause) => cause.renderAsStep
     case Invalid(path, cause)      => s"invalid destination $path: $cause"
 
 object PathError:

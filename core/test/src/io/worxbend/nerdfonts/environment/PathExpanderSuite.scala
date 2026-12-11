@@ -3,6 +3,7 @@ package io.worxbend.nerdfonts.environment
 import io.worxbend.nerdfonts.fonts.DestinationPath
 
 import zio.IO
+import zio.UIO
 import zio.ZIO
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
@@ -11,6 +12,15 @@ object PathExpanderSuite extends ZIOSpecDefault:
   private val home = os.Path("/home/test")
   private val cwd  = os.Path("/workspace")
   private val env  = Environment.fixed(homeDirectory = Some(home), workingDirectory = Right(cwd))
+
+  // `Environment.fixed` cannot fail `homeDirectory`, so a rejected `$HOME` needs its own test double.
+  private val invalidHome = PathError.Invalid(" ", "Illegal char < > at index 0")
+
+  private object InvalidHomeEnv extends io.worxbend.nerdfonts.environment.Environment:
+    def variable(name: String): UIO[Option[String]]     = ZIO.none
+    def property(name: String): UIO[Option[String]]     = ZIO.none
+    def homeDirectory: IO[PathError, Option[os.Path]]   = ZIO.fail(invalidHome)
+    def workingDirectory: IO[EnvironmentError, os.Path] = ZIO.succeed(cwd)
 
   private def expand(
       raw: String,
@@ -62,6 +72,9 @@ object PathExpanderSuite extends ZIOSpecDefault:
       expand("~/fonts", noHome).either.map(result =>
         assertTrue(result == Left(PathError.NoHome), PathError.NoHome.render == "$HOME is not defined"),
       )
+    ,
+    test("a tilde under a rejected home fails with the home's own PathError"):
+      expand("~/x", InvalidHomeEnv).either.map(result => assertTrue(result == Left(invalidHome)))
     ,
     test("a path the platform rejects is Invalid rather than a thrown exception"):
       expand("fonts\u0000x").either.map(result =>

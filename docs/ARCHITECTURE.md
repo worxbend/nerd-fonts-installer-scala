@@ -78,7 +78,8 @@ Deadlines and concurrency constants live on the `FontInstaller` companion: `maxC
 | `ConfigDocument` | What the file said: four `Option` fields, text untrimmed. `validated` applies the defaults (`latest`, `~/.local/share/fonts/NerdFonts`, refresh off, no families) and delegates to `core` |
 | `ConfigDto` (`private[config]`) | The magnolia-derived shape zio-config actually reads: a case class of `Option`s carrying `Config[ConfigDto]`. zio-config does **not** read `ConfigDocument` directly; the decoded DTO is mapped onto `ConfigDocument`. Field names bind verbatim (magnolia applies no naming transform), so the one snake-case key carries `@name("refresh_font_cache")` (`zio.config.derivation.name`); the other three (`release`, `destination`, `families`) are single words and need no annotation. Dropping the annotation would silently read nothing and fall back to the default, so it must stay |
 | Decoding (zio-config 4.1.0) | Delegated to zio-config: YAML via `zio-config-yaml`, JSON and HOCON via Typesafe Config (`zio-config-typesafe`, HOCON being a superset of JSON), the `Config[ConfigDto]` derived by `zio-config-magnolia`. Whichever provider reads the file, one `ConfigDocument` results. **Unrecognised keys are ignored** (zio-config has no strict mode; emulating one costs a second parse), and a scalar where a list is expected is coerced, so `families: FiraCode` decodes as `Vector("FiraCode")`. A malformed file throws at provider construction (`ParserException` for YAML, `ConfigException$Parse` for HOCON/JSON) rather than yielding a `Config.Error`, so construction is wrapped in `ZIO.attempt` and mapped to `ConfigError.Parse`; a raw `Config.Error` (whose `toString` embeds a fiber trace) is never printed directly |
-| `ConfigFormat` (`private[config]`) | Chooses the provider from the path's extension (the last extension, compared case-insensitively): `.json` → JSON, `.yaml`/`.yml` → YAML, `.conf`/`.hocon` → HOCON. Any other extension, or none, is `ConfigError.UnsupportedFormat` (§4) — **not** a silent YAML guess (a breaking change from the pre-ZIO port, where `.conf` and unknown extensions were decoded as YAML) |
+| `ConfigFormat` (`private[config]`) | Chooses the provider from the path's extension (the last extension, compared case-insensitively): `.json` → JSON, `.yaml`/`.yml` → YAML, `.conf`/`.hocon` → HOCON. Each case owns its extensions, so it is the single extension table; `ConfigLocations.extensions` is derived from it in declaration (probe) order. Any other extension, or none, is `ConfigError.UnsupportedFormat` (§4) — **not** a silent YAML guess (a breaking change from the pre-ZIO port, where `.conf` and unknown extensions were decoded as YAML) |
+| `HardenedHocon` (`private[config]`) | The only HOCON/JSON parser and the owner of its hardening: every `include` form is rejected and substitutions resolve with `setUseSystemEnvironment(false)`. `ConfigLoader` hands its result to `TypesafeConfigProvider` |
 | `ConfigLocations.candidates(env): IO[ConfigError, Vector[os.Path]]` | Ordered, de-duplicated candidate list (§4); also owns `appName`, `extensions` and `configVariable` (`NERD_FONTS_INSTALLER_CONFIG`) so `cli` shares the literals |
 | `ConfigLocations.resolveExplicit(raw, env): IO[ConfigError, os.Path]` | Resolves an explicit `--config`/`$NERD_FONTS_INSTALLER_CONFIG` path: absolute paths are normalised without needing a working directory, relative ones resolve against it (`NoWorkingDirectory` when it is unknown), and an empty raw path is `NotFound(cwd)` rather than the working directory opened as a file |
 | `ConfigDiscovery.discover(env, load): IO[ConfigError, Option[DiscoveredConfig]]` | First existing candidate; `DiscoveredConfig(path, config)` pairs a discovered path with its loaded config |
@@ -322,9 +323,9 @@ one concern per function; scaladoc on public types explains why, not what.
   the load runs, so provider construction is wrapped in `ZIO.attempt` and mapped to `ConfigError.Parse`. A raw
   `Config.Error` is never rendered directly — its `toString` embeds a ZIO fiber stack trace — so it is folded to
   a single line first.
-- **HOCON/JSON is parsed with includes rejected and the environment hidden.** `ConfigLoader` parses Typesafe
+- **HOCON/JSON is parsed with includes rejected and the environment hidden.** `HardenedHocon` parses Typesafe
   Config text with an includer that throws on every `include` form and resolves with
-  `setUseSystemEnvironment(false)`, then hands the result to `TypesafeConfigProvider.fromTypesafeConfig`. A
+  `setUseSystemEnvironment(false)`; `ConfigLoader` hands the result to `TypesafeConfigProvider.fromTypesafeConfig`. A
   discovered file may sit in an untrusted working directory, and `include url(...)` would bypass the hardened
   HTTP client; in-file substitutions still resolve.
 - **Format is chosen by extension, and an unknown extension is fatal.** `.json` → JSON, `.yaml`/`.yml` → YAML,
@@ -340,7 +341,8 @@ one concern per function; scaladoc on public types explains why, not what.
   `UnsupportedFormat` and a permission-denied `Unreadable`, is fatal.
 - **`Environment` is the only input to discovery.** `ConfigLocations` never reads `sys.env`; `$XDG_CONFIG_HOME` counts
   only when absolute; a missing home silently drops the config-home half, a missing working
-  directory is `ConfigError.NoWorkingDirectory` rendered `locate current directory: <cause>`.
+  directory is `ConfigError.NoWorkingDirectory` rendered `locate current directory: <cause>` (the prefix is
+  spelled once, in `EnvironmentError.renderAsStep`, shared with `PathError.NoWorkingDirectory`).
 - **The fan-out fails fast through `ZIO.foreachPar`.** A family's `Left` ends the fan-out and interrupts the
   in-flight workers, whose finalizers remove their scratch files; there is no private exception type crossing a
   scope, as there was under Ox. The §6.5 shape (first failure cancels the siblings, finished families stay

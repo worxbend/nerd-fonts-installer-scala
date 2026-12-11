@@ -2,7 +2,11 @@ package io.worxbend.nerdfonts.config
 
 import io.worxbend.nerdfonts.environment.Environment as Env
 import io.worxbend.nerdfonts.environment.EnvironmentError
+import io.worxbend.nerdfonts.environment.PathError
 
+import zio.IO
+import zio.UIO
+import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
@@ -33,6 +37,15 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
       cwd: Either[EnvironmentError, os.Path] = Right(cwd),
   ): Env = Env.fixed(variables, home, cwd)
 
+  // `Env.fixed` cannot fail `homeDirectory`, so a rejected `$HOME` needs its own test double.
+  private val invalidHome = PathError.Invalid(" ", "Illegal char < > at index 0")
+
+  private object InvalidHomeEnv extends Env:
+    def variable(name: String): UIO[Option[String]]     = ZIO.none
+    def property(name: String): UIO[Option[String]]     = ZIO.none
+    def homeDirectory: IO[PathError, Option[os.Path]]   = ZIO.fail(invalidHome)
+    def workingDirectory: IO[EnvironmentError, os.Path] = ZIO.succeed(cwd)
+
   override def spec: Spec[TestEnvironment, Any] = suite("ConfigLocations")(
     test("searches the working directory before the config home, flat files before the directory shape"):
       ConfigLocations
@@ -61,6 +74,16 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
     ,
     test("omits the config-home candidates when the home directory is unknown"):
       ConfigLocations.candidates(env(home = None)).map(candidates => assertTrue(candidates == shapes(cwd)))
+    ,
+    test("omits the config-home candidates when the home directory is rejected and XDG is unset"):
+      ConfigLocations.candidates(InvalidHomeEnv).map(candidates => assertTrue(candidates == shapes(cwd)))
+    ,
+    test("extensions are the format table in probe order, each one readable by the loader"):
+      val extensions = ConfigLocations.extensions
+      assertTrue(
+        extensions == Vector("yaml", "yml", "json", "conf", "hocon"),
+        extensions.forall(extension => ConfigFormat.of(cwd / s"config.$extension").isRight),
+      )
     ,
     test("de-duplicates to twenty down to ten when the working directory is the config home"):
       ConfigLocations

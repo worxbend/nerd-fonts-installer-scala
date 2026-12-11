@@ -22,8 +22,11 @@ object ConfigLocations:
   /** The base name every candidate is derived from; also the directory name of the second shape. */
   val appName: String = "nerd-fonts-installer"
 
-  /** Extensions in probe order; `.conf` and `.hocon` are decoded as HOCON. */
-  val extensions: Vector[String] = Vector("yaml", "yml", "json", "conf", "hocon")
+  /**
+   * Extensions in probe order (`yaml`, `yml`, `json`, `conf`, `hocon`); `.conf` and `.hocon` are decoded as
+   * HOCON. Derived from [[ConfigFormat]], so discovery never probes an extension the loader cannot read.
+   */
+  val extensions: Vector[String] = ConfigFormat.values.toVector.flatMap(_.extensions)
 
   /** The variable that names an explicit config file, checked by the CLI between `--config` and discovery. */
   val configVariable: String = "NERD_FONTS_INSTALLER_CONFIG"

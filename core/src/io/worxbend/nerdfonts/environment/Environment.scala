@@ -95,3 +95,6 @@ enum EnvironmentError:
 
   def render: String = this match
     case NoWorkingDirectory(cause) => cause
+
+  /** [[render]] as the failed `locate current directory: ` step, shared by every error that wraps this one. */
+  private[nerdfonts] def renderAsStep: String = s"locate current directory: $render"
