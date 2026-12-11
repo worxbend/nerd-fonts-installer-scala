@@ -26,9 +26,10 @@ object HttpError:
 
   extension (status: Status)
     /**
-     * `"<code> <reason>"`, or just `"<code>"` for an unregistered code. `java.net.http` exposes no reason
-     * phrase, so it is looked up here, and every user-facing rendering of a non-2xx response must go
-     * through here to keep the wording identical.
+     * `"<code> <reason>"`, or just `"<code>"` for an unregistered code. The port carries only the numeric
+     * status (zio-http exposes only the code), so the reason phrase is looked up here via
+     * `HttpStatus.reasonPhrase`, and every user-facing rendering of a non-2xx response must go through here
+     * to keep the wording identical.
      */
     def statusLine: String =
       HttpStatus.reasonPhrase(status.code).fold(status.code.toString)(reason => s"${status.code} $reason")

@@ -96,8 +96,10 @@ the target so the rename is `rename(2)`). The swap removes a stale `<Family>.old
 `<Family>` to `.old`, renames the staging directory into place, then best-effort deletes `.old`. The second
 rename is the commit point: before it, a failure restores the previous fonts; after it, a cleanup failure is
 never reported. An existing `<root>/<Family>` is therefore untouched by a failed download, a checksum
-mismatch, a hostile archive, a deadline or an interrupt. Per-family paths are disjoint and
-`InstallPlan.of` de-duplicates, so the four concurrent workers never share a path.
+mismatch, a hostile archive, a deadline or an interrupt. Per-family paths are disjoint across
+distinct family names and `InstallPlan.of` de-duplicates, so the four concurrent workers never share a path.
+The one exception is a family literally named `<F>.old`, which collides with `<F>`'s backup; upstream ships
+none, and closing it is a SPEC decision (see the ARCHITECTURE decision log).
 
 ### No shell, ever
 

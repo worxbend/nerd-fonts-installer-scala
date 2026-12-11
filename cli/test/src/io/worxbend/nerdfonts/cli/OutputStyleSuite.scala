@@ -34,6 +34,10 @@ object OutputStyleSuite extends ZIOSpecDefault:
       detect(Map("CLICOLOR_FORCE" -> "1"), consoleAttached = false)
         .map(mode => assertTrue(mode == ColourMode.Ansi))
     ,
+    test("an empty CLICOLOR_FORCE still forces colour"):
+      detect(Map("CLICOLOR_FORCE" -> ""), consoleAttached = false)
+        .map(mode => assertTrue(mode == ColourMode.Ansi))
+    ,
     test("CLICOLOR_FORCE=0 does not force colour"):
       detect(Map("CLICOLOR_FORCE" -> "0"), consoleAttached = false)
         .map(mode => assertTrue(mode == ColourMode.Plain))

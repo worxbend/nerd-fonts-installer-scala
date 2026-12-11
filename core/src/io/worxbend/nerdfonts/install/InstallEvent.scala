@@ -4,9 +4,11 @@ import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.releases.DownloadUrl
 
 /**
- * Everything the engine says to the user. The engine never writes to a stream and no `String` message
- * crosses the sink, so the CLI owns wording, colour and stdout/stderr routing in one place and the engine
- * stays testable against values. The enum is closed: a renderer matches exhaustively without a wildcard.
+ * Everything the engine says to the user. The engine never writes to a stream and no message of its own
+ * wording crosses the sink, so the CLI owns wording, colour and stdout/stderr routing in one place and the
+ * engine stays testable against values. The one exception is `ChecksumManifestUnavailable.cause`, which
+ * carries the already-rendered `HttpError` text of the failed manifest fetch. The enum is closed: a renderer
+ * matches exhaustively without a wildcard.
  */
 enum InstallEvent:
   case WouldInstall(family: FamilyName, url: DownloadUrl, target: os.Path)

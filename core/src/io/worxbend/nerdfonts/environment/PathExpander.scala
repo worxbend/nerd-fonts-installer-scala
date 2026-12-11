@@ -21,6 +21,17 @@ import zio.ZIO
 object PathExpander:
   private val tildePrefix = "~/"
 
+  /**
+   * The absolute path `path` names under `env`:
+   *   - a bare `~` is the home directory; `~/rest` is `rest` joined to it and normalised (`..` and doubled
+   *     separators collapse). Either fails with `PathError.NoHome` when `env` has no home, or with whatever
+   *     `PathError` its `homeDirectory` reports;
+   *   - a path starting with `/` is taken as it is;
+   *   - anything else, `~user` and an embedded `~` included, resolves against the working directory, failing
+   *     with `PathError.NoWorkingDirectory` when that cannot be determined.
+   *
+   * A result the platform rejects as a path fails with `PathError.Invalid`, carrying the raw text.
+   */
   def expand(path: DestinationPath, env: Environment): IO[PathError, os.Path] =
     val raw = path.value
     if raw == "~" then home(env)
@@ -50,7 +61,7 @@ object PathExpander:
 
 /** Why a destination could not be turned into an absolute path. */
 enum PathError:
-  /** No home directory could be determined: `$HOME` is unset or blank. */
+  /** No home directory could be determined: `$HOME` is unset or empty (a whitespace-only one is `Invalid`). */
   case NoHome
   case NoWorkingDirectory(cause: EnvironmentError)
   case Invalid(path: String, cause: String)

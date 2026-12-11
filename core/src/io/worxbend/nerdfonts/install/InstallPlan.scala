@@ -16,7 +16,8 @@ object InstallPlan:
   /**
    * Pure. Families are de-duplicated preserving first occurrence: config validation already rejects
    * duplicates, but two workers on the same name would collide on `<root>/<Family>`, its staging directory
-   * and its `.old` backup, so the plan is the last guard before the fan-out.
+   * and its `.old` backup, so the plan is the last guard before the fan-out. Distinct names stay disjoint,
+   * except that a family literally named `<F>.old` collides with `<F>`'s backup (ARCHITECTURE invariant 13).
    */
   def of(request: InstallRequest, urls: ReleaseUrls = ReleaseUrls.github): InstallPlan = InstallPlan(
     request.families.distinct.map: family =>

@@ -30,8 +30,9 @@ trait Environment:
   def property(name: String): UIO[Option[String]]
 
   /**
-   * The current user's home directory. `None` only when `$HOME` is unset or blank. A non-blank value the
-   * platform rejects fails with `PathError.Invalid`, so that cause is not reported as an undefined home.
+   * The current user's home directory. `None` only when `$HOME` is unset or empty. A non-empty value the
+   * platform rejects (a whitespace-only `$HOME` included) fails with `PathError.Invalid`, so that cause is
+   * not reported as an undefined home.
    */
   def homeDirectory: IO[PathError, Option[os.Path]]
 
@@ -42,9 +43,9 @@ object Environment:
   /**
    * The real environment of the running process; the only place in the codebase that reads `sys.env` or
    * `sys.props`. `homeDirectory` reads only `$HOME` on Unix, deliberately with no fallback to the JVM's
-   * passwd-derived `user.home`, so a process started with `$HOME` unset or blank has no home here either,
+   * passwd-derived `user.home`, so a process started with `$HOME` unset or empty has no home here either,
    * and `PathExpander`'s `PathError.NoHome` (`$HOME is not defined`) can fire in production instead of being
-   * masked by a home derived from the passwd database.
+   * masked by a home derived from the passwd database. A whitespace-only `$HOME` fails as `PathError.Invalid`.
    */
   object System extends Environment:
     def variable(name: String): UIO[Option[String]] = ZIO.succeed(sys.env.get(name))
@@ -65,7 +66,7 @@ object Environment:
     .as(os.pwd)
 
   // A pure projection of the `$HOME` rule, kept apart from `sys.env` so a test can drive it without
-  // mutating global process state. `None` is only unset or blank; `os.Path` rejection keeps its cause.
+  // mutating global process state. `None` is only unset or empty; `os.Path` rejection keeps its cause.
   private[environment] def homeFrom(home: Option[String]): Either[PathError, Option[os.Path]] =
     home.filter(_.nonEmpty) match
       case None      => Right(None)
@@ -73,7 +74,11 @@ object Environment:
           case Right(path) => Right(Some(path))
           case Left(error) => Left(PathError.Invalid(raw, Diagnostics.describe(error)))
 
-  /** A fixed environment, for tests and for any caller that needs expansion to be reproducible. */
+  /**
+   * A fixed environment, for tests and for any caller that needs expansion to be reproducible. Unless
+   * overridden, the home directory is `/home/test`, the working directory is `/workspace`, and no variables
+   * or properties are set.
+   */
   def fixed(
       variables: Map[String, String] = Map.empty,
       homeDirectory: Option[os.Path] = Some(os.Path("/home/test")),

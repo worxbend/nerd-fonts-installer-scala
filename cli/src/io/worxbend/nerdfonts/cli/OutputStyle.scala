@@ -29,6 +29,8 @@ object OutputStyle:
       if !(noColourSet || dumb) && (consoleAttached || force) then ColourMode.Ansi
       else ColourMode.Plain
 
+  // Deliberately asymmetric: CLICOLOR_FORCE counts any value but `0` (empty included), while FORCE_COLOR
+  // needs a non-empty value other than `0`.
   private def forced(env: Environment): UIO[Boolean] =
     for
       cli   <- env.variable(cliColour).map(_.exists(_ != "0"))

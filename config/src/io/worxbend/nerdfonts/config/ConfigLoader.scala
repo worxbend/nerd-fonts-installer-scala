@@ -35,6 +35,17 @@ import zio.config.yaml.YamlConfigProvider
  * every other failure.
  */
 object ConfigLoader:
+  /**
+   * Loads and validates the config file at `path`. The steps run in order and the first failure wins:
+   *   - `UnsupportedFormat` when the extension is not a supported one; checked before the file is opened,
+   *     so a missing file with an unsupported extension reports this, not `NotFound`;
+   *   - `NotFound` when the file does not exist;
+   *   - `Unreadable` for any other I/O failure while reading it;
+   *   - `Parse` when the text is malformed or a value does not fit the schema;
+   *   - `Invalid` when the decoded document breaks a validation rule (§4).
+   *
+   * Only `NotFound` is meant to be skippable by discovery; every other case is a real failure of that file.
+   */
   def load(path: os.Path): IO[ConfigError, InstallConfig] =
     for
       format   <- ZIO.fromEither(ConfigFormat.of(path))

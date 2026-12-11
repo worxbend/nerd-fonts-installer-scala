@@ -99,7 +99,7 @@ or the argument array.
 | `AppOutcome` | `Installed`, `DryRunPrinted`, `FontNamesPrinted` |
 | `AppFailure` (+ `InterruptPhase`) | One stderr line per case and the only place the operation prefixes live: `Config(cause, rawPath)` → `load config <raw>: `, with `rawPath` also substituted back in for the absolute path `cause.render` would otherwise show (the raw `--config`/`$NERD_FONTS_INSTALLER_CONFIG` path is never absolutised, so both the prefix and the wrapped error echo the same raw text; `ConfigLocations.resolveExplicit` treats an empty raw path as `NotFound` outright rather than resolving it to the working directory); `DiscoveredConfig(cause)` → `load discovered config <path>: ` (bare for `NoWorkingDirectory`; no raw-path substitution, since a discovered candidate has no separate raw spelling), `NoConfig(candidates)` → the two hints, `Release`, `Destination`/`Install` → `install fonts: `, `Interrupted(Install | BeforeInstall)` |
 | `ExitCode.of` | `Right` → 0; `NoConfig`, `Release(NotFound | NoReleases)` → 2; every other `Left` → 1 |
-| `OutputStyle.detect(env, consoleAttached)` | `NO_COLOR` and `TERM=dumb` always win; otherwise a console or `CLICOLOR_FORCE`/`FORCE_COLOR` (non-empty, not `0`) enables `Ansi` |
+| `OutputStyle.detect(env, consoleAttached)` | `NO_COLOR` and `TERM=dumb` always win; otherwise a console, `CLICOLOR_FORCE` with any value but `0` (empty included), or `FORCE_COLOR` with a non-empty value other than `0` enables `Ansi` |
 | `ConsoleEventRenderer(out, err, colours)` | The only `InstallEventSink` in production: exhaustive match over the eight events, plan lines to stdout, everything else to stderr, the selected colours 63/42/214/81/39/219 through fansi in `Ansi` only, no locking |
 | `TerminalProbe.isTerminal()` | `Option(System.console()).exists(_.isTerminal)` |
 | `Application.run` (the `restore` overload, plus the `InterruptPhase` `Ref`) | Where a fiber interrupt during the run is turned into `AppFailure.Interrupted(phase)` so the rendered line and exit 1 are produced, rather than a stack trace. The caller (`Cli`) opens the uninterruptible mask and passes its `restore`, so the absorbed interrupt survives as a value until it is reported; the `Ref` flips to `Install` when the engine takes over and selects `install fonts: interrupted` versus `interrupted` |
@@ -201,7 +201,9 @@ developer's own config and installs from it.
     deadline or an interrupt.
 13. **Per-family paths are disjoint, which is what makes the fan-out safe.** `<root>/<Family>`, its staging
     directory and its `.old` belong to one family; `InstallPlan.of` de-duplicates so two workers never share
-    them. At most four families run at once.
+    them. At most four families run at once. Disjointness holds across distinct family names with one
+    exception: a family literally named `<F>.old` collides with `<F>`'s backup. Upstream ships none; see the
+    decision log.
 14. **The sink is serialised by the engine, never by the sink.** Workers emit through a `Semaphore.make(1)` +
     `withPermit`, so `InstallEventSink.emit` is invoked from one fiber at a time, in submission order, and each
     worker suspends until its line is written. Events outside the fan-out go to the sink on the calling fiber.
@@ -481,3 +483,7 @@ one concern per function; scaladoc on public types explains why, not what.
   discovered the developer's own config and installed from it), while `app.run --help` and
   `app.run --config config.example.yaml --dry-run` forward the arguments as typed. `AGENTS.md`,
   `CONTRIBUTING.md` and `checks.yml` spell every invocation without the separator.
+- **A family named `<F>.old` is not rejected.** Such a name passes `FamilyName.parse` and would share a path
+  with `<F>`'s backup if both ran in one plan. Upstream Nerd Fonts ships no family ending in `.old`, and
+  rejecting the suffix would change the accepted-name contract in SPEC §4, so the first review iteration
+  rejected a code change. Closing the gap is a SPEC decision; until then invariant 13 states the exception.

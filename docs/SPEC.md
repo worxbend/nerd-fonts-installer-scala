@@ -364,7 +364,9 @@ failure, the output is exactly one line, e.g.
 ### 6.4 Concurrency
 
 The fan-out is `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`. Paths per family are
-disjoint (`<root>/<Family>`, its own staging dir, its own `.old`), which is what makes this safe. A single
+disjoint across distinct family names (`<root>/<Family>`, its own staging dir, its own `.old`), which is what
+makes this safe. The one exception: a family literally named `<F>.old` collides with `<F>`'s backup. Upstream
+ships no such family; closing the gap would be a change to this spec. A single
 `Semaphore.make(1)` created for the run guards every `sink.emit`: each fiber takes the permit
 (`semaphore.withPermit`) around its emit, so `InstallEventSink.emit` is invoked from one fiber at a time, in
 order, and the sink stays a plain writer with no locking of its own. Events outside the fan-out (the checksum

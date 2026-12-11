@@ -12,6 +12,18 @@ import zio.stream.ZStream
  * a caller ever sees a body, and the body itself is capped by [[cappedBody]].
  */
 object ResponseDelivery:
+  /**
+   * Turns a received response into what the `HttpClient` contract promises. Every adapter must route its
+   * response through here; an adapter that hands back a body any other way breaks that contract.
+   *
+   * @param status        the numeric HTTP status; anything outside 2xx fails with `HttpError.Status`
+   * @param contentLength the declared `Content-Length`, if the response carried one; above `limit` it fails
+   *                      with `HttpError.TooLarge(limit, Some(declared))` before the body is touched
+   * @param limit         the most body bytes a caller may receive
+   * @param overflow      what happens past `limit`: `Reject` fails the stream with `TooLarge(limit, None)`,
+   *                      `Truncate` ends it at `limit`
+   * @param body          the raw body; its failures surface as `HttpError.Transport`
+   */
   def deliver(
       status: Int,
       contentLength: Option[Long],

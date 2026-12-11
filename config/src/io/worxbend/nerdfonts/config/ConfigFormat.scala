@@ -8,7 +8,8 @@ import java.util.Locale
  * hard [[ConfigError.UnsupportedFormat]] rather than a silent guess (§4).
  *
  * JSON is read leniently through Typesafe Config (HOCON is a superset of JSON), so [[Json]] and [[Hocon]]
- * share a provider; they stay distinct here only so a `.json` file is named as JSON when it cannot be parsed.
+ * share a provider today. They stay distinct so the extension table above reads as written, one case per
+ * documented format, and a JSON-specific reader can replace the shared one without touching the table.
  */
 private[config] enum ConfigFormat:
   case Yaml, Json, Hocon

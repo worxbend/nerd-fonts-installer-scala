@@ -41,8 +41,9 @@ import zio.stream.ZStream
  * Depends only on ports and values (`HttpClient`, `FontCacheRefresher`, `SizeLimits`, a temp directory), never
  * on the environment, so a run is reproducible from its `InstallRequest`. Everything it says goes through the
  * caller's `InstallEventSink`; everything that can fail comes back as an `InstallError`. Per-family paths are
- * disjoint (`<root>/<Family>`, its own staging directory, its own `.old`), which is what makes the fan-out
- * safe; the concurrency semantics — first failure cancels in-flight siblings, finished families stay
+ * disjoint across distinct family names (`<root>/<Family>`, its own staging directory, its own `.old`), which
+ * is what makes the fan-out safe. The one exception, a family literally named `<F>.old` colliding with
+ * `<F>`'s backup, is documented in ARCHITECTURE invariant 13; upstream ships none. The concurrency semantics — first failure cancels in-flight siblings, finished families stay
  * installed — come straight from `ZIO.foreachPar`, whose own first-failure-interrupts-the-rest behaviour
  * needs no extra signal of our own (§6.5).
  */
