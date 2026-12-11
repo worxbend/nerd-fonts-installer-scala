@@ -4,9 +4,12 @@ import io.worxbend.nerdfonts.Diagnostics
 
 import java.io.IOException
 
+import zio.Task
 import zio.ZIO
 import zio.test.Spec
+import zio.test.TestAspect
 import zio.test.TestEnvironment
+import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -15,6 +18,14 @@ object DirectorySwapSuite extends ZIOSpecDefault:
     val staging = dir / ".Hack-staging"
     os.write(staging / "new.ttf", font, createFolders = true)
     staging
+
+  // Root ignores directory write bits, so the read-only-parent tests below cannot fail a rename as root.
+  private val skipAsRoot: TestAspect[Nothing, Any, Nothing, Any] = TestAspect.ifProp("user.name")(_ != "root")
+
+  /** Runs `test` with `dir` read-only (0555), restoring 0755 afterwards so `Workspace` can remove it. */
+  private def readOnly(dir: os.Path)(test: Task[TestResult]): Task[TestResult] = ZIO.acquireReleaseWith(
+    ZIO.attemptBlockingIO(os.perms.set(dir, "r-xr-xr-x")),
+  )(_ => ZIO.attemptBlockingIO(os.perms.set(dir, "rwxr-xr-x")).orDie)(_ => test)
 
   override def spec: Spec[TestEnvironment, Any] = suite("DirectorySwap")(
     test("moves the staging directory into place when no target exists"):
@@ -54,8 +65,12 @@ object DirectorySwapSuite extends ZIOSpecDefault:
         val target = dir / "Hack"
         ZIO.attemptBlockingIO(os.write(target / "keep.ttf", "original", createFolders = true)) *>
           DirectorySwap.replace(dir / "does-not-exist", target).either.map { result =>
+            val staging = dir / "does-not-exist"
             assertTrue(
-              result.left.exists(_.isInstanceOf[SwapError.MoveInto]),
+              result match
+                case Left(SwapError.MoveInto(s, t, _)) => s == staging && t == target
+                case _                                 => false
+              ,
               os.read(target / "keep.ttf") == "original",
               !os.exists(dir / "Hack.old"),
             )
@@ -64,11 +79,58 @@ object DirectorySwapSuite extends ZIOSpecDefault:
     ,
     test("a failed rename without a previous install leaves nothing behind"):
       Workspace.use("directory-swap") { dir =>
-        DirectorySwap.replace(dir / "does-not-exist", dir / "Hack").either.map { result =>
-          assertTrue(result.isLeft, os.list(dir).isEmpty)
+        val staging = dir / "does-not-exist"
+        val target  = dir / "Hack"
+        DirectorySwap.replace(staging, target).either.map { result =>
+          assertTrue(
+            result match
+              case Left(SwapError.MoveInto(s, t, cause)) =>
+                s == staging && t == target && !cause.contains("restore previous fonts")
+              case _                                     => false
+            ,
+            os.list(dir).isEmpty,
+          )
         }
       }
     ,
+    test("a target that cannot be moved aside fails with MoveAside and stays in place")(
+      Workspace.use("directory-swap") { dir =>
+        val target  = dir / "Hack"
+        val backup  = dir / "Hack.old"
+        val staging = staged(dir, "new")
+        ZIO.attemptBlockingIO(os.write(target / "keep.ttf", "original", createFolders = true)) *>
+          readOnly(dir)(DirectorySwap.replace(staging, target).either.map { result =>
+            assertTrue(
+              result match
+                case Left(SwapError.MoveAside(t, b, _)) => t == target && b == backup
+                case _                                  => false
+              ,
+              os.read(target / "keep.ttf") == "original",
+              !os.exists(backup, followLinks = false),
+            )
+          })
+      },
+    ) @@ skipAsRoot,
+    test("a stale backup that cannot be removed fails with RemoveBackup")(
+      Workspace.use("directory-swap") { dir =>
+        val target  = dir / "Hack"
+        val backup  = dir / "Hack.old"
+        val staging = staged(dir, "new")
+        ZIO.attemptBlockingIO {
+          os.write(target / "keep.ttf", "original", createFolders = true)
+          os.write(backup / "stale.ttf", "stale", createFolders = true)
+        } *>
+          readOnly(dir)(DirectorySwap.replace(staging, target).either.map { result =>
+            assertTrue(
+              result match
+                case Left(SwapError.RemoveBackup(b, _)) => b == backup
+                case _                                  => false
+              ,
+              os.read(target / "keep.ttf") == "original",
+            )
+          })
+      },
+    ) @@ skipAsRoot,
     test("a dangling symlink at the target is moved aside, not mistaken for an absent target"):
       Workspace.use("directory-swap") { dir =>
         val target = dir / "Hack"

@@ -18,7 +18,7 @@ object ReleaseSelectorSuite extends ZIOSpecDefault:
       assertTrue(ReleaseSelector.parse(" v3.4.0 ").render == "v3.4.0")
     ,
     test("Latest renders as the keyword"):
-      assertTrue(ReleaseSelector.Latest.render == "latest")
+      assertTrue(ReleaseSelector.Latest.render == "latest", ReleaseSelector.latestKeyword == "latest")
     ,
     test("of classifies an already-validated tag without re-parsing it"):
       assertTrue(

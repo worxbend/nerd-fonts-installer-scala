@@ -65,6 +65,8 @@ object PathExpanderSuite extends ZIOSpecDefault:
     ,
     test("a path the platform rejects is Invalid rather than a thrown exception"):
       expand("fonts\u0000x").either.map(result =>
-        assertTrue(result.left.exists(_.isInstanceOf[PathError.Invalid])),
+        assertTrue(result match
+          case Left(PathError.Invalid(path, _)) => path == "fonts\u0000x"
+          case _                                => false),
       ),
   )

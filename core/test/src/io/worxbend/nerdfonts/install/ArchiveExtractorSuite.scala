@@ -79,7 +79,13 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
           }
           .flatMap { (link, out) =>
             ArchiveExtractor.extract(link, out, SizeLimits.default).either.map { result =>
-              assertTrue(result.left.exists(_.isInstanceOf[ArchiveError.Open]), os.list(out).isEmpty)
+              assertTrue(
+                result match
+                  case Left(ArchiveError.Open(zip, _)) => zip == link
+                  case _                               => false
+                ,
+                os.list(out).isEmpty,
+              )
             }
           }
       }
@@ -89,7 +95,10 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         val missing = dir / "absent.zip"
         ArchiveExtractor.extract(missing, dir, SizeLimits.default).either.map { result =>
           assertTrue(
-            result.left.exists(_.isInstanceOf[ArchiveError.Open]),
+            result match
+              case Left(ArchiveError.Open(zip, _)) => zip == missing
+              case _                               => false
+            ,
             result.left.map(_.render).left.exists(_.startsWith(s"open font zip $missing: ")),
           )
         }

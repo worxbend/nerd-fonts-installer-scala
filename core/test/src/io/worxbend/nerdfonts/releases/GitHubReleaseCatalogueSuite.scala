@@ -1,7 +1,6 @@
 package io.worxbend.nerdfonts.releases
 
 import io.worxbend.nerdfonts.TestValues.tag
-import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.InMemoryHttpClient
@@ -111,7 +110,10 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val http = InMemoryHttpClient(Map(page(1) -> Response.ok("[")))
       catalogue(http, maxPages = 1).releases().either.map { result =>
         assertTrue(
-          result.left.exists(_.isInstanceOf[ReleaseError.Decode]),
+          result match
+            case Left(ReleaseError.Decode(message)) => message.nonEmpty
+            case _                                  => false
+          ,
           result.left.map(_.render).left.exists(_.startsWith("decode Nerd Fonts releases: ")),
         )
       }
@@ -220,8 +222,5 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         GitHubReleaseCatalogue.defaultMaxPages == 5,
         GitHubReleaseCatalogue.defaultPageLimit == ByteLimit.mebibytes(8),
         GitHubReleaseCatalogue.defaultPageTimeout == 30.seconds,
-      )
-    ,
-    test("the latest keyword is `latest`"):
-      assertTrue(ReleaseSelector.latestKeyword == "latest"),
+      ),
   ) @@ TestAspect.withLiveClock

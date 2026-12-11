@@ -141,7 +141,10 @@ object FontInstallerSuite extends ZIOSpecDefault:
           installer(ws, http).install(request(blocker / "fonts", Vector(hack)), RecordingSink()).either.map {
             result =>
               assertTrue(
-                result.left.exists(_.isInstanceOf[InstallError.Destination]),
+                result match
+                  case Left(InstallError.Destination(root, _)) => root == blocker / "fonts"
+                  case _                                       => false
+                ,
                 rendered(result).left.exists(_.startsWith(s"create destination ${blocker / "fonts"}: ")),
                 http.requests == Vector.empty,
               )
