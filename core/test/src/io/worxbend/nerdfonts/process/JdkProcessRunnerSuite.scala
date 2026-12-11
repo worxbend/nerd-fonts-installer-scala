@@ -24,7 +24,7 @@ import zio.test.ZIOSpecDefault
 import zio.test.assertCompletes
 import zio.test.assertTrue
 
-/** Real subprocesses, but only POSIX-standard ones (`echo`, `cat`, `false`, `sleep`, `sh`). */
+/** Real subprocesses, but only POSIX-standard ones (`echo`, `printf`, `cat`, `false`, `sleep`, `sh`). */
 object JdkProcessRunnerSuite extends ZIOSpecDefault:
   private val systemPath =
     Environment.fixed(variables = Map("PATH" -> sys.env.getOrElse("PATH", "/usr/bin:/bin")))
@@ -38,7 +38,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
   override def spec: Spec[TestEnvironment, Any] = suite("JdkProcessRunner")(
     test("captures stdout as UTF-8 when asked"):
       runner
-        .run(ProcessSpec(Vector("echo", "héllo"), stdout = Stdout.Capture))
+        .run(ProcessSpec(Vector("printf", "h\\303\\251llo\\n"), stdout = Stdout.Capture))
         .either
         .map(result => assertTrue(result == Right(ProcessResult(ExitStatus.success, "héllo\n"))))
     ,

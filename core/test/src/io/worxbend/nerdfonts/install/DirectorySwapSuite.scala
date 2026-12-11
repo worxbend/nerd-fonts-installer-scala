@@ -49,9 +49,15 @@ object DirectorySwapSuite extends ZIOSpecDefault:
     ,
     test("removes a stale backup left by an earlier run before swapping"):
       Workspace.use("directory-swap") { dir =>
+        val staging = staged(dir, "new")
         ZIO.attemptBlockingIO(os.write(dir / "Hack.old" / "stale.ttf", "stale", createFolders = true)) *>
-          DirectorySwap.replace(staged(dir, "new"), dir / "Hack").either.map { result =>
-            assertTrue(result == Right(()), !os.exists(dir / "Hack.old"))
+          DirectorySwap.replace(staging, dir / "Hack").either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.read(dir / "Hack" / "new.ttf") == "new",
+              !os.exists(staging),
+              !os.exists(dir / "Hack.old"),
+            )
           }
       }
     ,
