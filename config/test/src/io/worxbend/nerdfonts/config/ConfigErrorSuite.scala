@@ -8,7 +8,10 @@ import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
-/** `ConfigError.configPath` names the file every case is about, and nothing for a missing working directory. */
+/**
+ * `ConfigError.configPath` names the file every case is about, and nothing for a missing working directory;
+ * `render` yields each file-level case's step wording.
+ */
 object ConfigErrorSuite extends ZIOSpecDefault:
   private val file = os.root / "tmp" / "fonts.yaml"
 
@@ -20,6 +23,16 @@ object ConfigErrorSuite extends ZIOSpecDefault:
         ConfigError.Parse(file, "bad").configPath == Some(file),
         ConfigError.UnsupportedFormat(file, ".txt").configPath == Some(file),
         ConfigError.Invalid(file, ConfigValidationError.NoFamilies).configPath == Some(file),
+      )
+    ,
+    test("each file-level case renders its step wording"):
+      assertTrue(
+        ConfigError.NotFound(file).render == "open /tmp/fonts.yaml: no such file or directory",
+        ConfigError.Unreadable(file, "denied").render == "read /tmp/fonts.yaml: denied",
+        ConfigError.Parse(file, "bad").render == "parse /tmp/fonts.yaml: bad",
+        ConfigError.UnsupportedFormat(file, "").render == "/tmp/fonts.yaml: config file has no extension",
+        ConfigError.UnsupportedFormat(file, ".t\u001bxt").render ==
+          "/tmp/fonts.yaml: unsupported config extension \".t\\x1bxt\"",
       )
     ,
     test("a missing working directory has no path"):

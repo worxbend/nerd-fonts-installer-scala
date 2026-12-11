@@ -37,8 +37,8 @@ object AppFailureSuite extends ZIOSpecDefault:
     ,
     test("an unsupported config extension carries the discovered prefix"):
       assertTrue(
-        AppFailure.DiscoveredConfig(ConfigError.UnsupportedFormat(path, "toml")).render ==
-          "load discovered config /workspace/nerd-fonts-installer.yaml: /workspace/nerd-fonts-installer.yaml: unsupported config extension \"toml\"",
+        AppFailure.DiscoveredConfig(ConfigError.UnsupportedFormat(path, ".toml")).render ==
+          "load discovered config /workspace/nerd-fonts-installer.yaml: /workspace/nerd-fonts-installer.yaml: unsupported config extension \".toml\"",
       )
     ,
     test("a missing working directory during discovery renders without a prefix"):
