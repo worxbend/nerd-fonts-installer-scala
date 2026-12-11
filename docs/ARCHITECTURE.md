@@ -308,8 +308,9 @@ one concern per function; scaladoc on public types explains why, not what.
   and its per-format adapters are gone. YAML is read by `zio-config-yaml`, JSON and HOCON by `zio-config-typesafe`
   (Typesafe Config, HOCON being a superset of JSON). zio-config does not read `ConfigDocument` directly: a
   `ConfigDto` case class of `Option`s holds the magnolia-derived `Config[ConfigDto]`, and the decoded DTO is
-  mapped onto the unchanged `ConfigDocument`, which keeps the `ApplyDefaults` + `Normalize` + `Validate`
-  sequence and its one validation path (`ConfigDocument.validated`), whichever provider read the file.
+  mapped onto the unchanged `ConfigDocument`, which keeps the default-then-validate sequence
+  (`ConfigDocument.validated` → `InstallConfig.validated`) and its one validation path, whichever provider read
+  the file.
 - **Unknown keys are accepted, not rejected.** zio-config has no strict-schema mode and emulating one (a second
   parse to diff the key set) was judged not worth the cost, because nothing downstream depends on it: every
   family name is validated by `FamilyName.parse` before it touches a path or URL (invariant 1), so a stray key
@@ -397,8 +398,8 @@ one concern per function; scaladoc on public types explains why, not what.
   0; `-h`, `-help` and `--help` are all accepted, and there is no `-V`.
 - **The exit-code table is the union of the hand-rolled parser's and `ExitCode.of`.** The parser produces 2 for a
   malformed command line (message to stderr) and 0 for `--help`/`--version`; every other code is `ExitCode.of`
-  (`errNoConfig`, `ErrNoReleases` and `ReleaseNotFoundError` are 2). Both sources name their codes from one
-  `ExitCode` value set so the two cannot drift.
+  (`AppFailure.NoConfig`, `ReleaseError.NoReleases` and `ReleaseError.NotFound` are 2). Both sources name their
+  codes from one `ExitCode` value set so the two cannot drift.
 - **A hand-rolled argument parser, not zio-cli or picocli.** zio-cli was rejected on concrete evidence: it
   silently ignores an unknown flag and a single-dash long flag and still exits 0, so a mistyped `-dry-run` would
   perform a *real* installation instead of the intended dry run, and it offers no `--version`. picocli was
@@ -409,8 +410,8 @@ one concern per function; scaladoc on public types explains why, not what.
   reflection metadata.
 - **SIGINT is a ZIO fiber interrupt, not the JVM default.** The JVM's default handler exits 130 without
   unwinding finalizers (native-image is simply killed), which would leak `nerd-font-*.zip` files and `.<Family>-*`
-  staging directories. `Main` is a `ZIOAppDefault`, whose runtime installs an interrupt handler that interrupts
-  the main fiber, so every `.ensuring`/`acquireRelease`/response-`Scope` finalizer runs, and the process exits 1
+  staging directories. `Main` installs a `sun.misc.Signal` SIGINT handler that interrupts the forked `Cli.run`
+  fiber, so every `.ensuring`/`acquireRelease`/response-`Scope` finalizer runs, and the process exits 1
   (`Main` maps the interrupted application fiber to 1 explicitly) after `Cli` prints `install fonts: interrupted` (or `interrupted` before the install). A second SIGINT forces
   the process down with 130, an escape hatch for a cleanup that itself hangs.
 - **`AppDependencies` is a case class of functions, not a set of port traits.** Each seam has one call site and the

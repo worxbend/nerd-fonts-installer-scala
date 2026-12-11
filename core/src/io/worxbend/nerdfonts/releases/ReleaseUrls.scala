@@ -51,9 +51,8 @@ object ReleaseUrls:
 
 /**
  * Percent-encodes a path segment: everything except the RFC 3986 unreserved characters and the fixed subset
- * `$&+:=@` is escaped. That is stricter than RFC 3986 `pchar` requires; the set is part of the URL output
- * and must not grow. Java's
- * `URLEncoder` encodes a space as `+` and leaves `*` alone, so it cannot be used here.
+ * `$&+:=@` is escaped. That is stricter than RFC 3986 `pchar` requires; the set is part of the URL output and
+ * must not grow. Java's `URLEncoder` encodes a space as `+` and leaves `*` alone, so it cannot be used here.
  */
 private[releases] object PathEscape:
   private val hex = "0123456789ABCDEF"

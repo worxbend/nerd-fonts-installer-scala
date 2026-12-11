@@ -539,7 +539,7 @@ code, so it compiles (and tests) without ever touching a process boundary.
 | `core` | zio, zio-http, zio-json, os-lib | Domain values (`FamilyName`, `ReleaseSelector`, …), every port (`HttpClient`, `ProcessRunner`, `Environment`), the GitHub release catalogue, and the install engine (`FontInstaller`) |
 | `config` | zio-config (yaml, typesafe, magnolia) | Lenient YAML/JSON/HOCON decoding into `InstallConfig`, defaults, discovery |
 | `cli` | fansi | The hand-rolled argument parser, `Application` (the run after flag parsing — never sees `args`), exit codes, `ConsoleEventRenderer`, the composition root, generated `BuildInfo` |
-| `app` | — | `Main`, SIGINT → fiber-interrupt wiring (via the ZIO runtime), native-image build configuration |
+| `app` | — | `Main`, SIGINT → fiber-interrupt wiring (a `sun.misc.Signal` handler that interrupts the `Cli` fiber), native-image build configuration |
 
 `docs/ARCHITECTURE.md` is the long version: **21 numbered invariants** a change may never silently move
 (the family-name trust boundary, every body being byte-capped, staged-then-renamed installs, the sink being

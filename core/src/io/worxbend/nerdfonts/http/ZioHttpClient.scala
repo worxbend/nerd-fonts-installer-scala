@@ -31,12 +31,20 @@ import zio.http.netty.client.NettyClientDriver
  *     `ZClientAspect.followRedirects` forwards every request header, `Authorization` included, to whatever
  *     host the redirect points at. [[followRedirects]] is a small hand-rolled loop instead, so the credential
  *     headers `Authorization`, `Proxy-Authorization` and `Cookie` — none is sent today, but this is the
- *     invariant that must hold if one ever is — are dropped, whatever their case, the moment the redirect target's scheme, host or port differs from the original request's,
- *     and an `https` response may never redirect to plain `http`; zio-http provides neither rule.
+ *     invariant that must hold if one ever is — are dropped, whatever their case, the moment the redirect
+ *     target's scheme, host or port differs from the original request's, and an `https` response may never
+ *     redirect to plain `http`; zio-http provides neither rule.
+ *
+ * At most five redirects are followed. A redirect past the fifth hop, or one whose `Location` is missing or
+ * does not resolve, is not followed: the 3xx itself is delivered as `HttpError.Status(code)` (e.g. `302
+ * Found`).
  *
  * Each redirect hop's response lives in its own child scope, closed before the next hop is requested, so a
  * redirect chain holds at most one open connection; only the final response stays open until the caller's
  * scope closes.
+ *
+ * TLS validation and timeouts come from the supplied `client`, not from this class: [[ZioHttpClient.live]]
+ * (`hardenedClient >>> layer`) is the only wiring that meets the TLS invariant.
  */
 final class ZioHttpClient(client: Client) extends HttpClient:
   def get(
@@ -167,7 +175,12 @@ object ZioHttpClient:
     DnsResolver.default,
   )
 
-  /** The `HttpClient` port, wired onto whatever `Client` is in the environment. */
+  /**
+   * The `HttpClient` port, wired onto whatever `Client` is in the environment. TLS validation and timeouts
+   * come from that `Client`, so this layer alone does not meet the TLS invariant: [[live]]
+   * (`hardenedClient >>> layer`) is the only wiring that does. `layer` exists for tests that swap the trust
+   * store.
+   */
   val layer: ZLayer[Client, Nothing, HttpClient] = ZLayer.fromFunction(ZioHttpClient(_))
 
   /** The hardened client wired straight through to the port; the only layer a production run needs. */
