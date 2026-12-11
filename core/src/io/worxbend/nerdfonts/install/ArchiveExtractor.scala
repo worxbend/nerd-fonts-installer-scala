@@ -20,8 +20,6 @@ import java.nio.file.StandardOpenOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
-import scala.util.Try
-
 import zio.IO
 import zio.ZIO
 
@@ -192,7 +190,7 @@ object ArchiveExtractor:
               _       <- close(channel, target)
             yield written
           finally
-            val _ = Try(channel.close())
+            val _ = catching[IOException](channel.close())
 
   private def targetOf(into: os.Path, base: String): Either[String, os.Path] =
     PosixPath.building(into / base).left.map(Diagnostics.describe)
@@ -268,9 +266,11 @@ enum ArchiveError:
   case ArchiveTooLarge(zip: os.Path, limit: ByteLimit)
   case Entry(entry: String, cause: ArchiveEntryError)
 
-  // `entry` is a raw name from inside an untrusted, checksum-unverified-until-later zip, and an I/O cause can
-  // echo it. `ArchiveError` is public and a library caller may print `render` directly, so the whole message is
-  // sanitised here as well as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  /**
+   * The message after the caller's `extract <zip> to <staging>: ` prefix, sanitised with `TerminalSafe` here and on
+   * `Cli`'s final line: a raw entry name from the untrusted zip, or an I/O cause echoing it, may be printed directly
+   * by a library caller (ARCHITECTURE invariant 18, defence in depth).
+   */
   def render: String = TerminalSafe.sanitize(message)
 
   private def message: String = this match
@@ -294,9 +294,11 @@ enum ArchiveEntryError:
   case Flush(target: os.Path, cause: String)
   case Finalize(target: os.Path, cause: String)
 
-  // The target's last segment is the raw entry base name, and `cause` repeats that path. `ArchiveEntryError`
-  // is public and a library caller may print `render` directly, so the whole message is sanitised here as well
-  // as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  /**
+   * The message after `ArchiveError.Entry`'s `extract <entry>: ` prefix, sanitised with `TerminalSafe` here and on
+   * `Cli`'s final line: the target ends in the raw entry base name, which `cause` repeats, and a library caller may
+   * print it directly (ARCHITECTURE invariant 18, defence in depth).
+   */
   def render: String = TerminalSafe.sanitize(message)
 
   private def message: String = this match
