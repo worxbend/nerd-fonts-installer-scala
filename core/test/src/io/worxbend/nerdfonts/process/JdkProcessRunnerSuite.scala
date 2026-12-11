@@ -21,7 +21,6 @@ import zio.test.TestLensAnyOps
 import zio.test.TestLensEitherOps
 import zio.test.TestResult
 import zio.test.ZIOSpecDefault
-import zio.test.assertCompletes
 import zio.test.assertTrue
 
 /** Real subprocesses, but only POSIX-standard ones (`echo`, `printf`, `cat`, `false`, `sleep`, `sh`). */
@@ -193,15 +192,24 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
       runInterruptedAndAssertReaped(ProcessSpec(Vector("sleep", "32")), "sleep 32")
     ,
     test("interrupting right after the fork never leaves a started child behind"):
-      // The interrupt lands anywhere from before the PATH lookup to just after `start`; the child must be
-      // reaped whichever it is, so no `sleep 33` may outlive the interrupt (it would otherwise run for 33s).
+      // Staggered delays of 0 to 95 ms on the live clock move the interrupt from before the PATH lookup
+      // (0 ms) to after `start` (the late iterations); the child must be reaped whichever it is, so no
+      // `sleep 33` may outlive the interrupt (it would otherwise run for 33s). Counting the iterations that saw
+      // a started child keeps the after-`start` end of the window from going silently untested.
       ZIO
-        .foreachDiscard(1 to 10)(_ =>
-          runner.run(ProcessSpec(Vector("sleep", "33"))).fork.flatMap(_.interrupt),
+        .foreach(0 until 20)(i =>
+          runner
+            .run(ProcessSpec(Vector("sleep", "33")))
+            .fork
+            .flatMap(fiber =>
+              ZIO.sleep((i * 5).millis) *> ZIO
+                .succeed(hasDescendant("sleep 33"))
+                .flatMap(started => fiber.interrupt.as(started)),
+            ),
         )
         // awaitCondition dies on timeout, so its returning is the assertion that every child was reaped.
-        .zipRight(awaitCondition("sleep 33 to be reaped")(!hasDescendant("sleep 33")))
-        .as(assertCompletes)
+        .zipLeft(awaitCondition("sleep 33 to be reaped")(!hasDescendant("sleep 33")))
+        .map(observedStarted => assertTrue(observedStarted.count(identity) > 0))
     ,
     test("interrupting a captured read returns promptly and kills a grandchild that still holds the pipe"):
       // The backgrounded `sleep 34` inherits the stdout pipe; killing only the direct child would leave it
