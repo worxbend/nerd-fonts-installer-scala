@@ -298,7 +298,7 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
           }
           .flatMap((zip, channel) =>
             ArchiveExtractor
-              .extract(channel, zip, dir, SizeLimits.default)
+              .extract(TempArchive(zip, channel), dir, SizeLimits.default)
               .either
               .map(result => (zip, result)),
           )

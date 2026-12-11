@@ -53,19 +53,18 @@ object ArchiveExtractor:
     extractFrom(blockingStep(open(zip)), zip, into, limits)
 
   /**
-   * Rewinds `channel` and inflates it from the start. `zip` is only the path named in errors. Closing the zip
-   * stream closes `channel`, so its owner must tolerate an already-closed channel.
+   * Rewinds the archive's channel and inflates it from the start; its path is only named in errors. Closing
+   * the zip stream closes the channel, so its owner must tolerate an already-closed channel.
    */
   private[install] def extract(
-      channel: FileChannel,
-      zip: os.Path,
+      archive: TempArchive,
       into: os.Path,
       limits: SizeLimits,
   ): IO[ArchiveError, ExtractedCount] =
     val rewound = ZIO
-      .attemptBlockingIO(channel.position(0L))
-      .mapError(error => ArchiveError.Open(zip, Diagnostics.describe(error)))
-    extractFrom(rewound.as(zipStream(Channels.newInputStream(channel))), zip, into, limits)
+      .attemptBlockingIO(archive.channel.position(0L))
+      .mapError(error => ArchiveError.Open(archive.path, Diagnostics.describe(error)))
+    extractFrom(rewound.as(zipStream(Channels.newInputStream(archive.channel))), archive.path, into, limits)
 
   private def extractFrom(
       acquire: IO[ArchiveError, ZipInputStream],

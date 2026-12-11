@@ -14,8 +14,6 @@ import io.worxbend.nerdfonts.releases.ChecksumManifest
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 import io.worxbend.nerdfonts.releases.Sha256Digest
 
-import java.nio.channels.FileChannel
-
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
@@ -150,22 +148,20 @@ final class FontInstaller(
     ZIO.scoped:
       val planned = job.planned
       for
-        channel <- ArchiveDownload.open(planned.url, zip)
-        actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, channel, zip)
+        archive <- ArchiveDownload.open(planned.url, zip)
+        actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, archive)
         _       <- verify(actual, job.expected)
-        _       <- withStaging(job.root, planned.name)(staging =>
-                     extractAndSwap(channel, zip, staging, planned.targetDir),
-                   )
+        _       <-
+          withStaging(job.root, planned.name)(staging => extractAndSwap(archive, staging, planned.targetDir))
       yield ()
 
   private def extractAndSwap(
-      channel: FileChannel,
-      zip: os.Path,
+      archive: TempArchive,
       staging: os.Path,
       target: os.Path,
   ): IO[FamilyInstallError, Unit] = ArchiveExtractor
-    .extract(channel, zip, staging, limits)
-    .mapError(FamilyInstallError.Extraction(zip, staging, _))
+    .extract(archive, staging, limits)
+    .mapError(FamilyInstallError.Extraction(archive.path, staging, _))
     *> DirectorySwap.replace(staging, target).mapError(FamilyInstallError.Swap(_))
 
   private def verify(actual: Sha256Digest, expected: Option[Sha256Digest]): IO[FamilyInstallError, Unit] =

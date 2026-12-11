@@ -23,6 +23,12 @@ import zio.ZIO
 import zio.stream.ZStream
 
 /**
+ * The temp zip of one family's download: its path, named in errors, and the channel held open on it from the
+ * hashed write through extraction. Every read and write goes through `channel`, never a reopen of `path`.
+ */
+final private[install] case class TempArchive(path: os.Path, channel: FileChannel)
+
+/**
  * The byte mechanics of one family's download: open the temp zip's channel, stream the response body into it and
  * hash it on the way.
  *
@@ -34,7 +40,7 @@ private[install] object ArchiveDownload:
   // Held open from the hashed write through extraction, then closed on the blocking pool. Inflation reads
   // this descriptor, so a regular file swapped onto the path is not unpacked. `NOFOLLOW_LINKS` refuses a
   // symlink planted before this open. A close failure is a defect, same as the other finalizers.
-  def open(url: DownloadUrl, zip: os.Path): ZIO[Scope, FamilyInstallError, FileChannel] = ZIO
+  def open(url: DownloadUrl, zip: os.Path): ZIO[Scope, FamilyInstallError, TempArchive] = ZIO
     .acquireRelease(
       ZIO.attemptBlockingIO(
         FileChannel.open(
@@ -46,7 +52,7 @@ private[install] object ArchiveDownload:
         ),
       ),
     )(channel => ZIO.attemptBlockingIO(channel.close()).orDie)
-    .mapError(error => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)))
+    .mapBoth(error => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)), TempArchive(zip, _))
 
   // Both size checks are the port's; only `HttpError.TooLarge` surfacing while the body is drained is still a
   // download failure, matching the `get` call's own oversize-`Content-Length` rejection. Any other failure
@@ -56,17 +62,16 @@ private[install] object ArchiveDownload:
       http: HttpClient,
       url: DownloadUrl,
       limit: ByteLimit,
-      channel: FileChannel,
-      zip: os.Path,
+      archive: TempArchive,
   ): IO[FamilyInstallError, Sha256Digest] = ZIO.scoped:
     http
       .get(HttpRequest(url.url), limit)
       .mapError(FamilyInstallError.Download(url, _))
       .flatMap(response =>
-        copyHashing(response.body, channel).mapError:
+        copyHashing(response.body, archive.channel).mapError:
           case error: HttpError.TooLarge => FamilyInstallError.Download(url, error)
-          case error: HttpError          => FamilyInstallError.Copy(url, zip, error.render)
-          case error: IOException        => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)),
+          case error: HttpError          => FamilyInstallError.Copy(url, archive.path, error.render)
+          case error: IOException        => FamilyInstallError.Copy(url, archive.path, Diagnostics.describe(error)),
       )
 
   // Hashed while copied so the network body is read once and never held in memory.
