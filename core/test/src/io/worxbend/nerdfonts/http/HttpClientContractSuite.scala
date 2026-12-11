@@ -1,7 +1,5 @@
 package io.worxbend.nerdfonts.http
 
-import io.worxbend.nerdfonts.http.HttpClient.getBytes
-import io.worxbend.nerdfonts.http.HttpClient.getString
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 
 import java.io.ByteArrayInputStream

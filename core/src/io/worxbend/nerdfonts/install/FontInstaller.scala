@@ -6,7 +6,6 @@ import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.HttpClient
-import io.worxbend.nerdfonts.http.HttpClient.readString
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.HttpRequest
 import io.worxbend.nerdfonts.http.Overflow

@@ -35,6 +35,7 @@ trait HttpClient:
  */
 final case class HttpResponse(body: ZStream[Any, HttpError, Byte])
 
+/** The extensions live on the port's companion, so callers use them without an import. */
 object HttpClient:
   extension (client: HttpClient)
     /**

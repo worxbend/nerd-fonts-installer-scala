@@ -1,7 +1,5 @@
 package io.worxbend.nerdfonts.http
 
-import io.worxbend.nerdfonts.http.HttpClient.getString
-
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.security.KeyStore

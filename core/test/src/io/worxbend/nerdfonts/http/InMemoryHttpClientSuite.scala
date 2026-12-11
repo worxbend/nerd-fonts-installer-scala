@@ -1,6 +1,5 @@
 package io.worxbend.nerdfonts.http
 
-import io.worxbend.nerdfonts.http.HttpClient.getBytes
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 
