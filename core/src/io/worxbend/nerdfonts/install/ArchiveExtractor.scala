@@ -89,20 +89,23 @@ object ArchiveExtractor:
     try Right(block)
     catch case error: E => Left(error)
 
+  /** Runs `block`, turning an `IOException` into the typed error `wrap` builds from its description. */
+  private def describingIO[E, A](wrap: String => E)(block: => A): Either[E, A] =
+    catching[IOException](block).left.map(error => wrap(Diagnostics.describe(error)))
+
   private def zipStream(source: InputStream): ZipInputStream =
     ZipInputStream(BufferedInputStream(source, readBufferSize))
 
   // Refuses a symlink at this path. It does not pin an inode from an earlier open; a verified download
   // is inflated from the channel that was hashed, not from this path open.
-  private def open(zip: os.Path): Either[ArchiveError, ZipInputStream] =
-    catching[IOException](zipStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS))).left
-      .map(error => ArchiveError.Open(zip, Diagnostics.describe(error)))
+  private def open(zip: os.Path): Either[ArchiveError, ZipInputStream] = describingIO(
+    ArchiveError.Open(zip, _),
+  )(zipStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS)))
 
   // A header that cannot be read is reported as an unopenable archive: a corrupt file is surfaced as a
   // single "cannot open" failure rather than a mid-stream read error.
   private def nextEntry(session: Session): Either[ArchiveError, Option[ZipEntry]] =
-    catching[IOException](Option(session.entries.getNextEntry)).left
-      .map(error => ArchiveError.Open(session.zip, Diagnostics.describe(error)))
+    describingIO(ArchiveError.Open(session.zip, _))(Option(session.entries.getNextEntry))
 
   private def extractEntry(
       session: Session,
@@ -201,7 +204,9 @@ object ArchiveExtractor:
 
   // `NOFOLLOW_LINKS` refuses a symlink planted at `<into>/<base>` (ELOOP), so a font byte never lands
   // outside `into`; a regular file left there by a duplicate entry is still truncated and overwritten.
-  private def openOutput(target: os.Path): Either[ArchiveEntryError, FileChannel] = catching[IOException](
+  private def openOutput(target: os.Path): Either[ArchiveEntryError, FileChannel] = describingIO(
+    ArchiveEntryError.Create(target, _),
+  )(
     FileChannel.open(
       target.toNIO,
       StandardOpenOption.WRITE,
@@ -209,8 +214,7 @@ object ArchiveExtractor:
       StandardOpenOption.TRUNCATE_EXISTING,
       LinkOption.NOFOLLOW_LINKS,
     ),
-  ).left
-    .map(error => ArchiveEntryError.Create(target, Diagnostics.describe(error)))
+  )
 
   private def copyCapped(
       session: Session,
@@ -223,12 +227,10 @@ object ArchiveExtractor:
     case Right(Transfer.Moved(written)) => Right(written)
 
   private def sync(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
-    catching[IOException](channel.force(true)).left
-      .map(error => ArchiveEntryError.Flush(target, Diagnostics.describe(error)))
+    describingIO(ArchiveEntryError.Flush(target, _))(channel.force(true))
 
   private def close(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
-    catching[IOException](channel.close()).left
-      .map(error => ArchiveEntryError.Finalize(target, Diagnostics.describe(error)))
+    describingIO(ArchiveEntryError.Finalize(target, _))(channel.close())
 
   /** The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`). */
   private def isFontFile(base: String): Boolean = PosixPath.extension(base).exists(fontExtensions.contains)
@@ -278,10 +280,12 @@ enum ArchiveError:
     case Open(zip, cause)                           => s"open font zip $zip: $cause"
     case NoFontFiles(zip)                           => s"extract $zip: no font files found"
     case EntryTooLarge(zip, entry, declared, limit) =>
-      s"extract $zip: font file ${TerminalSafe.sanitize(entry)} declares $declared bytes, exceeds ${limit.render} byte limit"
+      s"extract $zip: font file ${shown(entry)} declares $declared bytes, exceeds ${limit.render} byte limit"
     case ArchiveTooLarge(zip, limit)                =>
       s"extract $zip: total uncompressed size exceeds ${limit.render} byte limit"
-    case Entry(entry, cause)                        => s"extract ${TerminalSafe.sanitize(entry)}: ${cause.render}"
+    case Entry(entry, cause)                        => s"extract ${shown(entry)}: ${cause.render}"
+
+  private def shown(entry: String): String = TerminalSafe.sanitize(entry)
 
 /**
  * Why one font entry could not be written, in the order the steps happen. `Oversize` also reports a non-font
@@ -299,16 +303,13 @@ enum ArchiveEntryError:
   // is public and a library caller may print `render` directly, so both are sanitised here as well as on
   // `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
   def render: String = this match
-    case InvalidName(entry, cause)  =>
-      s"invalid font file name ${TerminalSafe.sanitize(entry)}: ${TerminalSafe.sanitize(cause)}"
-    case Create(target, cause)      =>
-      s"create font file ${TerminalSafe.sanitize(target.toString)}: ${TerminalSafe.sanitize(cause)}"
-    case Copy(entry, target, cause) =>
-      val shown = s"${TerminalSafe.sanitize(entry)} to ${TerminalSafe.sanitize(target.toString)}"
-      s"copy font file $shown: ${TerminalSafe.sanitize(cause)}"
-    case Oversize(entry, limit)     =>
-      s"font file ${TerminalSafe.sanitize(entry)} exceeds ${limit.render} byte limit"
-    case Flush(target, cause)       =>
-      s"flush font file ${TerminalSafe.sanitize(target.toString)}: ${TerminalSafe.sanitize(cause)}"
-    case Finalize(target, cause)    =>
-      s"finalize font file ${TerminalSafe.sanitize(target.toString)}: ${TerminalSafe.sanitize(cause)}"
+    case InvalidName(entry, cause)  => s"invalid font file name ${shown(entry)}: ${shown(cause)}"
+    case Create(target, cause)      => s"create font file ${shown(target)}: ${shown(cause)}"
+    case Copy(entry, target, cause) => s"copy font file ${shown(entry)} to ${shown(target)}: ${shown(cause)}"
+    case Oversize(entry, limit)     => s"font file ${shown(entry)} exceeds ${limit.render} byte limit"
+    case Flush(target, cause)       => s"flush font file ${shown(target)}: ${shown(cause)}"
+    case Finalize(target, cause)    => s"finalize font file ${shown(target)}: ${shown(cause)}"
+
+  private def shown(text: String): String = TerminalSafe.sanitize(text)
+
+  private def shown(path: os.Path): String = shown(path.toString)
