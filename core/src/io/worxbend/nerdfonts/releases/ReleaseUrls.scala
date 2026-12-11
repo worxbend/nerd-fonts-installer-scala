@@ -31,9 +31,14 @@ object DownloadUrl:
  * (the CI interrupt smoke test); every production path uses [[ReleaseUrls.github]].
  */
 final class ReleaseUrls private (base: Url):
+  /**
+   * `<base>/latest/download/<file>` (Latest) or `<base>/download/<escaped tag>/<file>` (Tagged); the family and
+   * tag segments are percent-escaped through [[PathEscape]].
+   */
   def download(selector: ReleaseSelector, family: FamilyName): DownloadUrl =
     DownloadUrl(asset(selector, FamilyAsset.fileName(PathEscape.escape(family.value))))
 
+  /** The release's `SHA-256.txt`, in the same release directory as [[download]]. */
   def checksums(selector: ReleaseSelector): Url = Url(asset(selector, ReleaseUrls.checksumFile))
 
   private def asset(selector: ReleaseSelector, file: String): String = selector match

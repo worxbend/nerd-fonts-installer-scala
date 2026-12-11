@@ -8,7 +8,9 @@ import io.worxbend.nerdfonts.releases.ReleaseError
  * The classification rule: only the user-correctable failures (no config, an unknown release tag, no
  * releases at all) are 2; everything else that went wrong, including a config file that exists but cannot be
  * loaded, is 1. A malformed or unknown flag is a `2` produced by the hand-rolled parser (SPEC §7), and
- * `--help`/`--version` are a `0` produced there too; those are the only codes not routed through here.
+ * `--help`/`--version` are a `0` produced there too. At the process edge `app.Main.codeOf` maps an externally
+ * interrupted fiber to [[failure]], and a second SIGINT halts with 130; ARCHITECTURE invariant 20 lists every
+ * source.
  */
 object ExitCode:
   val success: Int = 0

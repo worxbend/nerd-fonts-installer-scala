@@ -14,8 +14,13 @@ import zio.ZIO
  * is a value the engine turns into a warning rather than a failure (availability is checked before running).
  */
 trait FontCacheRefresher:
+  /** Checked before [[refresh]]; the engine turns `Unavailable` into a warning, not a failure. */
   def availability: UIO[FontCacheAvailability]
 
+  /**
+   * Rebuilds the cache for `root`. A non-zero exit is `FontCacheError.Exit`, a launch failure is
+   * `FontCacheError.Launch`; an interrupt must not leave the process running.
+   */
   def refresh(root: os.Path): IO[FontCacheError, Unit]
 
 /** Whether `fc-cache` can be run at all; a two-case enum so the engine cannot misread a bare flag. */

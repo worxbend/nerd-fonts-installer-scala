@@ -23,6 +23,15 @@ import zio.ZIO
 object DirectorySwap:
   private val backupSuffix = ".old"
 
+  /**
+   * Replaces `target` with `staging`. Precondition: `staging` exists on `target`'s filesystem (in practice a
+   * sibling under the same root), because both moves are atomic renames. On success `staging` is consumed.
+   *
+   * Each step's failure: removing a stale `<target>.old` is `SwapError.RemoveBackup`; moving an existing target
+   * aside is `SwapError.MoveAside`; the commit rename of `staging` into place is `SwapError.MoveInto`, after the
+   * previous fonts are moved back (a failed restore is appended to its cause). The final `.old` delete runs
+   * after the commit point and never fails the swap.
+   */
   def replace(staging: os.Path, target: os.Path): IO[SwapError, Unit] =
     val backup = backupOf(target)
     for

@@ -4,6 +4,7 @@ import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.environment.Environment
 
+import java.io.File
 import java.lang.ProcessBuilder.Redirect
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -20,8 +21,8 @@ import zio.ZIO
  *
  * `PATH` is read through the `Environment` port rather than `sys.env` so lookups are testable and so the
  * "not installed" case is decided before the JDK turns it into an opaque `IOException`. On interruption the
- * child and its descendants are destroyed and the child is reaped, with a bounded wait, before the
- * interruption completes, so an interrupted run never leaves a live subprocess behind.
+ * child and the descendants still attached to it are destroyed and the child is reaped, with a bounded wait,
+ * before the interruption completes (see the limit below).
  *
  * Limit: only descendants still attached to a live child at interrupt time are killed. A pipe holder the
  * child detached before exiting is out of reach; with `Stdout.Capture` the stdout drain, and so the fiber
@@ -129,7 +130,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     .variable("PATH")
     .map(
       _.toVector
-        .flatMap(_.split(java.io.File.pathSeparatorChar).toVector)
+        .flatMap(_.split(File.pathSeparatorChar).toVector)
         .flatMap(PosixPath.absolute),
     )
 

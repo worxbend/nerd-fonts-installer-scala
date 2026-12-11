@@ -15,8 +15,8 @@ object ReleaseTag:
     Option.when(trimmed.nonEmpty)(trimmed)
 
   /**
-   * Text (code-point) order of the tag, not version order: `v3.10.0` sorts before `v3.9.0`. To find the newest
-   * release use the catalogue's newest-first listing (`ReleaseSelection.select(_, ReleaseSelector.Latest)`).
+   * Text order of the tag (UTF-16 code-unit order, as `String.compareTo`), not version order: `v3.10.0`
+   * sorts before `v3.9.0`. To find the newest release use the catalogue's newest-first listing (`ReleaseSelection.select(_, ReleaseSelector.Latest)`).
    */
   given Ordering[ReleaseTag] = Ordering.String
 

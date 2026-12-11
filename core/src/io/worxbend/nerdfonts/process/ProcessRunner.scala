@@ -8,6 +8,13 @@ import zio.UIO
  * vector, never a shell, so a destination path containing `$` or a space cannot become shell syntax.
  */
 trait ProcessRunner:
+  /**
+   * Runs `spec.command` as an argv vector, never through a shell, with the program resolved through
+   * [[lookPath]]. An unresolvable program is `ProcessError.NotFound(program)`; an empty command or a launch
+   * failure is `ProcessError.Failed`. A non-zero exit is a successful [[ProcessResult]], not an error.
+   * Interrupting `run` destroys the child and the descendants still attached to it, and reaps the child with a
+   * bounded wait, before the interruption completes (SPEC §6.8).
+   */
   def run(spec: ProcessSpec): IO[ProcessError, ProcessResult]
 
   /** Where `name` would resolve on `PATH`, or `None` when it is not installed. */
