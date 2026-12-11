@@ -1,15 +1,20 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.http.ByteLimit
 
+import java.io.FileOutputStream
 import java.nio.channels.FileChannel
+import java.nio.charset.StandardCharsets
 import java.nio.file.StandardOpenOption
 
 import zio.Task
 import zio.ZIO
+import zio.durationInt
 import zio.test.SmartAssertionOps
 import zio.test.Spec
+import zio.test.TestAspect
 import zio.test.TestEnvironment
 import zio.test.TestLensAnyOps
 import zio.test.TestLensEitherOps
@@ -31,6 +36,11 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
     .flatMap((zip, out) =>
       ArchiveExtractor.extract(zip, out, limits).either.map(result => (zip, out, result)),
     )
+
+  /** Where the second local file header starts, i.e. just past the first entry's data in a `stored` zip. */
+  private def secondLocalHeader(zip: Array[Byte]): Int =
+    val signature = "PK\u0003\u0004".getBytes(StandardCharsets.ISO_8859_1)
+    zip.indices.filter(zip.startsWith(signature, _))(1)
 
   override def spec: Spec[TestEnvironment, Any] = suite("ArchiveExtractor")(
     test("extracts only font files, flattened to their base name"):
@@ -297,6 +307,40 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("an interrupt is honoured between entries: the finished entry stays, the next is never written") {
+      Workspace.use("archive-extractor") { dir =>
+        val first = "first font"
+        val bytes = FontZips.stored("A.ttf" -> first, "B.ttf" -> "second font")
+        val split = secondLocalHeader(bytes)
+        ZIO.scoped:
+          for
+            paths      <- ZIO.attemptBlockingIO:
+                            val fifo = dir / "font.zip"
+                            val _    = os.proc("mkfifo", fifo).call()
+                            val out  = dir / "out"
+                            os.makeDir(out)
+                            (fifo, out)
+            (fifo, out) = paths
+            fiber      <- ArchiveExtractor.extract(fifo, out, SizeLimits.default).fork
+            writer     <- ZIO.acquireRelease(
+                            ZIO
+                              .attemptBlockingIO:
+                                val writer = FileOutputStream(fifo.toIO)
+                                writer.write(bytes, 0, split)
+                                writer.flush()
+                                writer
+                              .fork
+                              .flatMap(_.join),
+                          )(writer => ZIO.attemptBlockingIO(writer.close()).orDie)
+            _          <- awaitCondition("A.ttf to be written in full"):
+                            os.exists(out / "A.ttf") && os.read(out / "A.ttf") == first
+            _          <- fiber.interruptFork
+            // Unblocks the header read. If the extractor already closed the pipe, EPIPE is expected and harmless.
+            _          <- ZIO.attemptBlockingIO(writer.write(bytes, split, bytes.length - split)).orElseSucceed(())
+            exit       <- fiber.await
+          yield assertTrue(exit.isInterrupted, os.read(out / "A.ttf") == first, !os.exists(out / "B.ttf"))
+      }
+    } @@ TestAspect.timeout(60.seconds),
     test("a channel that cannot be rewound is an Open error"):
       Workspace.use("archive-extractor") { dir =>
         ZIO
