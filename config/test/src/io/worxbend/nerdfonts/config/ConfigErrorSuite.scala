@@ -36,6 +36,13 @@ object ConfigErrorSuite extends ZIOSpecDefault:
           "/tmp/fonts.yaml: unsupported config extension \".t\\x1bxt\"",
       )
     ,
+    test("render sanitises the whole line, including paths and causes"):
+      val hostile = os.root / "tmp" / "x\u001b[2J.yaml"
+      assertTrue(
+        ConfigError.NotFound(hostile).render == "open /tmp/x?[2J.yaml: no such file or directory",
+        ConfigError.Unreadable(file, "denied \u001b[2J").render == "read /tmp/fonts.yaml: denied ?[2J",
+      )
+    ,
     test("a missing working directory has no path"):
       val cause = EnvironmentError.NoWorkingDirectory("gone")
       assertTrue(ConfigError.NoWorkingDirectory(cause).configPath == None),

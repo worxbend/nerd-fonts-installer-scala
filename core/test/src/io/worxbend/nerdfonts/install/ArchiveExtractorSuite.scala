@@ -222,6 +222,10 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("an Open cause carrying a raw escape is neutralised in the rendered error"):
+      val zip = os.root / "tmp" / "font.zip"
+      assertTrue(ArchiveError.Open(zip, "bad\u001bcause").render == "open font zip /tmp/font.zip: bad?cause")
+    ,
     test("traversal and absolute entry names land as their base name inside the output directory"):
       Workspace.use("archive-extractor") { dir =>
         extract(dir, FontZips.deflated("../../evil.ttf" -> "one", "/abs/evil2.ttf" -> "two")).map {

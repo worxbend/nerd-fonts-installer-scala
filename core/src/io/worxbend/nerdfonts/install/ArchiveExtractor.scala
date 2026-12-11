@@ -268,19 +268,19 @@ enum ArchiveError:
   case ArchiveTooLarge(zip: os.Path, limit: ByteLimit)
   case Entry(entry: String, cause: ArchiveEntryError)
 
-  // `entry` is a raw name from inside an untrusted, checksum-unverified-until-later zip. `ArchiveError` is
-  // public and a library caller may print `render` directly, so every embedded entry name is sanitised here
-  // as well as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
-  def render: String = this match
+  // `entry` is a raw name from inside an untrusted, checksum-unverified-until-later zip, and an I/O cause can
+  // echo it. `ArchiveError` is public and a library caller may print `render` directly, so the whole message is
+  // sanitised here as well as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case Open(zip, cause)                           => s"open font zip $zip: $cause"
     case NoFontFiles(zip)                           => s"extract $zip: no font files found"
     case EntryTooLarge(zip, entry, declared, limit) =>
-      s"extract $zip: font file ${shown(entry)} declares $declared bytes, exceeds ${limit.render} byte limit"
+      s"extract $zip: font file $entry declares $declared bytes, exceeds ${limit.render} byte limit"
     case ArchiveTooLarge(zip, limit)                =>
       s"extract $zip: total uncompressed size exceeds ${limit.render} byte limit"
-    case Entry(entry, cause)                        => s"extract ${shown(entry)}: ${cause.render}"
-
-  private def shown(entry: String): String = TerminalSafe.sanitize(entry)
+    case Entry(entry, cause)                        => s"extract $entry: ${cause.render}"
 
 /**
  * Why one font entry could not be written, in the order the steps happen. `Oversize` also reports a non-font
@@ -295,16 +295,14 @@ enum ArchiveEntryError:
   case Finalize(target: os.Path, cause: String)
 
   // The target's last segment is the raw entry base name, and `cause` repeats that path. `ArchiveEntryError`
-  // is public and a library caller may print `render` directly, so both are sanitised here as well as on
-  // `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
-  def render: String = this match
-    case InvalidName(entry, cause)  => s"invalid font file name ${shown(entry)}: ${shown(cause)}"
-    case Create(target, cause)      => s"create font file ${shown(target)}: ${shown(cause)}"
-    case Copy(entry, target, cause) => s"copy font file ${shown(entry)} to ${shown(target)}: ${shown(cause)}"
-    case Oversize(entry, limit)     => s"font file ${shown(entry)} exceeds ${limit.render} byte limit"
-    case Flush(target, cause)       => s"flush font file ${shown(target)}: ${shown(cause)}"
-    case Finalize(target, cause)    => s"finalize font file ${shown(target)}: ${shown(cause)}"
+  // is public and a library caller may print `render` directly, so the whole message is sanitised here as well
+  // as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  def render: String = TerminalSafe.sanitize(message)
 
-  private def shown(text: String): String = TerminalSafe.sanitize(text)
-
-  private def shown(path: os.Path): String = shown(path.toString)
+  private def message: String = this match
+    case InvalidName(entry, cause)  => s"invalid font file name $entry: $cause"
+    case Create(target, cause)      => s"create font file $target: $cause"
+    case Copy(entry, target, cause) => s"copy font file $entry to $target: $cause"
+    case Oversize(entry, limit)     => s"font file $entry exceeds ${limit.render} byte limit"
+    case Flush(target, cause)       => s"flush font file $target: $cause"
+    case Finalize(target, cause)    => s"finalize font file $target: $cause"
