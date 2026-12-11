@@ -505,7 +505,7 @@ these exact figures, on yours.
 | Concern | Choice | Why |
 | --- | --- | --- |
 | Language | Scala 3.10.0, ZIO-native (braceless syntax, explicit return types on public members) | A typed ZIO error channel with sealed error ADTs keeps recoverable failures explicit and local; opaque types (`FamilyName`, `ReleaseTag`, `ByteLimit`, `Sha256Digest`, …) make an unvalidated `String` a compile error at every trust boundary |
-| Effects & concurrency | [ZIO](https://zio.dev) 2.1.26 — `ZIO`/`IO` effects, `Scope` for resource safety, `ZIO.foreachPar`/`.withParallelism` for the four-way fan-out, `.timeoutFail` for deadlines | Structured concurrency and typed errors in one effect type: the fan-out cancels its in-flight siblings on the first failure, and `Scope`/`.ensuring` guarantee every temp file and staging dir is cleaned up, even on `Ctrl-C` |
+| Effects & concurrency | [ZIO](https://zio.dev) 2.1.26 — `ZIO`/`IO` effects, `Scope` for resource safety, `ZIO.foreachPar`/`.withParallelism` for the four-way fan-out, `Deadline.awaited` (built on `.timeoutFail`) for deadlines | Structured concurrency and typed errors in one effect type: the fan-out cancels its in-flight siblings on the first failure, and `ZIO.acquireReleaseWith`/`acquireRelease` finalizers in a `Scope` remove every temp file and staging directory, even on `Ctrl-C` |
 | HTTP | [zio-http](https://zio.dev/zio-http) 3.11.6 client behind a streaming port | TLS-validated (`ClientSSLConfig.FromJavaxNetSsl()`) and byte-capped by the port itself, so the in-memory test fake exercises the same cap logic as production; bodies are streamed, never materialised |
 | CLI parsing | a hand-rolled, reflection-free parser on `ZIOAppDefault` | No Java reflection to configure for native-image, and it fails loudly on unknown or single-dash long flags (exit `2`). `zio-cli` was evaluated and rejected: it silently ignores unknown and single-dash flags and still exits `0`, so a mistyped `-dry-run` would perform a **real install** |
 | Build | [Mill](https://mill-build.org) 1.3.0 via the checked-in `./mill` wrapper | One `build.mill`, no plugins beyond scalafix; `jvmVersion` on every module points at the pinned GraalVM Community 25 Innovation 4 release, which Mill fetches itself — the same toolchain compiles, tests **and** links the native image |
@@ -537,8 +537,8 @@ code, so it compiles (and tests) without ever touching a process boundary.
 
 | Module | Third-party deps | Owns |
 | --- | --- | --- |
-| `core` | zio, zio-http, zio-json, os-lib | Domain values (`FamilyName`, `ReleaseSelector`, …), every port (`HttpClient`, `ProcessRunner`, `Environment`), the GitHub release catalogue, and the install engine (`FontInstaller`) |
-| `config` | zio-config (yaml, typesafe, magnolia) | Lenient YAML/JSON/HOCON decoding into `InstallConfig`, defaults, discovery |
+| `core` | zio, zio-streams, zio-http, zio-json, os-lib | Domain values (`FamilyName`, `ReleaseSelector`, …), every port (`HttpClient`, `ProcessRunner`, `Environment`), the GitHub release catalogue, and the install engine (`FontInstaller`) |
+| `config` | zio-config (yaml, typesafe, magnolia), typesafe config, snakeyaml-engine | Lenient YAML/JSON/HOCON decoding into `InstallConfig`, defaults, discovery |
 | `cli` | fansi | The hand-rolled argument parser, `Application` (the run after flag parsing — never sees `args`), exit codes, `ConsoleEventRenderer`, the composition root, generated `BuildInfo` |
 | `app` | — | `Main`, SIGINT → fiber-interrupt wiring (a `sun.misc.Signal` handler that interrupts the `Cli` fiber), native-image build configuration |
 

@@ -22,6 +22,8 @@ object Versions:
   val zioConfig  = "4.1.0"
   // Pinned to the version zio-config-yaml resolves; declared because `HardenedYaml` uses its API directly.
   val snakeyamlEngine = "3.1.1"
+  // Pinned to the version zio-config-typesafe resolves; declared because `HardenedHocon` uses its API directly.
+  val typesafeConfig = "1.4.9"
   val zioHttp    = "3.11.6"
   val zioJson    = "1.1.0"
   val osLib      = "0.11.8"
@@ -42,6 +44,7 @@ object Deps:
   // superset of JSON. See `ConfigFormat` for the extension mapping.
   val zioConfigYaml     = mvn"dev.zio::zio-config-yaml:${Versions.zioConfig}"
   val zioConfigTypesafe = mvn"dev.zio::zio-config-typesafe:${Versions.zioConfig}"
+  val typesafeConfig    = mvn"com.typesafe:config:${Versions.typesafeConfig}"
   val zioConfigMagnolia = mvn"dev.zio::zio-config-magnolia:${Versions.zioConfig}"
   val snakeyamlEngine   = mvn"org.snakeyaml:snakeyaml-engine:${Versions.snakeyamlEngine}"
   val osLib             = mvn"com.lihaoyi::os-lib:${Versions.osLib}"
@@ -104,6 +107,7 @@ object config extends NerdFontsModule:
     Deps.zioConfigTypesafe,
     Deps.zioConfigMagnolia,
     Deps.snakeyamlEngine,
+    Deps.typesafeConfig,
   )
   object test extends NerdFontsTests
 
