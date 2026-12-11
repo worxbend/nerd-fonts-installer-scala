@@ -246,6 +246,15 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("an explicit config path with control characters is echoed as typed, then sanitised"):
+      val d = deps().copy(loadConfig = path => ZIO.fail(ConfigError.NotFound(path)))
+      runCli(d, "--config", "evil\u001b[2J.yaml").map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config evil?[2J.yaml: open evil?[2J.yaml: no such file or directory\n",
+        ),
+      )
+    ,
     test("--config \"\" reports not found without reading the working directory"):
       runCli(deps(), "--config", "").map(result =>
         assertTrue(result.code == 1, result.err == "load config : open : no such file or directory\n"),

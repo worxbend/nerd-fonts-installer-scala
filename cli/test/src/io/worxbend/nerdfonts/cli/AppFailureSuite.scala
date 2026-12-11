@@ -29,6 +29,19 @@ object AppFailureSuite extends ZIOSpecDefault:
           "load config : open : no such file or directory",
       )
     ,
+    test("an explicit config Parse message that echoes the absolute path is rewritten to the typed spelling"):
+      val absolute = cwd / "fonts.yaml"
+      assertTrue(
+        AppFailure.Config(ConfigError.Parse(absolute, s"String: $absolute: 1: bad"), "fonts.yaml").render ==
+          "load config fonts.yaml: parse fonts.yaml: String: fonts.yaml: 1: bad",
+      )
+    ,
+    test("an explicit config path with control characters renders raw; Cli sanitises the final line"):
+      assertTrue(
+        AppFailure.Config(ConfigError.NotFound(cwd / "evil\u001b[2J.yaml"), "evil\u001b[2J.yaml").render ==
+          "load config evil\u001b[2J.yaml: open evil\u001b[2J.yaml: no such file or directory",
+      )
+    ,
     test("a discovered config failure names the candidate"):
       assertTrue(
         AppFailure.DiscoveredConfig(ConfigError.Parse(path, "unknown field \"colour\"")).render ==
