@@ -1,7 +1,8 @@
 package io.worxbend.nerdfonts.http
 
+import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
+import java.net.Socket
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
@@ -148,6 +149,19 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       result <- client.getString(HttpRequest(Url(s"$origin/")), limit).either
     yield result
 
+  /**
+   * A loopback port that refuses connections for the scope: bound by a socket that never listens. A port freed
+   * before the request could be rebound by another test's server, and a plaintext request wedges the JDK
+   * `HttpsServer`'s inline handshake, failing that other test.
+   */
+  private val refusingPort: ZIO[Scope, Throwable, Int] =
+    ZIO.fromAutoCloseable(ZIO.attemptBlockingIO(boundSocket())).map(_.getLocalPort)
+
+  private def boundSocket(): Socket =
+    val socket = Socket()
+    socket.bind(InetSocketAddress(InetAddress.getLoopbackAddress, 0))
+    socket
+
   private def url(raw: String): URL = URL.decode(raw).getOrElse(throw IllegalArgumentException(raw))
 
   override def spec: Spec[TestEnvironment, Any] = suite("ZioHttpClient")(
@@ -230,14 +244,13 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           .map(result => assertTrue(result == Right(body.take(64))))
     ,
     test("a refused connection is a Transport error"):
-      for
-        port   <- ZIO.succeed(
-                    Using.resource(ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress))(_.getLocalPort),
-                  )
-        client <- ZIO.service[HttpClient]
-        result <- client.getString(HttpRequest(Url(s"http://127.0.0.1:$port/")), limit).either
-      // Netty's text names the native transport and errno, so only the case is portable.
-      yield assertTrue(result.is(_.left.subtype[HttpError.Transport].anything))
+      ZIO.scoped:
+        for
+          port   <- refusingPort
+          client <- ZIO.service[HttpClient]
+          result <- client.getString(HttpRequest(Url(s"http://127.0.0.1:$port/")), limit).either
+        // Netty's text names the native transport and errno, so only the case is portable.
+        yield assertTrue(result.is(_.left.subtype[HttpError.Transport].anything))
     ,
     test("a malformed URL is a Transport error rather than an exception"):
       for
