@@ -474,7 +474,7 @@ object CliSuite extends ZIOSpecDefault:
         )
         Cli
           .tempDir(env)
-          .map(dir => assertTrue(dir == os.Path(java.nio.file.Path.of("rel/tmp").toAbsolutePath.normalize())))
+          .map(dir => assertTrue(dir == os.Path(System.getProperty("user.dir")) / "rel" / "tmp"))
       ,
       test("a whitespace-only $TMPDIR is not a fallback: it is non-empty, so it is used (SPEC §6.3)"):
         val env = environment(Map("TMPDIR" -> "  "), properties = Map("java.io.tmpdir" -> "/var/tmp"))

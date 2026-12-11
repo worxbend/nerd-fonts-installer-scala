@@ -26,7 +26,6 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -178,13 +177,23 @@ object FontInstallerSuite extends ZIOSpecDefault:
     ,
     test("an installed family directory is readable by other users, not owner-only"):
       inWorkspace { (ws, root) =>
-        val http = InMemoryHttpClient(routes(noManifest, "Hack"))
-        installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
-          assertTrue(
-            result == Right(()),
-            os.perms(root / "Hack").contains(PosixFilePermission.OTHERS_EXECUTE),
-            os.perms(root / "Hack").contains(PosixFilePermission.OTHERS_READ),
-          )
+        val http          = InMemoryHttpClient(routes(noManifest, "Hack"))
+        // The 0755 request is masked by the host umask, so compare against a directory created the same way.
+        val makeReference = ZIO.attemptBlockingIO(
+          os.temp.dir(
+            dir = ws,
+            prefix = "reference-",
+            deleteOnExit = false,
+            perms = os.PermSet.fromString("rwxr-xr-x"),
+          ),
+        )
+        makeReference.flatMap { reference =>
+          installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.perms(root / "Hack") == os.perms(reference),
+            )
+          }
         }
       }
     ,

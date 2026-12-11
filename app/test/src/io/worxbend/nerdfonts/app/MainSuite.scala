@@ -2,6 +2,7 @@ package io.worxbend.nerdfonts.app
 
 import io.worxbend.nerdfonts.cli.ExitCode as CliExitCode
 
+import zio.Cause
 import zio.Exit
 import zio.FiberId
 import zio.ZIO
@@ -33,6 +34,13 @@ object MainSuite extends ZIOSpecDefault:
     test("a defect is propagated as a die, not mapped to a code"):
       val defect = RuntimeException("boom")
       Main.codeOf(Exit.die(defect)).exit.map(exit => assert(exit)(dies(equalTo(defect))))
+    ,
+    test("a defect beside an interrupt is propagated as a die, not mapped to the interrupt code"):
+      val defect = RuntimeException("boom")
+      Main
+        .codeOf(Exit.failCause(Cause.interrupt(FiberId.None) ++ Cause.die(defect)))
+        .exit
+        .map(exit => assert(exit)(dies(equalTo(defect))))
     ,
     test("the native reflection config is empty, proving the parser needs no reflection"):
       ZIO
