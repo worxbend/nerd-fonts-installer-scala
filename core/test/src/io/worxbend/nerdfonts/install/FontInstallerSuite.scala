@@ -35,6 +35,7 @@ import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
 import zio.Chunk
+import zio.Duration
 import zio.Scope
 import zio.Task
 import zio.ZIO
@@ -809,4 +810,4 @@ object FontInstallerSuite extends ZIOSpecDefault:
             )
           }
       },
-  ) @@ TestAspect.withLiveClock
+  ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(Duration.fromSeconds(60))
