@@ -5,10 +5,10 @@ import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.Url
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 /**
  * URL construction for release downloads and checksum manifests, plus the percent-escape character

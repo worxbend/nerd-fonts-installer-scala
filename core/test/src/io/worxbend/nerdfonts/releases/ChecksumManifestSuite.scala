@@ -5,10 +5,10 @@ import io.worxbend.nerdfonts.TestValues.family
 
 import java.security.MessageDigest
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object ChecksumManifestSuite extends ZIOSpecDefault:
   private val hackDigest      = "a" * 64

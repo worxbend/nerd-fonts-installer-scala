@@ -1,9 +1,9 @@
 package io.worxbend.nerdfonts.fonts
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object InstallConfigSuite extends ZIOSpecDefault:
   private def validated(

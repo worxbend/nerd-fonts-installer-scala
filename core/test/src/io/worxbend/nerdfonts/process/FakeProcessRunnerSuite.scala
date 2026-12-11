@@ -2,10 +2,10 @@ package io.worxbend.nerdfonts.process
 
 import io.worxbend.nerdfonts.process.FakeProcessRunner.Script
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object FakeProcessRunnerSuite extends ZIOSpecDefault:
   private val sttySize = Script.succeeding(Vector("stty", "size"), stdout = "24 80\n")

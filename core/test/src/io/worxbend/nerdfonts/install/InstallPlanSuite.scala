@@ -8,10 +8,10 @@ import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.Url
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object InstallPlanSuite extends ZIOSpecDefault:
   private val root = os.Path("/fonts")

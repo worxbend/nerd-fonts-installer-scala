@@ -7,10 +7,10 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 /**
  * The JDK's Unix `FileSystemException`s carry no reason (`getMessage` is just the path), so `Diagnostics`

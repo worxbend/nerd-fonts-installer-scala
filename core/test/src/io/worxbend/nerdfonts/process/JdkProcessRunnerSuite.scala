@@ -11,11 +11,11 @@ import scala.jdk.OptionConverters.*
 
 import zio.UIO
 import zio.ZIO
+import zio.test.Spec
+import zio.test.TestEnvironment
 import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
-import zio.test.Spec
-import zio.test.TestEnvironment
 
 /** Real subprocesses, but only POSIX-standard ones (`echo`, `cat`, `false`, `ls`) and never through a shell. */
 object JdkProcessRunnerSuite extends ZIOSpecDefault:

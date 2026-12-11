@@ -1,11 +1,11 @@
 package io.worxbend.nerdfonts.fonts
 
 import zio.test.Gen
+import zio.test.Spec
+import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 import zio.test.check
-import zio.test.Spec
-import zio.test.TestEnvironment
 
 /**
  * A property: anything `FamilyName` accepts is a benign single path component. This is the invariant the

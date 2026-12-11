@@ -2,10 +2,10 @@ package io.worxbend.nerdfonts.fonts
 
 import io.worxbend.nerdfonts.Quoting
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object FamilyNameSuite extends ZIOSpecDefault:
   private val safeNames   = Vector("Hack", "JetBrainsMono", "Symbols Nerd Font", "0xProto", "Fira-Code_1")

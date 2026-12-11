@@ -1,9 +1,9 @@
 package io.worxbend.nerdfonts.http
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object HttpErrorSuite extends ZIOSpecDefault:
   override def spec: Spec[TestEnvironment, Any] = suite("HttpError")(

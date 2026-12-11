@@ -1,9 +1,9 @@
 package io.worxbend.nerdfonts.releases
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 /** `ReleaseError.render` defence in depth: decoder text is sanitised even before the CLI sanitises the line. */
 object ReleaseErrorSuite extends ZIOSpecDefault:

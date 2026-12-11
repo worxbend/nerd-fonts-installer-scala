@@ -3,10 +3,10 @@ package io.worxbend.nerdfonts.install
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.releases.GitHubReleaseCatalogue
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 /**
  * Pins the §3.1 defaults, the security boundary AGENTS.md says must never weaken: every install test either

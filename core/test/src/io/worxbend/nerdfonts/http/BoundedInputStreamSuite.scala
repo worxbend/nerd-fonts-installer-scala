@@ -3,10 +3,10 @@ package io.worxbend.nerdfonts.http
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object BoundedInputStreamSuite extends ZIOSpecDefault:
   private val limit = ByteLimit.bytes(4)

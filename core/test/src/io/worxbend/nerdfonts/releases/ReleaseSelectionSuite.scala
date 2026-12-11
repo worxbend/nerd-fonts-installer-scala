@@ -4,10 +4,10 @@ import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.HttpError
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object ReleaseSelectionSuite extends ZIOSpecDefault:
   private val newest   = Release("v3.4.0", tag("v3.4.0"), Vector("Hack"))

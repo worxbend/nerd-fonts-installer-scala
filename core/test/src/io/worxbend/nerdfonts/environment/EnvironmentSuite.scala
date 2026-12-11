@@ -5,10 +5,10 @@ import io.worxbend.nerdfonts.Diagnostics
 import scala.util.Try
 
 import zio.ZIO
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object EnvironmentSuite extends ZIOSpecDefault:
   override def spec: Spec[TestEnvironment, Any] = suite("Environment")(

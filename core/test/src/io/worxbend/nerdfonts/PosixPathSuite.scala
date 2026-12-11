@@ -1,9 +1,9 @@
 package io.worxbend.nerdfonts
 
-import zio.test.ZIOSpecDefault
-import zio.test.assertTrue
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.ZIOSpecDefault
+import zio.test.assertTrue
 
 object PosixPathSuite extends ZIOSpecDefault:
   override def spec: Spec[TestEnvironment, Any] = suite("PosixPath")(
