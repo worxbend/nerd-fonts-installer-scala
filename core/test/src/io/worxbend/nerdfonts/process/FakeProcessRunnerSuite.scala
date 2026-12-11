@@ -35,8 +35,8 @@ object FakeProcessRunnerSuite extends ZIOSpecDefault:
         firstResult  <- runner.run(first).either
         secondResult <- runner.run(second).either
       yield assertTrue(
-        firstResult.isRight,
-        secondResult.isLeft,
+        firstResult == Right(ProcessResult(ExitStatus.success, "24 80\n")),
+        secondResult == Left(ProcessError.NotFound("stty")),
         runner.calls == Vector(first, second),
       )
     ,

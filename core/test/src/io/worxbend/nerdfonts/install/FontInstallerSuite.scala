@@ -14,6 +14,7 @@ import io.worxbend.nerdfonts.http.HttpResponse
 import io.worxbend.nerdfonts.http.InMemoryHttpClient
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
+import io.worxbend.nerdfonts.http.Overflow
 import io.worxbend.nerdfonts.http.Url
 import io.worxbend.nerdfonts.process.ExitStatus
 import io.worxbend.nerdfonts.process.FakeProcessRunner
@@ -84,6 +85,17 @@ object FontInstallerSuite extends ZIOSpecDefault:
     if !os.remove(zip) then throw IOException(s"could not unlink $zip")
     os.write(zip, FontZips.deflated("Pwned.ttf" -> "pwned"))
   }
+
+  /**
+   * A body whose first read counts `started` down and then parks until the reading thread is interrupted, so
+   * a test can wait until the download is really in flight.
+   */
+  private def signallingThenBlocking(started: CountDownLatch): Body = Body.Streamed: () =>
+    new InputStream:
+      override def read(): Int =
+        started.countDown()
+        CountDownLatch(1).await()
+        -1
 
   private def stagingDirs(root: os.Path): Seq[String] =
     if os.exists(root) then os.list(root).map(_.last).filter(_.startsWith(".")) else Seq.empty
@@ -182,7 +194,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           def get(
               request: HttpRequest,
               limit: ByteLimit,
-              overflow: io.worxbend.nerdfonts.http.Overflow,
+              overflow: Overflow,
           ): ZIO[Scope, HttpError, HttpResponse] = canned.get(request, limit, overflow).map { response =>
             if request.url == downloadUrl("Hack") then
               response.copy(body =
@@ -234,7 +246,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           def get(
               request: HttpRequest,
               limit: ByteLimit,
-              overflow: io.worxbend.nerdfonts.http.Overflow,
+              overflow: Overflow,
           ): ZIO[Scope, HttpError, HttpResponse] =
             if downloads.contains(request.url) then
               ZIO.succeed(inFlight.incrementAndGet()) *>
@@ -296,15 +308,19 @@ object FontInstallerSuite extends ZIOSpecDefault:
     ,
     test("a failing sibling interrupts a still-downloading family, which cleans up and is not installed"):
       Workspace.use("font-installer") { ws =>
-        val root  = ws / "fonts"
-        val inter = family("Inter")
-        val http  = InMemoryHttpClient(
+        val root        = ws / "fonts"
+        val inter       = family("Inter")
+        // Inter's 404 is held until Hack's body is actually being read, so the failure always interrupts a
+        // download in flight rather than one that has not started yet.
+        val hackStarted = CountDownLatch(1)
+        val canned      = InMemoryHttpClient(
           Map(
             manifestUrl          -> noManifest,
-            downloadUrl("Hack")  -> Response.Served(200, Map.empty, Body.blockingUntilInterrupted),
+            downloadUrl("Hack")  -> Response.Served(200, Map.empty, signallingThenBlocking(hackStarted)),
             downloadUrl("Inter") -> Response.status(404),
           ),
         )
+        val http        = GatedHttpClient(canned, Map(downloadUrl("Inter") -> hackStarted))
         installer(ws, http)
           .install(request(root, Vector(hack, inter)), RecordingSink())
           .either
@@ -322,6 +338,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
                   ),
                 ),
               ),
+              canned.requests.exists(_.url == downloadUrl("Hack")),
               tempZips(ws).isEmpty,
               stagingDirs(root).isEmpty,
               !os.exists(root / "Hack"),
@@ -374,7 +391,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           assertTrue(
             result == Right(()),
             os.exists(root / "Hack" / "Hack.ttf"),
-            !sink.events.exists(_.isInstanceOf[InstallEvent.ChecksumManifestUnavailable]),
+            sink.events.collectFirst { case e: InstallEvent.ChecksumManifestUnavailable => e }.isEmpty,
           )
         }
       }
@@ -476,7 +493,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         installer(ws, http, limits).install(request(ws / "fonts", Vector(hack)), sink).either.map { result =>
           assertTrue(
             rendered(result).left.exists(_.contains("checksum mismatch for Hack")),
-            !sink.events.exists(_.isInstanceOf[InstallEvent.ChecksumManifestUnavailable]),
+            sink.events.collectFirst { case e: InstallEvent.ChecksumManifestUnavailable => e }.isEmpty,
           )
         }
       }

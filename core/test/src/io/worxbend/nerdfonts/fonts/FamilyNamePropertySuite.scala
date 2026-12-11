@@ -23,19 +23,15 @@ object FamilyNamePropertySuite extends ZIOSpecDefault:
 
   def spec = suite("FamilyNameProperty")(
     test("every accepted family name is a benign single path component"):
-      check(candidate): raw =>
-        FamilyName.parse(raw) match
-          case Left(_)     => assertTrue(true)
-          case Right(name) => assertTrue(isBenign(name.value)),
+      check(candidate)(raw => assertTrue(FamilyName.parse(raw).forall(name => isBenign(name.value))))
+    ,
     test("an accepted family name round-trips unchanged"):
-      check(candidate): raw =>
-        FamilyName.parse(raw) match
-          case Left(_)     => assertTrue(true)
-          case Right(name) => assertTrue(name.value == raw),
+      check(candidate)(raw => assertTrue(FamilyName.parse(raw).forall(_.value == raw)))
+    ,
+    test("ordinary family names are accepted, so the properties above are not vacuous"):
+      check(Gen.elements("Hack", "Symbols Nerd Font"))(raw => assertTrue(FamilyName.parse(raw).isRight)),
   )
 
   private def isBenign(value: String): Boolean = value.nonEmpty &&
     value != "." && value != ".." &&
-    !value.contains('/') && !value.contains('\\') && !value.contains('\u0000') &&
-    !value.startsWith("/") &&
-    value.split('/').lastOption.contains(value)
+    !value.contains('/') && !value.contains('\\') && !value.contains('\u0000')
