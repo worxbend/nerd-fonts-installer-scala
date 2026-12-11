@@ -226,8 +226,20 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     test("a malformed HOCON file is a one-line Parse error"):
       parseFailure("fonts.conf", "families = [\n")
     ,
-    test("a HOCON include is rejected as a one-line Parse error"):
-      parseFailure("fonts.conf", "include file(\"/etc/hostname\")\nfamilies = [Hack]\n")
+    test("a bare HOCON include of a sibling file is rejected"):
+      includeRejected("fonts.conf", _ => "include \"extra.conf\"")
+    ,
+    test("a HOCON include file(...) of a sibling file is rejected"):
+      includeRejected("fonts.conf", dir => s"include file(\"${dir / "extra.conf"}\")")
+    ,
+    test("a HOCON include url(...) of a sibling file is rejected, so it never bypasses the HTTP client"):
+      includeRejected("fonts.conf", dir => s"include url(\"file:${dir / "extra.conf"}\")")
+    ,
+    test("a HOCON include classpath(...) is rejected"):
+      includeRejected("fonts.conf", _ => "include classpath(\"reference.conf\")")
+    ,
+    test("a .json file goes through the same HOCON parser, so an include there is rejected too"):
+      includeRejected("fonts.json", _ => "include \"extra.conf\"")
     ,
     test("a HOCON environment substitution is rejected as a Parse error, not resolved"):
       parseFailure("fonts.conf", "release = ${HOME}\nfamilies = [Hack]\n")
@@ -253,6 +265,24 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
             families(config) == Right(Vector("JetBrainsMono", "Hack", "FiraCode", "Meslo")),
           ),
         ),
+  )
+
+  // A sibling `extra.conf` that would load cleanly on its own, so the only failure left is the include itself.
+  private def includeRejected(
+      name: String,
+      include: os.Path => String,
+  ): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
+    TempDir.scoped("config-loader").flatMap { dir =>
+      ZIO.attemptBlockingIO(ConfigFiles.write(dir, "extra.conf", "families = [Hack]\n")).orDie *>
+        load(dir, name, s"${include(dir)}\n").either.map(result =>
+          assertTrue(result.left.exists {
+            case ConfigError.Parse(path, message) =>
+              path == dir / name && message.contains("include is not supported") && !message.contains("\n")
+            case _                                => false
+          })
+            && assertTrue(result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: "))),
+        )
+    },
   )
 
   private def parseFailure(name: String, text: String): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
