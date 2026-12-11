@@ -16,14 +16,12 @@ object Sha256Digest:
   /** Accepts 64 hex characters of either case (trimmed) and normalises them to lowercase. */
   def parse(raw: String): Option[Sha256Digest] =
     val text = raw.trim.toLowerCase(Locale.ROOT)
-    Option.when(text.length == hexLength && text.forall(isHexDigit))(text)
+    Option.when(text.length == hexLength && text.forall(c => HexFormat.isHexDigit(c)))(text)
 
   /** The digest of a finished `MessageDigest.digest()`; anything but 32 bytes is a programming error. */
   def fromBytes(bytes: Array[Byte]): Sha256Digest =
     require(bytes.length == digestBytes, s"a SHA-256 digest has $digestBytes bytes, got ${bytes.length}")
     HexFormat.of().formatHex(bytes)
-
-  private def isHexDigit(c: Char): Boolean = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
 
   extension (digest: Sha256Digest)
     /** The lowercase hex text. */

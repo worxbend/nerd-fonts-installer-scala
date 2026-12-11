@@ -5,6 +5,7 @@ import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.Url
 
 import java.nio.charset.StandardCharsets
+import java.util.HexFormat
 
 /**
  * The URL of one family's zip archive. Distinct from a plain `Url` so that install events and errors can
@@ -60,14 +61,14 @@ object ReleaseUrls:
  * must not grow. Java's `URLEncoder` encodes a space as `+` and leaves `*` alone, so it cannot be used here.
  */
 private[releases] object PathEscape:
-  private val hex = "0123456789ABCDEF"
+  private val upperHex: HexFormat = HexFormat.of().withUpperCase()
 
   def escape(segment: String): String = segment.getBytes(StandardCharsets.UTF_8).flatMap(encode).mkString
 
   private def encode(byte: Byte): String =
     val c = (byte & 0xff).toChar
     if isUnreserved(c) || isKeptDelimiter(c) then c.toString
-    else s"%${hex((byte >> 4) & 0xf)}${hex(byte & 0xf)}"
+    else s"%${upperHex.toHexDigits(byte)}"
 
   private def isUnreserved(c: Char): Boolean =
     c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
