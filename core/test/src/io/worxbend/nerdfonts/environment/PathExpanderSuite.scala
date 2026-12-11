@@ -83,5 +83,8 @@ object PathExpanderSuite extends ZIOSpecDefault:
         assertTrue(result match
           case Left(PathError.Invalid(path, _)) => path == "fonts\u0000x"
           case _                                => false),
-      ),
+      )
+    ,
+    test("an invalid destination renders its control characters as question marks (invariant 18)"):
+      assertTrue(PathError.Invalid("a\u001bb", "c\u001bd").render == "invalid destination a?b: c?d"),
   )

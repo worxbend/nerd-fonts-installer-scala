@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Deadline
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.releases.DownloadUrl
@@ -17,8 +18,13 @@ enum InstallError:
   case Family(name: FamilyName, cause: FamilyInstallError)
   case FontCache(root: os.Path, cause: FontCacheError)
 
+  // A family name may carry control characters, and the root and causes can repeat it. `InstallError` is
+  // public and a library caller may print `render` directly, so the whole message is sanitised here as well
+  // as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
   /** The message text without the `install fonts: ` prefix, which the CLI adds. */
-  def render: String = this match
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case Destination(root, cause) => s"create destination $root: $cause"
     case Family(name, cause)      => s"install Nerd Font family ${name.value}: ${cause.render(name)}"
     case FontCache(root, cause)   => s"run fc-cache for $root: ${cause.render}"
@@ -39,7 +45,11 @@ enum FamilyInstallError:
   case Swap(cause: SwapError)
   case TimedOut(limit: FiniteDuration)
 
-  def render(family: FamilyName): String = this match
+  // The family name, and the staging, swap and zip paths derived from it, may carry control characters;
+  // public, so sanitised here as well as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  def render(family: FamilyName): String = TerminalSafe.sanitize(message(family))
+
+  private def message(family: FamilyName): String = this match
     case TempZip(cause)                   => s"create temporary zip file: $cause"
     case Download(url, cause)             => s"download ${url.value}: ${cause.render}"
     case Copy(url, zip, cause)            => s"copy download ${url.value} to $zip: $cause"

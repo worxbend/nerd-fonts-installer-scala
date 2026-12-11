@@ -239,7 +239,7 @@ developer's own config and installs from it.
     (`core`, package `io.worxbend.nerdfonts`) replaces every C0 control character, `DEL` and the C1 range
     one-for-one with `?` — length-preserving for callers that track display positions. It runs in
     `ConsoleEventRenderer.paint` (both colour modes, ahead of `fansi`) and on the checksum-manifest warning's cause,
-    in `ArchiveError`/`ArchiveEntryError.render` for every embedded entry name, in `ReleaseError.Decode`'s render for the decoder message (which can quote API text), in `HttpError.render` for a `Transport` cause (which can echo remote bytes), on the final `AppFailure.render`
+    in `ArchiveError`/`ArchiveEntryError.render` for every embedded entry name, in `ReleaseError.Decode`'s render for the decoder message (which can quote API text), in `HttpError.render` for a `Transport` cause (which can echo remote bytes), in `InstallError.render` and `FamilyInstallError.render` for the whole message (family names and the paths derived from them), in `PathError.render` for an `Invalid` destination's raw text, on the final `AppFailure.render`
     line `Cli` prints to stderr (family names, paths), and on the `Using config <path>` announcement.
     `--font-names` writes `Release.tag` and `Release.families` to stdout verbatim (SPEC §5, machine-readable
     output); it is the only upstream-text path that skips `TerminalSafe`, and changing that is a SPEC decision.

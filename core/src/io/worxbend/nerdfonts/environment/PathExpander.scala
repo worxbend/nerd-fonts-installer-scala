@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.environment
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.fonts.DestinationPath
 
 import java.nio.file.Path
@@ -57,10 +58,13 @@ enum PathError:
   case NoWorkingDirectory(cause: EnvironmentError)
   case Invalid(path: String, cause: String)
 
+  // `Invalid` echoes the raw destination text, which may carry control characters. `PathError` is public and
+  // a library caller may print `render` directly, so it is sanitised here as well as on `Cli`'s final line
+  // (ARCHITECTURE invariant 18, defence in depth).
   def render: String = this match
     case NoHome                    => "$HOME is not defined"
     case NoWorkingDirectory(cause) => cause.renderAsStep
-    case Invalid(path, cause)      => s"invalid destination $path: $cause"
+    case Invalid(path, cause)      => TerminalSafe.sanitize(s"invalid destination $path: $cause")
 
 object PathError:
   /** Builds a path, mapping a platform rejection to `PathError.Invalid` carrying the raw text. */

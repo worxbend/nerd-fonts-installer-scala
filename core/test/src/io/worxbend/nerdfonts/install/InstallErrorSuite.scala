@@ -133,5 +133,16 @@ object InstallErrorSuite extends ZIOSpecDefault:
           .FontCache(root, FontCacheError.Launch(ProcessError.Failed("fc-cache", "denied")))
           .render ==
           "run fc-cache for /fonts: fc-cache: denied",
+      )
+    ,
+    test("a control character in the family name renders as a question mark (invariant 18)"):
+      val hostile = family("Ha\u001bck")
+      val wanted  = digest("b" * 64)
+      val actual  = digest("a" * 64)
+      assertTrue(
+        InstallError.Family(hostile, FamilyInstallError.TempZip("denied")).render ==
+          "install Nerd Font family Ha?ck: create temporary zip file: denied",
+        FamilyInstallError.ChecksumMismatch(actual, wanted).render(hostile) ==
+          s"checksum mismatch for Ha?ck: downloaded sha256 ${"a" * 64}, expected ${"b" * 64}",
       ),
   )
