@@ -15,8 +15,12 @@ object ExitCode:
   val failure: Int = 1
   val usage: Int   = 2
 
+  // Every failure case is listed, so a new `AppFailure` or `ReleaseError` case is a non-exhaustive-match
+  // error under -Werror rather than a silent exit 1.
   def of(result: Either[AppFailure, AppOutcome]): Int = result match
-    case Right(_)                                                                     => success
-    case Left(AppFailure.NoConfig(_))                                                 => usage
-    case Left(AppFailure.Release(ReleaseError.NotFound(_) | ReleaseError.NoReleases)) => usage
-    case Left(_)                                                                      => failure
+    case Right(_)                                                                            => success
+    case Left(AppFailure.NoConfig(_))                                                        => usage
+    case Left(AppFailure.Release(ReleaseError.NotFound(_) | ReleaseError.NoReleases))        => usage
+    case Left(AppFailure.Config(_, _) | AppFailure.DiscoveredConfig(_))                      => failure
+    case Left(AppFailure.Release(ReleaseError.Http(_) | ReleaseError.Decode(_)))             => failure
+    case Left(AppFailure.Destination(_) | AppFailure.Install(_) | AppFailure.Interrupted(_)) => failure
