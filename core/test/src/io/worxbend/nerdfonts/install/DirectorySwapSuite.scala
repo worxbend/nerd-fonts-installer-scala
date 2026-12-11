@@ -159,6 +159,39 @@ object DirectorySwapSuite extends ZIOSpecDefault:
           }
       }
     ,
+    test("a symlinked live directory is moved aside and its target is never emptied"):
+      Workspace.use("directory-swap") { dir =>
+        val outside = dir / "outside"
+        ZIO.attemptBlockingIO {
+          os.write(outside / "keep.ttf", "original", createFolders = true)
+          os.symlink(dir / "Hack", outside)
+        } *>
+          DirectorySwap.replace(staged(dir, "new"), dir / "Hack").either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.read(outside / "keep.ttf") == "original",
+              !os.exists(dir / "Hack.old", followLinks = false),
+            )
+          }
+      }
+    ,
+    test("a symlinked stale backup is unlinked and its target is never emptied"):
+      Workspace.use("directory-swap") { dir =>
+        val outside = dir / "outside"
+        ZIO.attemptBlockingIO {
+          os.write(outside / "keep.ttf", "original", createFolders = true)
+          os.symlink(dir / "Hack.old", outside)
+          os.write(dir / "Hack" / "old.ttf", "old", createFolders = true)
+        } *>
+          DirectorySwap.replace(staged(dir, "new"), dir / "Hack").either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.read(outside / "keep.ttf") == "original",
+              !os.exists(dir / "Hack.old", followLinks = false),
+            )
+          }
+      }
+    ,
     test("a failed commit with nothing to restore reports the bare rename cause"):
       val error = IOException("EXDEV")
       val cause = DirectorySwap.moveIntoCause(error, os.root / "fonts" / "Hack.old", None)

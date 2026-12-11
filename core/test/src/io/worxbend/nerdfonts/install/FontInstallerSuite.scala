@@ -150,6 +150,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           assertTrue(
             result == Right(()),
             os.perms(root / "Hack").contains(PosixFilePermission.OTHERS_EXECUTE),
+            os.perms(root / "Hack").contains(PosixFilePermission.OTHERS_READ),
           )
         }
       }
