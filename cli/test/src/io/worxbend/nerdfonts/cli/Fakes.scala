@@ -1,7 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
 import io.worxbend.nerdfonts.config.ConfigError
-import io.worxbend.nerdfonts.config.ConfigLocations
 import io.worxbend.nerdfonts.environment.ColourMode
 import io.worxbend.nerdfonts.environment.Environment
 import io.worxbend.nerdfonts.environment.PathExpander
@@ -73,16 +72,12 @@ private[cli] object Fakes:
     properties = properties,
   )
 
-  /** The candidate list discovery would search on the fake machine. */
-  def candidates(env: Environment): UIO[Vector[os.Path]] =
-    ConfigLocations.candidates(env).orElseSucceed(Vector.empty)
-
   def deps(env: Environment = environment()): AppDependencies = AppDependencies(
     environment = env,
     colours = ColourMode.Plain,
     loadConfig = path => ZIO.fail(ConfigError.NotFound(path)),
     discoverConfig = () => ZIO.succeed(None),
-    configCandidates = () => candidates(env),
+    configCandidates = () => AppDependencies.configCandidates(env),
     listReleases = () => ZIO.succeed(releases),
     installFonts = (_, _) => ZIO.unit,
     expandDestination = PathExpander.expand(_, env),

@@ -221,14 +221,16 @@ object CliSuite extends ZIOSpecDefault:
     ,
     test("a run with no config found and no explicit config exits 2"):
       val env = environment()
-      candidates(env).flatMap(cands =>
-        runCli(deps(env)).map(result =>
-          assertTrue(
-            result.code == 2,
-            result.err == s"no config found; pass --config, set $envVariable, or create one of: ${cands.mkString(", ")}\n",
+      AppDependencies
+        .configCandidates(env)
+        .flatMap(cands =>
+          runCli(deps(env)).map(result =>
+            assertTrue(
+              result.code == 2,
+              result.err == s"no config found; pass --config, set $envVariable, or create one of: ${cands.mkString(", ")}\n",
+            ),
           ),
-        ),
-      )
+        )
     ,
     test("the hint degrades when no candidate can be computed"):
       runCli(deps().copy(configCandidates = () => ZIO.succeed(Vector.empty))).map(result =>

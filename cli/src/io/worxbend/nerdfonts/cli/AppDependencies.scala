@@ -84,11 +84,18 @@ object AppDependencies:
         colours = colours,
         loadConfig = load,
         discoverConfig = () => ConfigDiscovery.discover(env, load),
-        configCandidates = () => ConfigLocations.candidates(env).orElseSucceed(Vector.empty),
+        configCandidates = () => AppDependencies.configCandidates(env),
         listReleases = () => catalogue.releases(),
         installFonts = installer.install,
         expandDestination = PathExpander.expand(_, env),
       )
+
+  /**
+   * The candidate list for the no-config hint. It only feeds that hint, so a missing working directory yields no
+   * hint rather than a second failure.
+   */
+  private[cli] def configCandidates(env: Environment): UIO[Vector[os.Path]] =
+    ConfigLocations.candidates(env).orElseSucceed(Vector.empty)
 
   private def releaseUrls(env: Environment): UIO[ReleaseUrls] = EnvironmentValues
     .nonBlankVariable(env, baseUrlVariable)

@@ -97,11 +97,12 @@ object ApplicationSuite extends ZIOSpecDefault:
     ,
     test("no config is NoConfig with the candidates"):
       val env = environment()
-      candidates(env).flatMap(cands =>
-        application(options(), deps(env)).map(result =>
-          assertTrue(result == Left(AppFailure.NoConfig(cands))),
-        ),
-      )
+      AppDependencies
+        .configCandidates(env)
+        .flatMap(cands =>
+          application(options(), deps(env))
+            .map(result => assertTrue(result == Left(AppFailure.NoConfig(cands)))),
+        )
     ,
     test("an unknown release for font names is a Release failure"):
       application(
