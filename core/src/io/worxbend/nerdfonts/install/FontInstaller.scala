@@ -6,7 +6,7 @@ import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.HttpClient
-import io.worxbend.nerdfonts.http.HttpClient.getString
+import io.worxbend.nerdfonts.http.HttpClient.readString
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.HttpRequest
 import io.worxbend.nerdfonts.http.Overflow
@@ -97,14 +97,18 @@ final class FontInstaller(
   // Verification is best-effort: an unavailable manifest is a warning and every family installs unverified;
   // only a digest that is present and differs is fatal. `Truncate` keeps only the first MiB of a body without a
   // declared size; a declared `Content-Length` above the cap is still refused, and so becomes the warning.
+  // The response `Scope` opens outside `timeoutFail`, so the connection never closes on the raced child fiber.
   private def fetchDigests(
       selector: ReleaseSelector,
       emit: FontInstaller.Emit,
   ): UIO[Map[FamilyName, Sha256Digest]] =
     val request = HttpRequest(urls.checksums(selector))
-    http
-      .getString(request, limits.manifest, Overflow.Truncate)
-      .timeoutFail(HttpError.timedOut(manifestTimeout))(Duration.fromScala(manifestTimeout))
+    ZIO
+      .scoped(
+        http
+          .readString(request, limits.manifest, Overflow.Truncate)
+          .timeoutFail(HttpError.timedOut(manifestTimeout))(Duration.fromScala(manifestTimeout)),
+      )
       .foldZIO(
         error => emit(InstallEvent.ChecksumManifestUnavailable(error.render)).as(Map.empty),
         text => ZIO.succeed(ChecksumManifest.parse(text)),

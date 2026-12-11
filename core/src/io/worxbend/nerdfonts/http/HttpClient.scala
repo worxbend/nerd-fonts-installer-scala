@@ -50,5 +50,18 @@ object HttpClient:
         request: HttpRequest,
         limit: ByteLimit,
         overflow: Overflow = Overflow.Reject,
-    ): IO[HttpError, String] =
-      getBytes(request, limit, overflow).map(bytes => String(bytes.toArray, StandardCharsets.UTF_8))
+    ): IO[HttpError, String] = ZIO.scoped(readString(request, limit, overflow))
+
+    /**
+     * [[getString]] without its own `ZIO.scoped`: the response `Scope` is the caller's. A caller that puts a
+     * deadline (`timeoutFail`) on the read opens the `Scope` outside that deadline, so the connection is never
+     * closed on the raced child fiber (see the ARCHITECTURE decision log on `timeoutFail`).
+     */
+    private[nerdfonts] def readString(
+        request: HttpRequest,
+        limit: ByteLimit,
+        overflow: Overflow = Overflow.Reject,
+    ): ZIO[Scope, HttpError, String] =
+      client.get(request, limit, overflow).flatMap(_.body.runCollect).map(utf8)
+
+  private def utf8(bytes: Chunk[Byte]): String = String(bytes.toArray, StandardCharsets.UTF_8)
