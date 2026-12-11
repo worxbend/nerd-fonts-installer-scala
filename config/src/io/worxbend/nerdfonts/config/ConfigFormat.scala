@@ -20,9 +20,10 @@ private[config] enum ConfigFormat(val extensions: Vector[String]):
 
 private[config] object ConfigFormat:
   // The root has no file name, so it takes the no-extension route instead of `path.last` throwing. A leading
-  // dot counts as an extension (`.json` is JSON), unlike `os.Path.ext`; the dot is kept for the error payload.
+  // dot counts as an extension (`.json` is JSON), unlike `os.Path.ext`; the dot is added only for the error
+  // payload.
   def of(path: os.Path): Either[ConfigError, ConfigFormat] =
-    val extension = PosixPath.extension(path.lastOpt.getOrElse("")).fold("")("." + _)
+    val extension = PosixPath.extension(path.lastOpt.getOrElse(""))
     values
-      .find(_.extensions.exists(known => s".$known" == extension))
-      .toRight(ConfigError.UnsupportedFormat(path, extension))
+      .find(format => extension.exists(format.extensions.contains))
+      .toRight(ConfigError.UnsupportedFormat(path, extension.fold("")("." + _)))
