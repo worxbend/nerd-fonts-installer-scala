@@ -196,7 +196,7 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
           .map(result =>
             assertTrue(
               result == Left(ConfigError.NotFound(path)),
-              ConfigError.NotFound(path).render == s"open $path: no such file or directory",
+              result.left.map(_.render) == Left(s"open $path: no such file or directory"),
             ),
           )
       }

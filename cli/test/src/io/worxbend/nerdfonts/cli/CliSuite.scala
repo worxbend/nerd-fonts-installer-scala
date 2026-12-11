@@ -5,6 +5,7 @@ import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.config.ConfigLocations
 import io.worxbend.nerdfonts.config.DiscoveredConfig
+import io.worxbend.nerdfonts.environment.Environment
 import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
@@ -391,7 +392,9 @@ object CliSuite extends ZIOSpecDefault:
         assertTrue(result.code == 1, result.err == "install fonts: interrupted\n"),
       )
     ,
-    test("an external interrupt during the install prints install fonts: interrupted and exits 1"):
+    test(
+      "an external interrupt during the install prints install fonts: interrupted and the fiber ends interrupted (Main maps it to 1)",
+    ):
       // `ZIO.interrupt` above is self-interruption; a SIGINT is a real `Fiber.interrupt` from outside, which is
       // sticky and would skip the report if reporting ran interruptibly (see `Cli.runApplication`). The line is
       // printed inside the mask, then the sticky interrupt re-fires as the mask closes, so the fiber itself ends
@@ -409,7 +412,9 @@ object CliSuite extends ZIOSpecDefault:
         exit.causeOption.exists(_.isInterruptedOnly),
       )
     ,
-    test("an external interrupt while the config loads prints interrupted and exits 1"):
+    test(
+      "an external interrupt while the config loads prints interrupted and the fiber ends interrupted (Main maps it to 1)",
+    ):
       for
         started <- Promise.make[Nothing, Unit]
         err      = StringWriter()
@@ -461,6 +466,15 @@ object CliSuite extends ZIOSpecDefault:
         Cli
           .tempDir(environment(Map("TMPDIR" -> "rel/tmp")))
           .map(dir => assertTrue(dir == os.Path("/workspace/rel/tmp")))
+      ,
+      test("a relative $TMPDIR without a readable working directory falls back to the JVM's own resolution"):
+        val env = Environment.fixed(
+          variables = Map("TMPDIR" -> "rel/tmp"),
+          workingDirectory = Left(EnvironmentError.NoWorkingDirectory("gone")),
+        )
+        Cli
+          .tempDir(env)
+          .map(dir => assertTrue(dir == os.Path(java.nio.file.Path.of("rel/tmp").toAbsolutePath.normalize())))
       ,
       test("a whitespace-only $TMPDIR is not a fallback: it is non-empty, so it is used (SPEC §6.3)"):
         val env = environment(Map("TMPDIR" -> "  "), properties = Map("java.io.tmpdir" -> "/var/tmp"))

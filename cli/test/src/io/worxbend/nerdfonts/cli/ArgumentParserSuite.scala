@@ -37,6 +37,12 @@ object ArgumentParserSuite extends ZIOSpecDefault:
       test("--config=x takes the inline value"):
         assertTrue(parsed("--config=fonts.yaml") == accepted(fontsCfg))
       ,
+      test("--config=a=b.yaml splits at the first =, so the value keeps the rest"):
+        assertTrue(parsed("--config=a=b.yaml") == accepted(options(Some("a=b.yaml"))))
+      ,
+      test("an empty inline --config= value is kept as given"):
+        assertTrue(parsed("--config=") == accepted(options(Some(""))))
+      ,
       test("--config takes a following flag-like token verbatim as its value"):
         assertTrue(parsed("--config", "--dry-run") == accepted(options(Some("--dry-run"))))
       ,
@@ -94,6 +100,12 @@ object ArgumentParserSuite extends ZIOSpecDefault:
       ,
       test("--version shows the version"):
         assertTrue(parsed("--version") == ParseResult.Terminal(TerminalOutcome.ShowVersion))
+      ,
+      test("--help=1 is not the help token, so it is an unknown flag"):
+        assertTrue(parsed("--help=1") == usage("flag provided but not defined: --help"))
+      ,
+      test("--version=true is not the version token, so it is an unknown flag"):
+        assertTrue(parsed("--version=true") == usage("flag provided but not defined: --version"))
       ,
       test("a valued flag missing its value is a usage error"):
         assertTrue(parsed("--config") == usage("flag needs an argument: --config"))
