@@ -8,7 +8,6 @@ import io.worxbend.nerdfonts.environment.Environment
 import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.fonts.DryRun
-import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
 
@@ -18,7 +17,7 @@ import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
-/** `Application.run` as a function from options and dependencies to an `Either`, without picocli. */
+/** `Application.run` as a function from options and dependencies to an `Either`, without argument parsing. */
 object ApplicationSuite extends ZIOSpecDefault:
   private val explicit = options(explicitConfig = Some("fonts.yaml"))
 
@@ -109,23 +108,11 @@ object ApplicationSuite extends ZIOSpecDefault:
         withConfig(tagged("v1.0.0")),
       ).map(result => assertTrue(result == Left(AppFailure.Release(ReleaseError.NotFound(tag("v1.0.0"))))))
     ,
-    test("selecting from an empty listing is NoReleases whatever the selector"):
-      assertTrue(
-        Application.selectRelease(Vector.empty, tagged("v3.4.0")) ==
-          Left(AppFailure.Release(ReleaseError.NoReleases)),
-      )
-    ,
-    test("selecting latest takes the first release"):
-      assertTrue(Application.selectRelease(releases, ReleaseSelector.Latest) == Right(latest))
-    ,
-    test("selecting a tag finds that release"):
-      assertTrue(Application.selectRelease(releases, tagged("v3.3.0")) == Right(previous))
-    ,
-    test("selecting an unknown tag is NotFound with that tag"):
-      assertTrue(
-        Application.selectRelease(releases, tagged("v9.9.9")) ==
-          Left(AppFailure.Release(ReleaseError.NotFound(tag("v9.9.9")))),
-      )
+    test("font names from an empty listing is NoReleases"):
+      application(
+        options(explicitConfig = Some("fonts.yaml"), mode = CliMode.FontNames),
+        withConfig(tagged("v3.4.0")).copy(listReleases = () => ZIO.succeed(Vector.empty)),
+      ).map(result => assertTrue(result == Left(AppFailure.Release(ReleaseError.NoReleases))))
     ,
     test("a destination that cannot be expanded is a Destination failure"):
       val d = withConfig().copy(expandDestination = _ => ZIO.fail(PathError.NoHome))

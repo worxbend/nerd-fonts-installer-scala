@@ -99,7 +99,9 @@ object Application:
     for
       selector <- configuredSelector(options, deps)
       releases <- deps.listReleases().mapError(AppFailure.Release(_))
-      release  <- ZIO.fromEither(selectRelease(releases, selector))
+      // An empty listing is `NoReleases` whatever the selector asked for; the rule lives in `ReleaseSelection`.
+      release  <-
+        ZIO.fromEither(ReleaseSelection.fromListing(releases, selector)).mapError(AppFailure.Release(_))
       _        <- ZIO.succeed(writeFontNames(release, out))
     yield AppOutcome.FontNamesPrinted
 
@@ -110,13 +112,6 @@ object Application:
   ): IO[AppFailure, ReleaseSelector] = explicitPath(options, deps.environment).flatMap:
     case Some(raw) => loadExplicit(raw, deps).map(_.selector)
     case None      => discover(deps).map(_.fold(ReleaseSelector.Latest)(_.config.selector))
-
-  /** An empty listing is `NoReleases` whatever the selector asked for (the rule lives in `ReleaseSelection`). */
-  private[cli] def selectRelease(
-      releases: Vector[Release],
-      selector: ReleaseSelector,
-  ): Either[AppFailure, Release] =
-    ReleaseSelection.fromListing(releases, selector).left.map(AppFailure.Release(_))
 
   // The one sanctioned raw upstream-text path (ARCHITECTURE invariant 18): SPEC §5 requires the stems verbatim.
   private def writeFontNames(release: Release, out: PrintWriter): Unit =
