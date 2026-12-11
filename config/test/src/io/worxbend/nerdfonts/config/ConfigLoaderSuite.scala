@@ -117,6 +117,11 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         assertTrue(families(config) == Right(Vector("Hack", "JetBrainsMono"))),
       )
     ,
+    test("decodes a .yml file as YAML"):
+      loaded("fonts.yml", "families:\n  - Hack\n  - Inter\n").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack", "Inter"))),
+      )
+    ,
     test("decodes an uppercase .JSON extension case-insensitively"):
       loaded("fonts.JSON", """{"families":["Hack"]}""").map(config =>
         assertTrue(families(config) == Right(Vector("Hack"))),

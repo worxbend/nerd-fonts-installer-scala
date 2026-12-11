@@ -88,7 +88,13 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
       val extensions = ConfigLocations.extensions
       assertTrue(
         extensions == Vector("yaml", "yml", "json", "conf", "hocon"),
-        extensions.forall(extension => ConfigFormat.of(cwd / s"config.$extension").isRight),
+        extensions.map(extension => ConfigFormat.of(cwd / s"config.$extension")) == Vector(
+          Right(ConfigFormat.Yaml),
+          Right(ConfigFormat.Yaml),
+          Right(ConfigFormat.Json),
+          Right(ConfigFormat.Hocon),
+          Right(ConfigFormat.Hocon),
+        ),
       )
     ,
     test("de-duplicates to twenty down to ten when the working directory is the config home"):
