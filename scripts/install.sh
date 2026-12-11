@@ -25,6 +25,8 @@ require curl
 require tar
 require uname
 require mktemp
+require awk
+require install
 
 os="$(uname -s)"
 case "${os}" in
@@ -60,7 +62,7 @@ curl --proto '=https' --tlsv1.2 -fsSL -o "${tmp}/${archive}" "${base}/${archive}
 curl --proto '=https' --tlsv1.2 -fsSL -o "${tmp}/checksums.txt" "${base}/checksums.txt"
 
 info "verifying checksum"
-expected="$(grep " ${archive}\$" "${tmp}/checksums.txt" | awk '{print $1}')"
+expected="$(awk -v a="${archive}" '$2 == a || $2 == "*" a {print $1; exit}' "${tmp}/checksums.txt")"
 [ -n "${expected}" ] || die "no checksum entry for ${archive}"
 if command -v sha256sum >/dev/null 2>&1; then
   actual="$(sha256sum "${tmp}/${archive}" | awk '{print $1}')"
