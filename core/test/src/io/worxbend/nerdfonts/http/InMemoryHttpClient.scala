@@ -13,7 +13,7 @@ import zio.ZIO
 import zio.stream.ZStream
 
 /**
- * An `HttpClient` serving canned responses by URL, for tests in every module.
+ * An `HttpClient` serving canned responses by URL, for core tests.
  *
  * Bodies go through [[ResponseDelivery]], so a test that asserts on the byte caps exercises the production
  * cap logic rather than a re-implementation. Every request is recorded so tests can assert on headers,

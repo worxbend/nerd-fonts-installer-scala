@@ -7,9 +7,12 @@ import java.io.IOException
 
 import zio.Task
 import zio.ZIO
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
@@ -68,10 +71,8 @@ object DirectorySwapSuite extends ZIOSpecDefault:
           DirectorySwap.replace(dir / "does-not-exist", target).either.map { result =>
             val staging = dir / "does-not-exist"
             assertTrue(
-              result match
-                case Left(SwapError.MoveInto(s, t, _)) => s == staging && t == target
-                case _                                 => false
-              ,
+              result.is(_.left.subtype[SwapError.MoveInto]).staging == staging,
+              result.is(_.left.subtype[SwapError.MoveInto]).target == target,
               os.read(target / "keep.ttf") == "original",
               !os.exists(dir / "Hack.old"),
             )
@@ -84,11 +85,9 @@ object DirectorySwapSuite extends ZIOSpecDefault:
         val target  = dir / "Hack"
         DirectorySwap.replace(staging, target).either.map { result =>
           assertTrue(
-            result match
-              case Left(SwapError.MoveInto(s, t, cause)) =>
-                s == staging && t == target && !cause.contains("restore previous fonts")
-              case _                                     => false
-            ,
+            result.is(_.left.subtype[SwapError.MoveInto]).staging == staging,
+            result.is(_.left.subtype[SwapError.MoveInto]).target == target,
+            !result.is(_.left.subtype[SwapError.MoveInto]).cause.contains("restore previous fonts"),
             os.list(dir).isEmpty,
           )
         }
@@ -102,10 +101,8 @@ object DirectorySwapSuite extends ZIOSpecDefault:
         ZIO.attemptBlockingIO(os.write(target / "keep.ttf", "original", createFolders = true)) *>
           readOnly(dir)(DirectorySwap.replace(staging, target).either.map { result =>
             assertTrue(
-              result match
-                case Left(SwapError.MoveAside(t, b, _)) => t == target && b == backup
-                case _                                  => false
-              ,
+              result.is(_.left.subtype[SwapError.MoveAside]).target == target,
+              result.is(_.left.subtype[SwapError.MoveAside]).backup == backup,
               os.read(target / "keep.ttf") == "original",
               !os.exists(backup, followLinks = false),
             )
@@ -123,10 +120,7 @@ object DirectorySwapSuite extends ZIOSpecDefault:
         } *>
           readOnly(dir)(DirectorySwap.replace(staging, target).either.map { result =>
             assertTrue(
-              result match
-                case Left(SwapError.RemoveBackup(b, _)) => b == backup
-                case _                                  => false
-              ,
+              result.is(_.left.subtype[SwapError.RemoveBackup]).backup == backup,
               os.read(target / "keep.ttf") == "original",
             )
           })

@@ -11,12 +11,9 @@ import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.HttpClient
 import io.worxbend.nerdfonts.http.HttpError
-import io.worxbend.nerdfonts.http.HttpRequest
-import io.worxbend.nerdfonts.http.HttpResponse
 import io.worxbend.nerdfonts.http.InMemoryHttpClient
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
-import io.worxbend.nerdfonts.http.Overflow
 import io.worxbend.nerdfonts.http.Url
 import io.worxbend.nerdfonts.process.ExitStatus
 import io.worxbend.nerdfonts.process.FakeProcessRunner
@@ -36,13 +33,16 @@ import scala.concurrent.duration.FiniteDuration
 
 import zio.Chunk
 import zio.Duration
-import zio.Scope
 import zio.Task
 import zio.ZIO
 import zio.stream.ZStream
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
+import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -118,10 +118,36 @@ object FontInstallerSuite extends ZIOSpecDefault:
 
   private def rendered(result: Either[InstallError, Unit]): Either[String, Unit] = result.left.map(_.render)
 
+  private def inWorkspace(test: (os.Path, os.Path) => Task[TestResult]): Task[TestResult] =
+    Workspace.use("font-installer")(ws => test(ws, ws / "fonts"))
+
+  private def fcCacheAnswering(script: Script): FakeProcessRunner =
+    FakeProcessRunner(Vector(script), Map("fc-cache" -> os.Path("/usr/bin/fc-cache")))
+
+  /**
+   * Serves `body` as Hack's download and checks the run fails with a copy error naming the temp zip, that
+   * the temp zip is gone, and that no family directory was created.
+   */
+  private def copyFailure(body: Body): Task[TestResult] = inWorkspace { (ws, root) =>
+    val http = InMemoryHttpClient(
+      Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.Served(200, Map.empty, body)),
+    )
+    installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+      val message = rendered(result).left.getOrElse(throw AssertionError(s"expected a failure, got $result"))
+      assertTrue(
+        message.startsWith(
+          s"install Nerd Font family Hack: copy download ${downloadUrl("Hack").value} to ${ws / "tmp"}/nerd-font-",
+        ),
+        message.endsWith(".zip: simulated network failure"),
+        tempZips(ws).isEmpty,
+        !os.exists(root / "Hack"),
+      )
+    }
+  }
+
   override def spec: Spec[TestEnvironment, Any] = suite("FontInstaller")(
     test("a dry run emits the plan and touches neither the network nor the disk"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         val sink = RecordingSink()
         val req  = request(root, Vector(hack), refresh = RefreshFontCache.Enabled, dryRun = DryRun.Enabled)
@@ -144,8 +170,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("an installed family directory is readable by other users, not owner-only"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
           assertTrue(
@@ -157,8 +182,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a dry run with font-cache refresh disabled does not plan a refresh"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         val sink = RecordingSink()
         val req  = request(root, Vector(hack), refresh = RefreshFontCache.Disabled, dryRun = DryRun.Enabled)
@@ -182,10 +206,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           installer(ws, http).install(request(blocker / "fonts", Vector(hack)), RecordingSink()).either.map {
             result =>
               assertTrue(
-                result match
-                  case Left(InstallError.Destination(root, _)) => root == blocker / "fonts"
-                  case _                                       => false
-                ,
+                result.is(_.left.subtype[InstallError.Destination]).root == blocker / "fonts",
                 rendered(result).left.exists(_.startsWith(s"create destination ${blocker / "fonts"}: ")),
                 http.requests == Vector.empty,
               )
@@ -194,8 +215,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("installs a single family into <root>/<Family> and reports Started then Installed"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val sink = RecordingSink()
         installer(ws, InMemoryHttpClient(routes(noManifest, "Hack")))
           .install(request(root, Vector(hack)), sink)
@@ -216,23 +236,18 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("installs the hashed archive when the temp zip path is replaced before extraction"):
-      Workspace.use("font-installer") { ws =>
-        val root   = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val canned = InMemoryHttpClient(routes(noManifest, "Hack"))
-        val http   = new HttpClient:
-          def get(
-              request: HttpRequest,
-              limit: ByteLimit,
-              overflow: Overflow,
-          ): ZIO[Scope, HttpError, HttpResponse] = canned.get(request, limit, overflow).map { response =>
-            if request.url == downloadUrl("Hack") then
+        val http   = TappedHttpClient(canned): (request, answer) =>
+          if request.url == downloadUrl("Hack") then
+            answer.map(response =>
               response.copy(body =
                 response.body ++ ZStream
                   .fromZIO(replaceTempZip(ws / "tmp").orDie.as(Chunk.empty[Byte]))
                   .flatMap(ZStream.fromChunk),
-              )
-            else response
-          }
+              ),
+            )
+          else answer
         installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
           assertTrue(
             result == Right(()),
@@ -244,8 +259,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("an upper-case .TTF entry is extracted"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(
           Map(
             manifestUrl         -> noManifest,
@@ -258,30 +272,24 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("installs many families concurrently with every line intact and each Started before its Installed"):
-      Workspace.use("font-installer") { ws =>
-        val root              = ws / "fonts"
-        val names             = Vector("Hack", "JetBrainsMono", "FiraCode", "Inter", "Noto")
-        val families          = names.map(family)
-        val sink              = RecordingSink()
-        val downloads         = names.map(downloadUrl).toSet
-        val canned            = InMemoryHttpClient(routes(noManifest, names*))
-        val inFlight          = AtomicInteger(0)
-        val release           = CountDownLatch(1)
+      inWorkspace { (ws, root) =>
+        val names     = Vector("Hack", "JetBrainsMono", "FiraCode", "Inter", "Noto")
+        val families  = names.map(family)
+        val sink      = RecordingSink()
+        val downloads = names.map(downloadUrl).toSet
+        val canned    = InMemoryHttpClient(routes(noManifest, names*))
+        val inFlight  = AtomicInteger(0)
+        val release   = CountDownLatch(1)
         // Bodies elsewhere in this suite are four-byte zips that complete in microseconds, so the workers
         // rarely overlap and the "unsynchronised RecordingSink shows corruption" invariant is barely
         // exercised. Gating every download behind one latch, opened only once all four workers have reached
         // it, forces them to finish together instead.
-        val gated: HttpClient = new HttpClient:
-          def get(
-              request: HttpRequest,
-              limit: ByteLimit,
-              overflow: Overflow,
-          ): ZIO[Scope, HttpError, HttpResponse] =
-            if downloads.contains(request.url) then
-              ZIO.succeed(inFlight.incrementAndGet()) *>
-                ZIO.attemptBlockingInterrupt(release.await()).orDie *>
-                canned.get(request, limit, overflow)
-            else canned.get(request, limit, overflow)
+        val gated     = TappedHttpClient(canned): (request, answer) =>
+          if downloads.contains(request.url) then
+            ZIO.succeed(inFlight.incrementAndGet()) *>
+              ZIO.attemptBlockingInterrupt(release.await()).orDie *>
+              answer
+          else answer
         for
           fiber   <- installer(ws, gated).install(request(root, families), sink).fork
           _       <- awaitCondition("four downloads to be in flight"):
@@ -304,8 +312,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("one failing family fails the run, names the family, and leaves the finished family installed"):
-      Workspace.use("font-installer") { ws =>
-        val root     = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val inter    = family("Inter")
         val hackDone = CountDownLatch(1)
         val canned   =
@@ -327,8 +334,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a failing sibling interrupts a still-downloading family, which cleans up and is not installed"):
-      Workspace.use("font-installer") { ws =>
-        val root        = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val inter       = family("Inter")
         // Inter's 404 is held until Hack's body is actually being read, so the failure always interrupts a
         // download in flight rather than one that has not started yet.
@@ -357,8 +363,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("an interrupted family's response scope is closed by the time install returns"):
-      Workspace.use("font-installer") { ws =>
-        val root        = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val inter       = family("Inter")
         val hackStarted = CountDownLatch(1)
         val closed      = AtomicBoolean(false)
@@ -370,15 +375,9 @@ object FontInstallerSuite extends ZIOSpecDefault:
           ),
         )
         // Registers a finalizer in the response `Scope`, so the test sees when the connection would close.
-        val tracking    = new HttpClient:
-          def get(
-              request: HttpRequest,
-              limit: ByteLimit,
-              overflow: Overflow,
-          ): ZIO[Scope, HttpError, HttpResponse] =
-            if request.url == downloadUrl("Hack") then
-              ZIO.addFinalizer(ZIO.succeed(closed.set(true))) *> canned.get(request, limit, overflow)
-            else canned.get(request, limit, overflow)
+        val tracking    = TappedHttpClient(canned): (request, answer) =>
+          if request.url == downloadUrl("Hack") then ZIO.addFinalizer(ZIO.succeed(closed.set(true))) *> answer
+          else answer
         val http        = GatedHttpClient(tracking, Map(downloadUrl("Inter") -> hackStarted))
         installer(ws, http)
           .install(request(root, Vector(hack, inter)), RecordingSink())
@@ -393,21 +392,20 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("keeps the existing family directory when extraction fails"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *> {
           val http = InMemoryHttpClient(
             Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.ok(FontZips.noFonts)),
           )
           installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
-            val noFontFiles = result match
-              case Left(
-                    InstallError
-                      .Family(`hack`, FamilyInstallError.Extraction(_, _, ArchiveError.NoFontFiles(_))),
-                  ) => true
-              case _ => false
             assertTrue(
-              noFontFiles,
+              result.is(_.left.subtype[InstallError.Family]).name == hack,
+              result
+                .is(_.left.subtype[InstallError.Family])
+                .cause
+                .is(_.subtype[FamilyInstallError.Extraction])
+                .cause
+                .is(_.subtype[ArchiveError.NoFontFiles].anything),
               os.read(root / "Hack" / "old.ttf") == "old",
               stagingDirs(root).isEmpty,
               tempZips(ws).isEmpty,
@@ -417,8 +415,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("replaces an existing family directory after a successful extraction"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *>
           installer(ws, InMemoryHttpClient(routes(noManifest, "Hack")))
             .install(request(root, Vector(hack)), RecordingSink())
@@ -433,8 +430,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a matching checksum installs without a warning"):
-      Workspace.use("font-installer") { ws =>
-        val root     = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val zip      = FontZips.family("Hack")
         val manifest = Response.ok(s"${FontZips.digest(zip).value}  Hack.zip\n")
         val sink     = RecordingSink()
@@ -449,8 +445,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a checksum mismatch is fatal, names the family twice, and installs nothing"):
-      Workspace.use("font-installer") { ws =>
-        val root     = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val zip      = FontZips.family("Hack")
         val manifest = Response.ok(s"${"a" * 64}  Hack.zip\n")
         val http     = InMemoryHttpClient(Map(manifestUrl -> manifest, downloadUrl("Hack") -> Response.ok(zip)))
@@ -466,8 +461,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a manifest without an entry for the family installs it unverified and without a warning"):
-      Workspace.use("font-installer") { ws =>
-        val root     = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val sink     = RecordingSink()
         val manifest = Response.ok(s"${"b" * 64}  JetBrainsMono.zip\n")
         installer(ws, InMemoryHttpClient(routes(manifest, "Hack")))
@@ -486,8 +480,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a missing manifest warns with the status line and proceeds"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val sink = RecordingSink()
         val http = InMemoryHttpClient(routes(Response.status(403), "Hack"))
         installer(ws, http).install(request(root, Vector(hack)), sink).either.map { result =>
@@ -500,8 +493,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a manifest reset mid-stream warns with its cause and installs anyway"):
-      Workspace.use("font-installer") { ws =>
-        val root         = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val sink         = RecordingSink()
         val resetPartway = Body.failingAfter(2, "Connection reset", okByte = 'a'.toInt)
         val http         = InMemoryHttpClient(
@@ -520,10 +512,10 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a manifest transport failure warns with its cause"):
-      Workspace.use("font-installer") { ws =>
+      inWorkspace { (ws, root) =>
         val sink = RecordingSink()
         val http = InMemoryHttpClient(routes(Response.transport("dial tcp: connection refused"), "Hack"))
-        installer(ws, http).install(request(ws / "fonts", Vector(hack)), sink).either.map { result =>
+        installer(ws, http).install(request(root, Vector(hack)), sink).either.map { result =>
           assertTrue(
             result == Right(()),
             sink.events.headOption == Some(
@@ -534,7 +526,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a truncated manifest keeps the digests parsed before the cut"):
-      Workspace.use("font-installer") { ws =>
+      inWorkspace { (ws, root) =>
         val firstLine = s"${"a" * 64}  Hack.zip\n"
         val manifest  = Response.ok(firstLine + s"${"b" * 64}  JetBrainsMono.zip\n")
         val limits    = SizeLimits(manifest = ByteLimit.bytes(firstLine.length.toLong + 20))
@@ -542,7 +534,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         val http      = InMemoryHttpClient(
           Map(manifestUrl -> manifest, downloadUrl("Hack") -> Response.ok(FontZips.family("Hack"))),
         )
-        installer(ws, http, limits).install(request(ws / "fonts", Vector(hack)), sink).either.map { result =>
+        installer(ws, http, limits).install(request(root, Vector(hack)), sink).either.map { result =>
           assertTrue(
             result == Left(
               InstallError.Family(
@@ -557,8 +549,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("an oversize Content-Length is rejected with the declared size"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(
           Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.okDeclaring(9999999L, Array.empty)),
         )
@@ -576,8 +567,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("an oversize stream is rejected with the bare limit"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         installer(ws, http, SizeLimits(download = ByteLimit.bytes(10)))
           .install(request(root, Vector(hack)), RecordingSink())
@@ -594,8 +584,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a transport failure renders download <url>: <cause> and leaves no family directory"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(
           Map(
             manifestUrl         -> noManifest,
@@ -613,33 +602,16 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a body that fails mid-stream is a copy failure naming the temp zip"):
-      Workspace.use("font-installer") { ws =>
-        val root    = ws / "fonts"
-        val failing = Body.Streamed(() =>
-          new InputStream:
-            override def read(): Int = throw IOException("simulated network failure"),
-        )
-        val http    = InMemoryHttpClient(
-          Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.Served(200, Map.empty, failing)),
-        )
-        installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
-          val message =
-            rendered(result).left.getOrElse(throw AssertionError(s"expected a failure, got $result"))
-          assertTrue(
-            message.startsWith(
-              s"install Nerd Font family Hack: copy download ${downloadUrl("Hack").value} to ${ws / "tmp"}/nerd-font-",
-            ),
-            message.endsWith(".zip: simulated network failure"),
-            tempZips(ws).isEmpty,
-          )
-        }
-      }
+      copyFailure(Body.failingAfter(64, "simulated network failure"))
+    ,
+    test("a body that fails on its first read is a copy failure naming the temp zip"):
+      copyFailure(Body.failingAfter(0, "simulated network failure"))
     ,
     test("a temp directory that does not exist fails with create temporary zip file"):
-      Workspace.use("font-installer") { ws =>
+      inWorkspace { (ws, root) =>
         val http   = InMemoryHttpClient(routes(noManifest, "Hack"))
         val engine = FontInstaller(http, ws / "missing-tmp", noFcCache)
-        engine.install(request(ws / "fonts", Vector(hack)), RecordingSink()).either.map { result =>
+        engine.install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
           assertTrue(
             rendered(result).left
               .exists(_.startsWith("install Nerd Font family Hack: create temporary zip file: ")),
@@ -648,10 +620,10 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("duplicate families collapse into one download"):
-      Workspace.use("font-installer") { ws =>
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         installer(ws, http)
-          .install(request(ws / "fonts", Vector(hack, hack, hack)), RecordingSink())
+          .install(request(root, Vector(hack, hack, hack)), RecordingSink())
           .either
           .map { result =>
             assertTrue(result == Right(()), http.requests.map(_.url).count(_ == downloadUrl("Hack")) == 1)
@@ -659,8 +631,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a missing fc-cache warns and succeeds without running anything"):
-      Workspace.use("font-installer") { ws =>
-        val root   = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val runner = FakeProcessRunner()
         val sink   = RecordingSink()
         val req    = request(root, Vector(hack), refresh = RefreshFontCache.Enabled)
@@ -677,12 +648,8 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a successful fc-cache run is bracketed by Refreshing and Refreshed"):
-      Workspace.use("font-installer") { ws =>
-        val root   = ws / "fonts"
-        val runner = FakeProcessRunner(
-          Vector(Script.succeeding(Vector("fc-cache"))),
-          Map("fc-cache" -> os.Path("/usr/bin/fc-cache")),
-        )
+      inWorkspace { (ws, root) =>
+        val runner = fcCacheAnswering(Script.succeeding(Vector("fc-cache")))
         val sink   = RecordingSink()
         val req    = request(root, Vector(hack), refresh = RefreshFontCache.Enabled)
         installer(ws, InMemoryHttpClient(routes(noManifest, "Hack")), refresher = FcCacheRefresher(runner))
@@ -701,12 +668,8 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a failed family install never refreshes the font cache"):
-      Workspace.use("font-installer") { ws =>
-        val root   = ws / "fonts"
-        val runner = FakeProcessRunner(
-          Vector(Script.succeeding(Vector("fc-cache"))),
-          Map("fc-cache" -> os.Path("/usr/bin/fc-cache")),
-        )
+      inWorkspace { (ws, root) =>
+        val runner = fcCacheAnswering(Script.succeeding(Vector("fc-cache")))
         val sink   = RecordingSink()
         val http   =
           InMemoryHttpClient(Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.status(404)))
@@ -721,12 +684,8 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a non-zero fc-cache exit fails the run with run fc-cache"):
-      Workspace.use("font-installer") { ws =>
-        val root   = ws / "fonts"
-        val runner = FakeProcessRunner(
-          Vector(Script.exiting(Vector("fc-cache"), 1)),
-          Map("fc-cache" -> os.Path("/usr/bin/fc-cache")),
-        )
+      inWorkspace { (ws, root) =>
+        val runner = fcCacheAnswering(Script.exiting(Vector("fc-cache"), 1))
         val req    = request(root, Vector(hack), refresh = RefreshFontCache.Enabled)
         installer(ws, InMemoryHttpClient(routes(noManifest, "Hack")), refresher = FcCacheRefresher(runner))
           .install(req, RecordingSink())
@@ -742,8 +701,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
     test(
       "interrupting the installing thread mid-download cleans up, keeps the old fonts, and does not deadlock",
     ):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *> {
           val http   = InMemoryHttpClient(
             Map(
@@ -766,8 +724,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("the per-family deadline yields TimedOut with the temp zip removed"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(
           Map(
             manifestUrl         -> noManifest,
@@ -788,8 +745,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
       }
     ,
     test("a stalled manifest fetch warns with the timeout and proceeds"):
-      Workspace.use("font-installer") { ws =>
-        val root = ws / "fonts"
+      inWorkspace { (ws, root) =>
         val sink = RecordingSink()
         val http = InMemoryHttpClient(
           Map(

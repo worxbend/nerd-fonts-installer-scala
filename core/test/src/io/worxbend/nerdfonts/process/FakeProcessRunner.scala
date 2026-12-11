@@ -7,9 +7,9 @@ import zio.UIO
 import zio.ZIO
 
 /**
- * A scripted `ProcessRunner` for tests in every module: the first script whose `prefix` matches the start
- * of the command answers, every call is recorded, and `lookPath` answers from a fixed table so a test can
- * make `fc-cache` or `stty` appear installed or missing without touching `PATH`.
+ * A scripted `ProcessRunner` for core tests: the first script whose `prefix` matches the start of the
+ * command answers, every call is recorded, and `lookPath` answers from a fixed table so a test can make
+ * `fc-cache` appear installed or missing without touching `PATH`.
  */
 final class FakeProcessRunner(
     scripts: Vector[FakeProcessRunner.Script] = Vector.empty,

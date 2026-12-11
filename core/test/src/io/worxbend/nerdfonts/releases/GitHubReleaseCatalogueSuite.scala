@@ -13,9 +13,12 @@ import scala.concurrent.duration.DurationInt
 import zio.Chunk
 import zio.json.*
 import zio.json.ast.Json
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -110,10 +113,7 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val http = InMemoryHttpClient(Map(page(1) -> Response.ok("[")))
       catalogue(http, maxPages = 1).releases().either.map { result =>
         assertTrue(
-          result match
-            case Left(ReleaseError.Decode(message)) => message.nonEmpty
-            case _                                  => false
-          ,
+          !result.is(_.left.subtype[ReleaseError.Decode]).message.isEmpty,
           result.left.map(_.render).left.exists(_.startsWith("decode Nerd Fonts releases: ")),
         )
       }

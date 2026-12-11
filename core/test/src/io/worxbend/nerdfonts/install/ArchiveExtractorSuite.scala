@@ -8,8 +8,11 @@ import java.nio.file.StandardOpenOption
 
 import zio.Task
 import zio.ZIO
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -84,10 +87,7 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
           .flatMap { (link, out) =>
             ArchiveExtractor.extract(link, out, SizeLimits.default).either.map { result =>
               assertTrue(
-                result match
-                  case Left(ArchiveError.Open(zip, _)) => zip == link
-                  case _                               => false
-                ,
+                result.is(_.left.subtype[ArchiveError.Open]).zip == link,
                 os.list(out).isEmpty,
               )
             }
@@ -109,11 +109,13 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
           .flatMap { (zip, out, outside) =>
             ArchiveExtractor.extract(zip, out, SizeLimits.default).either.map { result =>
               assertTrue(
-                result match
-                  case Left(ArchiveError.Entry("Hack.ttf", ArchiveEntryError.Create(target, _))) =>
-                    target == out / "Hack.ttf"
-                  case _                                                                         => false
-                ,
+                result.is(_.left.subtype[ArchiveError.Entry]).entry == "Hack.ttf",
+                result
+                  .is(_.left.subtype[ArchiveError.Entry])
+                  .cause
+                  .is(_.subtype[ArchiveEntryError.Create])
+                  .target ==
+                  out / "Hack.ttf",
                 os.read(outside) == "untouched",
               )
             }
@@ -125,10 +127,7 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         val missing = dir / "absent.zip"
         ArchiveExtractor.extract(missing, dir, SizeLimits.default).either.map { result =>
           assertTrue(
-            result match
-              case Left(ArchiveError.Open(zip, _)) => zip == missing
-              case _                               => false
-            ,
+            result.is(_.left.subtype[ArchiveError.Open]).zip == missing,
             result.left.map(_.render).left.exists(_.startsWith(s"open font zip $missing: ")),
           )
         }
@@ -212,10 +211,10 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         extract(dir, FontZips.deflated(hostile -> "font")).map { case (_, _, result) =>
           val rendered = result.left.toOption.map(_.render).getOrElse("")
           assertTrue(
-            result match
-              case Left(ArchiveError.Entry(_, _: ArchiveEntryError.Create)) => true
-              case _                                                        => false
-            ,
+            result
+              .is(_.left.subtype[ArchiveError.Entry])
+              .cause
+              .is(_.subtype[ArchiveEntryError.Create].anything),
             !rendered.contains('\u001b'),
             rendered.contains("create font file"),
             rendered.contains("A?"),
@@ -282,9 +281,15 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
     test("a font whose base name cannot be a file name (a NUL byte) is an entry error"):
       Workspace.use("archive-extractor") { dir =>
         extract(dir, FontZips.deflated("bad/nul\u0000.ttf" -> "font")).map { case (_, _, result) =>
-          assertTrue(result match
-            case Left(ArchiveError.Entry(_, _: ArchiveEntryError.InvalidName)) => true
-            case _                                                             => false)
+          assertTrue(
+            result.is(_.left.subtype[ArchiveError.Entry]).entry == "bad/nul\u0000.ttf",
+            result
+              .is(_.left.subtype[ArchiveError.Entry])
+              .cause
+              .is(_.subtype[ArchiveEntryError.InvalidName])
+              .entry ==
+              "bad/nul\u0000.ttf",
+          )
         }
       }
     ,
@@ -303,10 +308,6 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
               .either
               .map(result => (zip, result)),
           )
-          .map { case (zip, result) =>
-            assertTrue(result match
-              case Left(ArchiveError.Open(path, _)) => path == zip
-              case _                                => false)
-          }
+          .map { case (zip, result) => assertTrue(result.is(_.left.subtype[ArchiveError.Open]).zip == zip) }
       },
   )

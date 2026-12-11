@@ -34,18 +34,28 @@ object HttpClientContractSuite extends ZIOSpecDefault:
       new ByteArrayInputStream(bytes):
         override def close(): Unit = closed.set(true)
 
+  /** A body that records in `opened` whether anything ever opened it, to prove a refusal never reads it. */
+  private def tracked(opened: AtomicBoolean, bytes: Array[Byte]): InMemoryHttpClient.Body =
+    InMemoryHttpClient.Body.Streamed: () =>
+      opened.set(true)
+      ByteArrayInputStream(bytes)
+
   override def spec: Spec[TestEnvironment, Any] = suite("HttpClient contract")(
     test("a non-2xx status is rejected before the body is ever read"):
-      collect(Response.status(404, "missing")).either.map(result =>
-        assertTrue(result == Left(HttpError.Status(404))),
+      val opened = AtomicBoolean(false)
+      collect(Response.Served(404, Map.empty, tracked(opened, "missing".getBytes))).either.map(result =>
+        assertTrue(result == Left(HttpError.Status(404)), !opened.get()),
       )
     ,
     test("a 3xx status is rejected like any other non-success"):
       collect(Response.status(302)).either.map(result => assertTrue(result == Left(HttpError.Status(302))))
     ,
     test("a Content-Length above the limit is rejected before the body is ever read"):
-      val response = Response.okDeclaring(contentLength = 9, bytes = Array.ofDim[Byte](2))
-      collect(response).either.map(result => assertTrue(result == Left(HttpError.TooLarge(limit, Some(9L)))))
+      val opened   = AtomicBoolean(false)
+      val response = Response.Served(200, Map("Content-Length" -> "9"), tracked(opened, Array.ofDim[Byte](2)))
+      collect(response).either.map(result =>
+        assertTrue(result == Left(HttpError.TooLarge(limit, Some(9L))), !opened.get()),
+      )
     ,
     test("a Content-Length equal to the limit is delivered whole"):
       collect(Response.okDeclaring(contentLength = 8, bytes = Array.ofDim[Byte](8))).map(length =>

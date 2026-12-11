@@ -5,8 +5,11 @@ import io.worxbend.nerdfonts.fonts.DestinationPath
 import zio.IO
 import zio.UIO
 import zio.ZIO
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -40,7 +43,7 @@ object PathExpanderSuite extends ZIOSpecDefault:
         assertTrue(result == Right(home / ".local" / "share" / "fonts")),
       )
     ,
-    test("a tilde-slash path is normalised like filepath.Join"):
+    test("a tilde-slash path is normalised: repeated slashes and `..` collapse"):
       expand("~//a/../b").either.map(result => assertTrue(result == Right(home / "b")))
     ,
     test("a tilde followed by a user name is not expanded"):
@@ -80,9 +83,7 @@ object PathExpanderSuite extends ZIOSpecDefault:
     ,
     test("a path the platform rejects is Invalid rather than a thrown exception"):
       expand("fonts\u0000x").either.map(result =>
-        assertTrue(result match
-          case Left(PathError.Invalid(path, _)) => path == "fonts\u0000x"
-          case _                                => false),
+        assertTrue(result.is(_.left.subtype[PathError.Invalid]).path == "fonts\u0000x"),
       )
     ,
     test("an invalid destination renders its control characters as question marks (invariant 18)"):
