@@ -94,5 +94,9 @@ object PathExpanderSuite extends ZIOSpecDefault:
       )
     ,
     test("an invalid destination renders its control characters as question marks (invariant 18)"):
-      assertTrue(PathError.Invalid("a\u001bb", "c\u001bd").render == "invalid destination a?b: c?d"),
+      assertTrue(PathError.Invalid("a\u001bb", "c\u001bd").render == "invalid destination a?b: c?d")
+    ,
+    test("a working-directory cause renders its control characters as question marks (invariant 18)"):
+      val error = PathError.NoWorkingDirectory(EnvironmentError.NoWorkingDirectory("gone\u001b[2J"))
+      assertTrue(error.render == "locate current directory: gone?[2J"),
   )

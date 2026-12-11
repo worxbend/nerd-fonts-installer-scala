@@ -59,13 +59,17 @@ enum PathError:
   case Invalid(path: String, cause: String)
 
   /**
-   * The failure, without a prefix: the CLI adds `install fonts: `. Only `Invalid`, which echoes the raw
-   * destination, is `TerminalSafe`-sanitised; the other cases carry no user input.
+   * The failure, without a prefix: the CLI adds `install fonts: `. The whole message is
+   * `TerminalSafe`-sanitised: `Invalid` echoes the raw destination and `NoWorkingDirectory` a platform message.
+   * `PathError` is public and a library caller may print `render` directly, so this holds as well as on `Cli`'s
+   * final line (ARCHITECTURE invariant 18, defence in depth).
    */
-  def render: String = this match
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case NoHome                    => "$HOME is not defined"
     case NoWorkingDirectory(cause) => cause.renderAsStep
-    case Invalid(path, cause)      => TerminalSafe.sanitize(s"invalid destination $path: $cause")
+    case Invalid(path, cause)      => s"invalid destination $path: $cause"
 
 object PathError:
   /** Builds a path, mapping a platform rejection to `PathError.Invalid` carrying the raw text. */

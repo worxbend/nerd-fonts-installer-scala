@@ -18,10 +18,13 @@ enum InstallError:
   case Family(name: FamilyName, cause: FamilyInstallError)
   case FontCache(root: os.Path, cause: FontCacheError)
 
-  // A family name may carry control characters, and the root and causes can repeat it. `InstallError` is
-  // public and a library caller may print `render` directly, so the whole message is sanitised here as well
-  // as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
-  /** The message text without the `install fonts: ` prefix, which the CLI adds. */
+  /**
+   * The message text without the `install fonts: ` prefix, which the CLI adds.
+   *
+   * A family name may carry control characters, and the root and causes can repeat it. `InstallError` is
+   * public and a library caller may print `render` directly, so the whole message is sanitised here as well
+   * as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+   */
   def render: String = TerminalSafe.sanitize(message)
 
   private def message: String = this match

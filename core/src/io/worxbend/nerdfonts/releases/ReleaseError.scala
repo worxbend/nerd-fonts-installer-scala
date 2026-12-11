@@ -15,9 +15,15 @@ enum ReleaseError:
   case Http(cause: HttpError)
   case Decode(message: String)
 
-  /** The user-facing wording, prefixes included. */
-  def render: String = this match
-    case NoReleases      => "no Nerd Fonts releases found"
-    case NotFound(tag)   => s"nerd fonts release ${Quoting.quote(tag.value)} was not found"
-    case Http(cause)     => s"list Nerd Fonts releases: ${cause.render}"
-    case Decode(message) => s"decode Nerd Fonts releases: ${TerminalSafe.sanitize(message)}"
+  /**
+   * The user-facing wording, prefixes included. The whole message is `TerminalSafe`-sanitised: a decoder
+   * message can quote API text, and `ReleaseError` is public, so a library caller may print `render` directly
+   * (ARCHITECTURE invariant 18, defence in depth).
+   */
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
+    case NoReleases     => "no Nerd Fonts releases found"
+    case NotFound(tag)  => s"nerd fonts release ${Quoting.quote(tag.value)} was not found"
+    case Http(cause)    => s"list Nerd Fonts releases: ${cause.render}"
+    case Decode(detail) => s"decode Nerd Fonts releases: $detail"
