@@ -1,19 +1,18 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.Permissions.readOnly
+import io.worxbend.nerdfonts.Permissions.skipAsRoot
 import io.worxbend.nerdfonts.Workspace
 
 import java.io.IOException
 
-import zio.Task
 import zio.ZIO
 import zio.test.SmartAssertionOps
 import zio.test.Spec
-import zio.test.TestAspect
 import zio.test.TestEnvironment
 import zio.test.TestLensAnyOps
 import zio.test.TestLensEitherOps
-import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -22,14 +21,6 @@ object DirectorySwapSuite extends ZIOSpecDefault:
     val staging = dir / ".Hack-staging"
     os.write(staging / "new.ttf", font, createFolders = true)
     staging
-
-  // Root ignores directory write bits, so the read-only-parent tests below cannot fail a rename as root.
-  private val skipAsRoot: TestAspect[Nothing, Any, Nothing, Any] = TestAspect.ifProp("user.name")(_ != "root")
-
-  /** Runs `test` with `dir` read-only (0555), restoring 0755 afterwards so `Workspace` can remove it. */
-  private def readOnly(dir: os.Path)(test: Task[TestResult]): Task[TestResult] = ZIO.acquireReleaseWith(
-    ZIO.attemptBlockingIO(os.perms.set(dir, "r-xr-xr-x")),
-  )(_ => ZIO.attemptBlockingIO(os.perms.set(dir, "rwxr-xr-x")).orDie)(_ => test)
 
   override def spec: Spec[TestEnvironment, Any] = suite("DirectorySwap")(
     test("moves the staging directory into place when no target exists"):

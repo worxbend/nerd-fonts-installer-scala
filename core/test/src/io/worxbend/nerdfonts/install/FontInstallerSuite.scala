@@ -1,6 +1,8 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
+import io.worxbend.nerdfonts.Permissions.readOnly
+import io.worxbend.nerdfonts.Permissions.skipAsRoot
 import io.worxbend.nerdfonts.TestValues.digest
 import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.Workspace
@@ -297,15 +299,16 @@ object FontInstallerSuite extends ZIOSpecDefault:
           _       <- ZIO.succeed(release.countDown())
           outcome <- fiber.join.either.timeout(zio.Duration.fromScala(5.seconds))
         yield
-          val perFamily = families.forall { name =>
-            val startedAt   = sink.events.indexOf(started(name))
-            val installedAt = sink.events.indexOf(InstallEvent.Installed(name, root / name.value))
-            val font        = os.read(root / name.value / s"${name.value}.ttf")
-            font == "font" && startedAt >= 0 && installedAt > startedAt
-          }
+          val perFamily = names.map { name =>
+            val startedAt   = sink.events.indexOf(started(family(name)))
+            val installedAt = sink.events.indexOf(InstallEvent.Installed(family(name), root / name))
+            val fontFile    = root / name / s"$name.ttf"
+            val font        = Option.when(os.exists(fontFile))(os.read(fontFile))
+            name -> (startedAt >= 0, installedAt > startedAt, font)
+          }.toMap
           assertTrue(
             outcome == Some(Right(())),
-            perFamily,
+            perFamily == names.map(_ -> (true, true, Some("font"))).toMap,
             sink.events.size == 1 + 2 * names.size,
             sink.events.distinct.size == sink.events.size,
           )
@@ -391,6 +394,25 @@ object FontInstallerSuite extends ZIOSpecDefault:
           }
       }
     ,
+    test("a root where the staging directory cannot be created fails with Staging and removes the temp zip")(
+      inWorkspace { (ws, root) =>
+        ZIO.attemptBlockingIO(os.makeDir.all(root)) *>
+          readOnly(root) {
+            val http = InMemoryHttpClient(routes(noManifest, "Hack"))
+            installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+              assertTrue(
+                result
+                  .is(_.left.subtype[InstallError.Family])
+                  .cause
+                  .is(_.subtype[FamilyInstallError.Staging])
+                  .root == root,
+                tempZips(ws).isEmpty,
+                os.list(root).isEmpty,
+              )
+            }
+          }
+      },
+    ) @@ skipAsRoot,
     test("keeps the existing family directory when extraction fails"):
       inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *> {

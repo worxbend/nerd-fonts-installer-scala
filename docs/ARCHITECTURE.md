@@ -47,7 +47,9 @@ tests do not depend on `core.test`; `cli` drives the engine through `AppDependen
 `cli.Fakes`.
 Root-package helpers (`private[nerdfonts]`, `core.test`): `TestValues` (family/tag/digest from a literal; a bad
 literal throws), `Workspace.use` (a temp directory per test, removed afterwards, result forced through
-`EagerAssertion.eagerly`) and `AwaitCondition.awaitCondition` (polls every 10 ms, fails after 5 s).
+`EagerAssertion.eagerly`), `AwaitCondition.awaitCondition` (polls every 10 ms, fails after 5 s) and
+`Permissions` (`readOnly(dir)` sets 0555 for one test and restores 0755; `skipAsRoot` skips a test that relies on
+directory write bits).
 
 ### The install engine — `io.worxbend.nerdfonts.install`
 
