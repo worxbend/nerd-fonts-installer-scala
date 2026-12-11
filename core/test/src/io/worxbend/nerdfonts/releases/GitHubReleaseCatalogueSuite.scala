@@ -202,6 +202,45 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         assertTrue(result == Right(Vector(Release("v1", tag("v1"), Vector("B")))))
       }
     ,
+    test("the decoder's null fields take their defaults and each malformed shape names its fault"):
+      val oneRelease = (name: String) => Right(ReleasePage(1, Vector(Release(name, tag("v1"), Vector("A")))))
+      val rows       = Vector(
+        (
+          "null name falls back to the tag",
+          """[{"name":null,"tag_name":"v1","assets":[{"name":"A.zip"}]}]""",
+          oneRelease("v1"),
+        ),
+        (
+          "null draft means not a draft",
+          """[{"draft":null,"tag_name":"v1","assets":[{"name":"A.zip"}]}]""",
+          oneRelease("v1"),
+        ),
+        (
+          "null assets drop the release",
+          """[{"tag_name":"v1","assets":null}]""",
+          Right(ReleasePage(1, Vector.empty)),
+        ),
+        ("a non-object entry", "[1]", Left(ReleaseError.Decode("release entry is not an object"))),
+        (
+          "assets not an array",
+          """[{"assets":{}}]""",
+          Left(ReleaseError.Decode("field assets: expected an array")),
+        ),
+        (
+          "a non-object asset",
+          """[{"assets":[1]}]""",
+          Left(ReleaseError.Decode("asset entry is not an object")),
+        ),
+        (
+          "draft not a boolean",
+          """[{"draft":"no"}]""",
+          Left(ReleaseError.Decode("field draft: expected a boolean")),
+        ),
+      )
+      val decoded    = rows.map((label, body, _) => label -> ReleasePageDecoder.decode(body))
+      val expected   = rows.map((label, _, outcome) => label -> outcome)
+      assertTrue(decoded == expected)
+    ,
     test("families are the sorted unique zip stems, case-insensitively on the extension"):
       val assets =
         Vector("JetBrainsMono.zip", "README.md", "Hack.ZIP", "JetBrainsMono.zip", "SymbolsOnly.tar.xz")

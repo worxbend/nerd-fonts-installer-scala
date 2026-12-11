@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.releases
 
 import io.worxbend.nerdfonts.Quoting
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.HttpError
 
@@ -19,4 +20,4 @@ enum ReleaseError:
     case NoReleases      => "no Nerd Fonts releases found"
     case NotFound(tag)   => s"nerd fonts release ${Quoting.quote(tag.value)} was not found"
     case Http(cause)     => s"list Nerd Fonts releases: ${cause.render}"
-    case Decode(message) => s"decode Nerd Fonts releases: $message"
+    case Decode(message) => s"decode Nerd Fonts releases: ${TerminalSafe.sanitize(message)}"

@@ -114,7 +114,7 @@ private[releases] object ReleasePageDecoder:
   private def parse(body: String): Either[ReleaseError, Json] = body
     .fromJson[Json]
     .left
-    .map(message => malformed(Some(message).filter(_.nonEmpty).getOrElse("invalid JSON")))
+    .map(message => malformed(if message.isEmpty then "invalid JSON" else message))
 
   private def decodeRelease(item: Json): Either[ReleaseError, Option[Release]] =
     for
