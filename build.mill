@@ -20,6 +20,8 @@ object Versions:
   val graalvmTag = "graal-25.4.4.1.1"
   val zio        = "2.1.26"
   val zioConfig  = "4.1.0"
+  // Pinned to the version zio-config-yaml resolves; declared because `HardenedYaml` uses its API directly.
+  val snakeyamlEngine = "3.1.1"
   val zioHttp    = "3.11.6"
   val zioJson    = "1.1.0"
   val osLib      = "0.11.8"
@@ -41,6 +43,7 @@ object Deps:
   val zioConfigYaml     = mvn"dev.zio::zio-config-yaml:${Versions.zioConfig}"
   val zioConfigTypesafe = mvn"dev.zio::zio-config-typesafe:${Versions.zioConfig}"
   val zioConfigMagnolia = mvn"dev.zio::zio-config-magnolia:${Versions.zioConfig}"
+  val snakeyamlEngine   = mvn"org.snakeyaml:snakeyaml-engine:${Versions.snakeyamlEngine}"
   val osLib             = mvn"com.lihaoyi::os-lib:${Versions.osLib}"
   val fansi             = mvn"com.lihaoyi::fansi:${Versions.fansi}"
   val zioTest         = mvn"dev.zio::zio-test:${Versions.zio}".exclude(staleScalaLibrary)
@@ -95,7 +98,13 @@ object core extends NerdFontsModule:
 /** Config file decoding (YAML / HOCON / JSON) and discovery. */
 object config extends NerdFontsModule:
   def moduleDeps = Seq(core)
-  def mvnDeps    = Seq(Deps.zioConfig, Deps.zioConfigYaml, Deps.zioConfigTypesafe, Deps.zioConfigMagnolia)
+  def mvnDeps    = Seq(
+    Deps.zioConfig,
+    Deps.zioConfigYaml,
+    Deps.zioConfigTypesafe,
+    Deps.zioConfigMagnolia,
+    Deps.snakeyamlEngine,
+  )
   object test extends NerdFontsTests
 
 /** Argument parsing, exit codes and application wiring. */

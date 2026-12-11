@@ -11,7 +11,6 @@ import zio.ConfigProvider
 import zio.IO
 import zio.ZIO
 import zio.config.typesafe.TypesafeConfigProvider
-import zio.config.yaml.YamlConfigProvider
 
 /**
  * Turns a config file path into a validated `InstallConfig`: pick the format by extension, read the bytes,
@@ -49,10 +48,10 @@ object ConfigLoader:
       case error                  => ConfigError.Unreadable(path, Diagnostics.describe(error))
 
   // A malformed file fails one of two ways: the provider throws while parsing (YAML -> snakeyaml's
-  // `ParserException`, HOCON/JSON -> Typesafe `ConfigException.Parse`, deep nesting -> `NestedTooDeeply`,
-  // expansion -> `ExpandsTooLarge`), before `load` runs, so provider construction is wrapped in
-  // `ZIO.attempt`; or a value will not fit the schema, which `load` reports as a `Config.Error`. Both collapse
-  // to a single `Parse` line.
+  // `ParserException` or `HardenedYaml`'s environment rejection, HOCON/JSON -> Typesafe
+  // `ConfigException.Parse`, deep nesting -> `NestedTooDeeply`, expansion -> `ExpandsTooLarge`), before `load`
+  // runs, so provider construction is wrapped in `ZIO.attempt`; or a value will not fit the schema, which
+  // `load` reports as a `Config.Error`. Both collapse to a single `Parse` line.
   private def decode(path: os.Path, format: ConfigFormat, text: String): IO[ConfigError, ConfigDocument] =
     provider(format, text)
       .mapError(throwable => ConfigError.Parse(path, firstLine(throwable.getMessage)))
@@ -62,7 +61,7 @@ object ConfigLoader:
   private def provider(format: ConfigFormat, text: String): IO[Throwable, ConfigProvider] = ZIO.attempt(
     boundedByResources(
       format match
-        case ConfigFormat.Yaml                      => YamlConfigProvider.fromYamlString(text)
+        case ConfigFormat.Yaml                      => HardenedYaml.provider(text)
         case ConfigFormat.Json | ConfigFormat.Hocon =>
           TypesafeConfigProvider.fromTypesafeConfig(HardenedHocon.parse(text)),
     ),

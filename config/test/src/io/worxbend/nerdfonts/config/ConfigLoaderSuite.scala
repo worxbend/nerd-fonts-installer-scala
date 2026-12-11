@@ -251,6 +251,17 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     test("a HOCON environment substitution is rejected as a Parse error, not resolved"):
       parseFailure("fonts.conf", "release = ${HOME}\nfamilies = [Hack]\n")
     ,
+    test("a YAML environment substitution is rejected as a Parse error, not resolved"):
+      environmentRejected("release: ${HOME}\nfamilies: [Hack]\n")
+    ,
+    test("a YAML environment substitution in a list item is rejected as a Parse error, not resolved"):
+      environmentRejected("families:\n  - ${USER}\n")
+    ,
+    test("a YAML anchor and alias in the same file still resolve"):
+      loaded("fonts.yaml", "base: &base Hack\nfamilies: [*base]\n").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
     test("a deeply nested YAML file is a Parse error, not a fatal stack overflow"):
       tooDeep("fonts.yaml")
     ,
@@ -313,6 +324,13 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
       !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
       result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: ")),
     )
+
+  // The message is the rejection itself, so no environment value can leak into the diagnostic.
+  private def environmentRejected(text: String): UIO[TestResult] = loadedIn("fonts.yaml", _ => text):
+    (dir, result) =>
+      assertTrue(
+        result == Left(ConfigError.Parse(dir / "fonts.yaml", "environment substitution is not supported")),
+      )
 
   // Deep enough to overflow the parser's recursion on a default JVM stack, small enough to stay fast.
   private val NestingDepth = 200000

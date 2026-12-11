@@ -17,7 +17,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- HOCON and JSON config files can no longer use `include` or substitute system environment variables.
+- HOCON and JSON config files can no longer use `include` or substitute system environment variables, and
+  YAML config files can no longer substitute them either: a `${NAME}` plain scalar is now a parse error, as
+  SPEC §4 already said.
 - An installed family directory is created with mode 0755 before umask (it was owner-only 0700 in 1.0.1),
   so installed fonts are readable by other users.
 - Config discovery skips a candidate whose parent is a regular file instead of failing the run.

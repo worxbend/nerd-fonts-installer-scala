@@ -167,7 +167,8 @@ one-element list); see decision 11 in `ARCHITECTURE.md`. The safety net is elsew
 passes `FamilyName.parse`. An unknown or missing file extension is fatal (`UnsupportedFormat`), never a silent
 format guess. Only a bare `~` or a leading `~/` in `destination` is expanded. A discovered config that exists but cannot be read,
 parsed or validated is an error, never silently skipped in favour of the next candidate. HOCON/JSON includes
-and environment-variable substitution are not supported, so a config file found in an untrusted working
+and environment-variable substitution (HOCON/JSON and YAML alike: a YAML `${NAME}` plain scalar is a parse
+error) are not supported, so a config file found in an untrusted working
 directory cannot fetch another file or URL or read the environment. Nesting depth (YAML, JSON and HOCON) is
 bounded by the stack, and an overflow is a parse error rather than a crash. Likewise, a file whose substitutions
 or aliases expand past available memory is a parse error (`configuration expands too large`), not a crash.
