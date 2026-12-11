@@ -24,7 +24,8 @@ import zio.http.netty.client.NettyClientDriver
  * The production `HttpClient`, backed by zio-http/Netty.
  *
  * Two things this adapter insists on that the library does not give for free:
- *   - TLS validation. `Client.default` accepts expired and self-signed certificates in zio-http 3.11.5, so
+ *   - TLS validation. `Client.default` accepts expired and self-signed certificates in zio-http 3.11.x
+ *     (re-checked on the pinned 3.11.6; the TLS behaviour tests in `ZioHttpClientSuite` are the guard), so
  *     [[ZioHttpClient.hardenedClient]] builds a `Client` explicitly from the JDK's own trust store instead.
  *   - Redirects that never leak credentials cross-host, and never silently downgrade the transport. zio-http
  *     has redirects off by default (every GitHub release download redirects at least once), and its built-in

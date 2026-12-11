@@ -37,7 +37,11 @@ final case class HttpResponse(body: ZStream[Any, HttpError, Byte])
 
 object HttpClient:
   extension (client: HttpClient)
-    /** A GET whose whole body is collected into memory, within the cap. */
+    /**
+     * A GET whose whole body is collected into memory, within the cap. It opens its own `Scope`, so do not
+     * wrap it in `timeoutFail`; read through [[readString]] or [[HttpClient.get]] inside your own
+     * `ZIO.scoped` instead.
+     */
     def getBytes(
         request: HttpRequest,
         limit: ByteLimit,
@@ -45,7 +49,11 @@ object HttpClient:
     ): IO[HttpError, Chunk[Byte]] =
       ZIO.scoped(client.get(request, limit, overflow).flatMap(_.body.runCollect))
 
-    /** A GET whose whole body is small text (an API page, a checksum manifest), decoded as UTF-8. */
+    /**
+     * A GET whose whole body is small text (an API page, a checksum manifest), decoded as UTF-8. It opens
+     * its own `Scope`, so do not wrap it in `timeoutFail`; use [[readString]] inside your own `ZIO.scoped`
+     * instead.
+     */
     def getString(
         request: HttpRequest,
         limit: ByteLimit,
@@ -55,9 +63,12 @@ object HttpClient:
     /**
      * [[getString]] without its own `ZIO.scoped`: the response `Scope` is the caller's. A caller that puts a
      * deadline (`timeoutFail`) on the read opens the `Scope` outside that deadline, so the connection is never
-     * closed on the raced child fiber (see the ARCHITECTURE decision log on `timeoutFail`).
+     * closed on the raced child fiber (see the ARCHITECTURE decision log on `timeoutFail`):
+     * {{{
+     * ZIO.scoped(client.readString(request, limit).timeoutFail(error)(deadline))
+     * }}}
      */
-    private[nerdfonts] def readString(
+    def readString(
         request: HttpRequest,
         limit: ByteLimit,
         overflow: Overflow = Overflow.Reject,

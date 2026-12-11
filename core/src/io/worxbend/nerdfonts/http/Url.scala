@@ -1,10 +1,10 @@
 package io.worxbend.nerdfonts.http
 
 /**
- * A URL as text. Deliberately unvalidated: every URL in this application is assembled from a constant base
- * and percent-escaped segments, so a malformed one is a defect that the adapter reports as
- * `HttpError.Transport` rather than a case callers need to handle. The type exists to stop arbitrary strings
- * from being passed where a URL is expected.
+ * A URL as text. Deliberately unvalidated: every URL in this application is assembled from a base (the GitHub
+ * release page or API, or the test-only `NERD_FONTS_INSTALLER_BASE_URL` override) plus percent-escaped
+ * segments, so a malformed one is reported by the adapter as `HttpError.Transport` rather than being a case
+ * callers handle. The type exists to stop arbitrary strings from being passed where a URL is expected.
  */
 opaque type Url = String
 
