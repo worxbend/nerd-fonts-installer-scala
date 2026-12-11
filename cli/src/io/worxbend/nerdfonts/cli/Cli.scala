@@ -89,11 +89,8 @@ object Cli:
         err.print(usageText)
         ExitCode.usage
 
-  // Downloads honour `$TMPDIR`, falling back to `/tmp` on Unix when it is unset; the JDK's `java.io.tmpdir`
-  // is the same `/tmp` on Linux, so it is consulted next and the hard-coded `/tmp` is only a
-  // last resort for a JVM that somehow has neither. Both are read through the `Environment` port (invariant
-  // 7): nothing below the composition root reads `sys.env`/`sys.props`, and this is the composition root
-  // itself. A relative value is resolved against the port's working directory, falling back to the JVM's own
+  // Downloads honour a non-empty `$TMPDIR`, then the JDK's `java.io.tmpdir`, then `/tmp` as a last resort,
+  // all read through the `Environment` port (invariant 7), since this is the composition root. A relative value is resolved against the port's working directory, falling back to the JVM's own
   // resolution if that cannot be read. The path is normalised before `os.Path` sees it: os-lib counts `..`
   // segments before normalising and throws on one that climbs past the root (`TMPDIR=/tmp/../..`), whereas
   // lexical normalisation clamps it to `/` -- so the lookup has no failure mode of its own.

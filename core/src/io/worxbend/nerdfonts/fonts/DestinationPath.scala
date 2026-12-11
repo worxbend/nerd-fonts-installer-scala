@@ -10,7 +10,10 @@ package io.worxbend.nerdfonts.fonts
 opaque type DestinationPath = String
 
 object DestinationPath:
-  /** The default install root, shared by config decoding and install request construction. */
+  /**
+   * The install root used when a config file omits `destination` (or gives an empty one); applied by
+   * `ConfigDocument.validated` and expanded later by `PathExpander`.
+   */
   val default: DestinationPath = "~/.local/share/fonts/NerdFonts"
 
   /** Trims the input and rejects a blank result. */

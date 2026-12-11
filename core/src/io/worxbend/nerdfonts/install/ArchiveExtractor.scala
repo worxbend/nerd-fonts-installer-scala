@@ -45,6 +45,19 @@ object ArchiveExtractor:
    * family deadline) is honoured between entries; a single entry's inflate, write and fsync run to completion,
    * because `attemptBlockingIO` never interrupts its thread. The per-entry writer turns its own I/O failures
    * into typed errors; any other exception that escapes, such as a failure to close the archive, is a defect.
+   *
+   * Entries are flattened to their base name, so a later entry with the same base name overwrites an earlier
+   * one (last wins). A symlink at a target path is refused rather than followed.
+   *
+   * @param zip
+   *   the archive to read; opened without following a symlink
+   * @param into
+   *   an existing, caller-owned directory; a missing one fails the first font write as
+   *   `ArchiveError.Entry(_, ArchiveEntryError.Create(...))`
+   * @param limits
+   *   the per-entry and whole-archive byte caps
+   * @return
+   *   the number of font files written, always at least 1; `ArchiveError.NoFontFiles` when no entry matches
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
     extractFrom(blockingStep(open(zip)), zip, into, limits)
@@ -251,7 +264,9 @@ opaque type ExtractedCount = Int
 object ExtractedCount:
   private[install] def apply(value: Int): ExtractedCount = value
 
-  extension (count: ExtractedCount) def value: Int = count
+  extension (count: ExtractedCount)
+    /** The number of font files written. */
+    def value: Int = count
 
 /**
  * Why an archive could not be extracted. Every case except `Entry` carries the archive path even though the caller's

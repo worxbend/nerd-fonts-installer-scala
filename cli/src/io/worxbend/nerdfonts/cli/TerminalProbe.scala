@@ -8,4 +8,5 @@ package io.worxbend.nerdfonts.cli
  * JDK call answers the same question without a subprocess and without native code.
  */
 object TerminalProbe:
+  /** Whether stdin and stdout are both terminals. Reads JVM console state, so suspend it in an effect. */
   def isTerminal(): Boolean = Option(System.console()).exists(_.isTerminal)

@@ -94,8 +94,10 @@ This policy must not be weakened (AGENTS.md).
 ### Installs are staged, then renamed
 
 `core/src/io/worxbend/nerdfonts/install/DirectorySwap.scala`. A family is extracted into
-`<root>/.<Family>-<random>` (created with `Files.createTempDirectory` semantics, on the same filesystem as
-the target so the rename is `rename(2)`). The swap removes a stale `<Family>.old`, renames the existing
+`<root>/.<Family>-<random>` (created through `os.temp.dir` with an unpredictable name and mode 0755 before umask, not
+`createTempDirectory`'s owner-only default, because the rename makes it the installed family directory; see the
+[ARCHITECTURE decision log](ARCHITECTURE.md#decision-log) entry on the 0755 staging directory). It sits on the
+same filesystem as the target so the rename is `rename(2)`. The swap removes a stale `<Family>.old`, renames the existing
 `<Family>` to `.old`, renames the staging directory into place, then best-effort deletes `.old`. The second
 rename is the commit point: before it, a failure restores the previous fonts; after it, a cleanup failure is
 never reported. An existing `<root>/<Family>` is therefore untouched by a failed download, a checksum

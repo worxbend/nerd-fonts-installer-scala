@@ -25,6 +25,7 @@ enum AppFailure:
   case Install(cause: InstallError)
   case Interrupted(phase: InterruptPhase)
 
+  /** One stderr line. Not sanitised as a whole: `Cli` sanitises the final line. */
   def render: String = this match
     case Config(cause, path)                       => s"load config $path: ${AppFailure.renderAsTyped(cause, path)}"
     case DiscoveredConfig(cause)                   => AppFailure.renderDiscovered(cause)

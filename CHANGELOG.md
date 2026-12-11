@@ -7,13 +7,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `HttpClient.readString`, the unscoped form of `getString`, is now public: the caller owns the response
+  `Scope`, so a deadline can wrap the read without closing the connection on a raced fiber.
+- `ConfigLocations.resolveExplicit`, which resolves a raw `--config` / `$NERD_FONTS_INSTALLER_CONFIG` path.
+- `ReleaseSelection.fromListing`, which picks a release from an already-fetched listing.
+- `HttpError.timedOut`, the shared constructor for a deadline-expiry transport error.
+
 ### Changed
 
+- HOCON and JSON config files can no longer use `include` or substitute system environment variables.
+- An installed family directory is created with mode 0755 before umask (it was owner-only 0700 in 1.0.1),
+  so installed fonts are readable by other users.
+- Config discovery skips a candidate whose parent is a regular file instead of failing the run.
 - **Source-incompatible for library callers:** `Environment.homeDirectory` is now
   `IO[PathError, Option[os.Path]]` (it was `UIO[Option[os.Path]]` in 1.0.1). The change is binary-compatible.
   A non-empty `$HOME` that is not a valid absolute path, such as a whitespace-only one, now fails with
   `PathError.Invalid` instead of reading as no home directory. A caller that wants the old type and
   behaviour can use `env.homeDirectory.orElseSucceed(None)`.
+
+### Deprecated
+
+- The root-package `discard` extension. Bind the value to `_` instead (`val _ = ...`).
+
+### Security
+
+- `Cookie` and `Proxy-Authorization` are now stripped together with `Authorization` on a cross-origin
+  redirect.
+- Control characters in error and status lines are replaced with `?` before they reach the terminal.
+- Deeply nested or expanding config files and release JSON are bounded and fail as parse or decode errors
+  instead of exhausting the stack or heap.
+
+### Fixed
+
+- `--config /` and a `$TMPDIR` containing `..` no longer crash with a defect.
+- An interrupt (SIGINT) is reported as interrupted, with exit 1, in every phase, including dependency
+  construction and while a sibling fails with a defect.
 
 ## [1.0.1] - 2026-10-13
 

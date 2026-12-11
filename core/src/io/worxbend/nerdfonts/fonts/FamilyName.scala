@@ -31,6 +31,7 @@ object FamilyName:
     raw.startsWith("/") ||
     PosixPath.baseName(raw) != raw
 
+  /** Plain UTF-16 text order (`String.compareTo`). */
   given Ordering[FamilyName] = Ordering.String
 
   extension (name: FamilyName)

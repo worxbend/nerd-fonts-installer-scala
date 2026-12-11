@@ -39,8 +39,10 @@ enum ConfigError:
     case NoWorkingDirectory(_)      => None
 
   /**
-   * The failure, without a prefix: the CLI adds `load discovered config <path>: ` for a discovered file. The
-   * whole line is `TerminalSafe`-sanitised: a path, an I/O cause or a `Parse` message can carry file bytes.
+   * The failure with its own step prefix (`open <path>: `, `read <path>: `, `parse <path>: `,
+   * `locate current directory: `, or `<path>: ` for an unsupported extension; none for `Invalid`) but without
+   * the CLI's outer `load config <path>: ` or `load discovered config <path>: ` prefix. The whole line is `TerminalSafe`-sanitised: a path, an I/O cause
+   * or a `Parse` message can carry file bytes.
    */
   def render: String = TerminalSafe.sanitize(message)
 

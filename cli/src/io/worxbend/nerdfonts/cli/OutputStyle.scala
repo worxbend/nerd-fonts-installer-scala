@@ -20,6 +20,10 @@ object OutputStyle:
   private val cliColour    = "CLICOLOR_FORCE"
   private val forceColour  = "FORCE_COLOR"
 
+  /**
+   * Decides the colour mode once per process; `consoleAttached` is `TerminalProbe.isTerminal()`, true when
+   * stdin and stdout are both terminals.
+   */
   def detect(env: Environment, consoleAttached: Boolean): UIO[ColourMode] =
     for
       noColourSet <- env.variable(noColour).map(_.isDefined)
