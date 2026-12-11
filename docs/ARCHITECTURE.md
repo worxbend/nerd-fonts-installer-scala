@@ -469,7 +469,7 @@ one concern per function; scaladoc on public types explains why, not what.
   name with another regular file between verify and extract therefore cannot change the bytes that are
   installed; `NOFOLLOW_LINKS` on a later path open would not catch that replacement.
 - **`JdkProcessRunner.lookPath` never resolves a relative or empty `PATH` entry.** A leading/trailing `:` or a
-  `.` on `PATH` would otherwise let a binary in the working directory shadow the real `fc-cache` or `stty`.
+  `.` on `PATH` would otherwise let a binary in the working directory shadow the real `fc-cache`.
   `builder` passes the resolved absolute path as `command(0)` so `ProcessBuilder`'s own PATH search — which does
   not have this guard — never gets a bare name to resolve on its own.
 - **`release.yml`'s `changes` job gates the native-image matrix and the publish job on the diff, for branch

@@ -429,7 +429,7 @@ never a public issue.
 - **Extraction trusts nothing in the archive**: only `.ttf`/`.otf`/`.ttc` entries, flattened to their base
   name (no zip-slip, no symlinks, no directories), declared size checked before inflating.
 - **Installs are staged, then renamed** — see [Install layout](#install-layout).
-- **No shell, ever.** `fc-cache` and `stty` run from an argv vector through `ProcessBuilder`, never `sh -c`.
+- **No shell, ever.** `fc-cache` runs from an argv vector through `ProcessBuilder`, never `sh -c`.
 - HTTPS-only production URLs, TLS certificates validated against the JDK trust store (zio-http's
   `ClientSSLConfig.FromJavaxNetSsl()`), and every network deadline owned by the caller through ZIO's
   `.timeoutFail` — a 30 s deadline on each GitHub API page fetch and a 10-minute deadline per family
@@ -503,7 +503,7 @@ these exact figures, on yours.
 
 | Concern | Choice | Why |
 | --- | --- | --- |
-| Language | Scala 3.10.0, direct-style (braceless syntax, explicit return types on public members) | `Either` + sealed error ADTs keep recoverable failures explicit and local; opaque types (`FamilyName`, `ReleaseTag`, `ByteLimit`, `Sha256Digest`, …) make an unvalidated `String` a compile error at every trust boundary |
+| Language | Scala 3.10.0, ZIO-native (braceless syntax, explicit return types on public members) | A typed ZIO error channel with sealed error ADTs keeps recoverable failures explicit and local; opaque types (`FamilyName`, `ReleaseTag`, `ByteLimit`, `Sha256Digest`, …) make an unvalidated `String` a compile error at every trust boundary |
 | Effects & concurrency | [ZIO](https://zio.dev) 2.1.26 — `ZIO`/`IO` effects, `Scope` for resource safety, `ZIO.foreachPar`/`.withParallelism` for the four-way fan-out, `.timeoutFail` for deadlines | Structured concurrency and typed errors in one effect type: the fan-out cancels its in-flight siblings on the first failure, and `Scope`/`.ensuring` guarantee every temp file and staging dir is cleaned up, even on `Ctrl-C` |
 | HTTP | [zio-http](https://zio.dev/zio-http) 3.11.6 client behind a streaming port | TLS-validated (`ClientSSLConfig.FromJavaxNetSsl()`) and byte-capped by the port itself, so the in-memory test fake exercises the same cap logic as production; bodies are streamed, never materialised |
 | CLI parsing | a hand-rolled, reflection-free parser on `ZIOAppDefault` | No Java reflection to configure for native-image, and it fails loudly on unknown or single-dash long flags (exit `2`). `zio-cli` was evaluated and rejected: it silently ignores unknown and single-dash flags and still exits `0`, so a mistyped `-dry-run` would perform a **real install** |

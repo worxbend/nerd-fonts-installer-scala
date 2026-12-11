@@ -25,7 +25,7 @@ optionally runs `fc-cache`.
 | GitHub releases API response | Untrusted | Parsed strictly; asset stems are display data until validated. |
 | `SHA-256.txt` manifest | Untrusted | Parsed leniently, used only to verify archives. |
 | Font zip archives | Untrusted | Every entry name and size is treated as hostile. |
-| `$TMPDIR`, `$PATH` | Trusted | They decide where downloads are staged and which `fc-cache` / `stty` runs, as they do for any command-line tool. |
+| `$TMPDIR`, `$PATH` | Trusted | They decide where downloads are staged and which `fc-cache` runs, as they do for any command-line tool. |
 
 The attacker considered is a network position between the user and GitHub, or a hostile or corrupted
 release asset, whose goal is to write outside the destination, exhaust disk or memory, or leave the
@@ -59,10 +59,12 @@ implementation, including the test fake, so the production cap logic is what the
 | `manifest` | 1 MiB | `SHA-256.txt` (truncated, not rejected) |
 | `apiPage` | 8 MiB | one page of the GitHub releases API (`GitHubReleaseCatalogue.defaultPageLimit`) |
 
-A `Content-Length` above the cap is refused before a byte is read; without a header, the stream is capped
-at `limit + 1` and reading past the limit turns the result into `HttpError.TooLarge` even though the consumer
-returned normally. Bodies are streamed, never held in memory: the archive is hashed with a
-`DigestInputStream` while it is copied to disk. Non-2xx responses are refused before the body is handed over.
+`core/src/io/worxbend/nerdfonts/http/ResponseDelivery.scala` applies the caps for every `HttpClient`
+adapter. A non-2xx status, and a `Content-Length` above the cap, are refused before a byte of the body is
+handed over. Without a header, the body stream carries a running total (`mapAccumZIO`, chunk at a time) and
+fails with `HttpError.TooLarge(limit, None)` the moment a chunk would push it past the limit. Bodies are
+streamed, never held in memory: `FontInstaller.copyHashing` updates a `MessageDigest` with each chunk as it
+writes the archive to disk. `BoundedInputStream` backs only the archive extractor's per-entry cap.
 
 ### Extraction trusts nothing in the archive
 
@@ -106,15 +108,19 @@ before the interrupt propagates.
 
 ### HTTPS and redirects
 
-`core/src/io/worxbend/nerdfonts/http/JdkHttpClient.scala`. Production URLs are built from two constant
+`core/src/io/worxbend/nerdfonts/http/ZioHttpClient.scala`. Production URLs are built from two constant
 HTTPS bases (`https://github.com/ryanoasis/nerd-fonts/releases` and
-`https://api.github.com/repos/ryanoasis/nerd-fonts/releases`) plus escaped segments; no URL comes from a
-config file or the network. The client is `java.net.http` with `Redirect.NORMAL`, which follows GitHub's
-`releases/download` hop to object storage but refuses an `https` to `http` downgrade. TLS validation is
-`java.net.http`'s default; the native image carries the build JDK's `cacerts` trust store, which
-`javax.net.ssl.trustStore` can override at run time. A 30 s connect timeout is the only client-level timeout;
-callers own overall deadlines (30 s per API page, 30 s for the manifest, 10 minutes per family) through
-`timeoutEither`, so a stalled transfer cannot hang the process indefinitely. Requests send
+`https://api.github.com/repos/ryanoasis/nerd-fonts/releases`) plus escaped segments; no starting URL comes
+from a config file. Redirect `Location` values do come from the network, and each must pass the downgrade
+rule below. The client is zio-http, streaming through `ZClient.streaming`. TLS is built from
+`ClientSSLConfig.FromJavaxNetSsl()`, because zio-http's `Client.default` does not validate certificates
+(a security invariant in the ARCHITECTURE decision log); the trust store is the JDK's `cacerts` (the native image carries the build JDK's
+copy), which `javax.net.ssl.trustStore` can override at run time. Redirects are a hand-rolled loop capped at
+5 hops: an `https` to `http` hop is refused and surfaces as `HttpError.Transport`, an `Authorization` header
+is dropped whenever the scheme, host or port changes, and each hop's response is released before the next
+request. A 30 s connect timeout is the only client-level timer; callers own overall deadlines (30 s per API
+page, 30 s for the manifest, 10 minutes per family) through `.timeoutFail`, so a stalled transfer cannot
+hang the process indefinitely. Requests send
 `User-Agent: nerd-fonts-installer` and nothing else that identifies the user.
 
 `NERD_FONTS_INSTALLER_BASE_URL` is a test hook read once by `AppDependencies.production`: a non-blank value
@@ -170,7 +176,7 @@ they protect against a truncated or corrupted download, not against a compromise
   installed as faithfully as a benign one; that is the font stack's threat model, not this tool's.
 - **A hostile config or environment.** `destination` may be any writable path, and the tool will create it,
   replace `<destination>/<Family>` and remove `<destination>/<Family>.old`. `$PATH` decides which
-  `fc-cache` and `stty` run. `NERD_FONTS_INSTALLER_BASE_URL` redirects every download.
+  `fc-cache` runs. `NERD_FONTS_INSTALLER_BASE_URL` redirects every download.
 - **Concurrent writers.** Two simultaneous runs against the same destination, or another process editing
   `<destination>/<Family>` during the swap, are not coordinated; the swap is atomic per rename, not per run.
 - **Running as root.** Nothing stops it. The tool installs into whatever `destination` resolves to for the
