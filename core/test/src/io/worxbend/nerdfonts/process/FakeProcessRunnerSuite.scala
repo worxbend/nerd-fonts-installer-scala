@@ -4,12 +4,14 @@ import io.worxbend.nerdfonts.process.FakeProcessRunner.Script
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object FakeProcessRunnerSuite extends ZIOSpecDefault:
   private val sttySize = Script.succeeding(Vector("stty", "size"), stdout = "24 80\n")
   private val fcCache  = Script.exiting(Vector("fc-cache"), code = 1)
 
-  def spec = suite("FakeProcessRunner")(
+  override def spec: Spec[TestEnvironment, Any] = suite("FakeProcessRunner")(
     test("answers with the first script whose prefix matches the command"):
       val runner = FakeProcessRunner(Vector(sttySize, fcCache))
       val spec   = ProcessSpec(Vector("stty", "size"), stdout = Stdout.Capture)

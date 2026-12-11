@@ -2,12 +2,14 @@ package io.worxbend.nerdfonts
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object TerminalSafeSuite extends ZIOSpecDefault:
   private val esc = "\u001b"
   private val bel = "\u0007"
 
-  def spec = suite("TerminalSafe")(
+  override def spec: Spec[TestEnvironment, Any] = suite("TerminalSafe")(
     test("ordinary text is unchanged"):
       assertTrue(TerminalSafe.sanitize("Hack Nerd Font") == "Hack Nerd Font")
     ,
@@ -16,11 +18,11 @@ object TerminalSafeSuite extends ZIOSpecDefault:
     ,
     test("every C0 control character and DEL is replaced"):
       val controls = (0 to 31).map(_.toChar) :+ 127.toChar
-      assertTrue(controls.forall(c => TerminalSafe.sanitize(s"a${c}b") == "a?b"))
+      assertTrue(controls.map(c => TerminalSafe.sanitize(s"a${c}b")) == controls.map(_ => "a?b"))
     ,
     test("the C1 range is replaced"):
       val c1 = (128 to 159).map(_.toChar)
-      assertTrue(c1.forall(c => TerminalSafe.sanitize(s"a${c}b") == "a?b"))
+      assertTrue(c1.map(c => TerminalSafe.sanitize(s"a${c}b")) == c1.map(_ => "a?b"))
     ,
     test("printable Latin-1 and beyond survives untouched"):
       assertTrue(TerminalSafe.sanitize("Caf\u00e9 N\u00e9rd") == "Caf\u00e9 N\u00e9rd")

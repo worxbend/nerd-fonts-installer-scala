@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
+import io.worxbend.nerdfonts.TestValues.digest
 import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.fonts.DryRun
@@ -51,6 +52,17 @@ object FontInstallerSuite extends ZIOSpecDefault:
 
   private def downloadUrl(name: String): Url =
     ReleaseUrls.github.download(ReleaseSelector.Latest, family(name)).url
+
+  private def download404(name: FamilyName): InstallError = InstallError.Family(
+    name,
+    FamilyInstallError.Download(
+      ReleaseUrls.github.download(ReleaseSelector.Latest, name),
+      HttpError.Status(404),
+    ),
+  )
+
+  private def started(name: FamilyName): InstallEvent =
+    InstallEvent.Started(name, ReleaseUrls.github.download(ReleaseSelector.Latest, name))
 
   private def request(
       root: os.Path,
@@ -191,7 +203,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
               os.read(root / "Hack" / "Hack.ttf") == "font",
               sink.events == Vector(
                 InstallEvent.ChecksumManifestUnavailable("404 Not Found"),
-                InstallEvent.Started(hack, ReleaseUrls.github.download(ReleaseSelector.Latest, hack)),
+                started(hack),
                 InstallEvent.Installed(hack, root / "Hack"),
               ),
               tempZips(ws).isEmpty,
@@ -275,11 +287,10 @@ object FontInstallerSuite extends ZIOSpecDefault:
           outcome <- fiber.join.either.timeout(zio.Duration.fromScala(5.seconds))
         yield
           val perFamily = families.forall { name =>
-            val started   = sink.events.indexOf(
-              InstallEvent.Started(name, ReleaseUrls.github.download(ReleaseSelector.Latest, name)),
-            )
-            val installed = sink.events.indexOf(InstallEvent.Installed(name, root / name.value))
-            os.read(root / name.value / s"${name.value}.ttf") == "font" && started >= 0 && installed > started
+            val startedAt   = sink.events.indexOf(started(name))
+            val installedAt = sink.events.indexOf(InstallEvent.Installed(name, root / name.value))
+            val font        = os.read(root / name.value / s"${name.value}.ttf")
+            font == "font" && startedAt >= 0 && installedAt > startedAt
           }
           assertTrue(
             outcome == Some(Right(())),
@@ -302,15 +313,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         )
         installer(ws, http).install(request(root, Vector(hack, inter)), sink).either.map { result =>
           assertTrue(
-            result == Left(
-              InstallError.Family(
-                inter,
-                FamilyInstallError.Download(
-                  ReleaseUrls.github.download(ReleaseSelector.Latest, inter),
-                  HttpError.Status(404),
-                ),
-              ),
-            ),
+            result == Left(download404(inter)),
             rendered(result) == Left(
               "install Nerd Font family Inter: download https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Inter.zip: 404 Not Found",
             ),
@@ -341,17 +344,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
           .timeout(zio.Duration.fromScala(5.seconds))
           .map { outcome =>
             assertTrue(
-              outcome == Some(
-                Left(
-                  InstallError.Family(
-                    inter,
-                    FamilyInstallError.Download(
-                      ReleaseUrls.github.download(ReleaseSelector.Latest, inter),
-                      HttpError.Status(404),
-                    ),
-                  ),
-                ),
-              ),
+              outcome == Some(Left(download404(inter))),
               canned.requests.exists(_.url == downloadUrl("Hack")),
               tempZips(ws).isEmpty,
               stagingDirs(root).isEmpty,
@@ -368,8 +361,14 @@ object FontInstallerSuite extends ZIOSpecDefault:
             Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.ok(FontZips.noFonts)),
           )
           installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+            val noFontFiles = result match
+              case Left(
+                    InstallError
+                      .Family(`hack`, FamilyInstallError.Extraction(_, _, ArchiveError.NoFontFiles(_))),
+                  ) => true
+              case _ => false
             assertTrue(
-              rendered(result).left.exists(_.endsWith(": no font files found")),
+              noFontFiles,
               os.read(root / "Hack" / "old.ttf") == "old",
               stagingDirs(root).isEmpty,
               tempZips(ws).isEmpty,
@@ -440,7 +439,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
               result == Right(()),
               os.read(root / "Hack" / "Hack.ttf") == "font",
               sink.events == Vector(
-                InstallEvent.Started(hack, ReleaseUrls.github.download(ReleaseSelector.Latest, hack)),
+                started(hack),
                 InstallEvent.Installed(hack, root / "Hack"),
               ),
             )
@@ -506,7 +505,13 @@ object FontInstallerSuite extends ZIOSpecDefault:
         )
         installer(ws, http, limits).install(request(ws / "fonts", Vector(hack)), sink).either.map { result =>
           assertTrue(
-            rendered(result).left.exists(_.contains("checksum mismatch for Hack")),
+            result == Left(
+              InstallError.Family(
+                hack,
+                FamilyInstallError
+                  .ChecksumMismatch(FontZips.digest(FontZips.family("Hack")), digest("a" * 64)),
+              ),
+            ),
             sink.events.collectFirst { case e: InstallEvent.ChecksumManifestUnavailable => e }.isEmpty,
           )
         }
@@ -654,6 +659,26 @@ object FontInstallerSuite extends ZIOSpecDefault:
               runner.calls == Vector(ProcessSpec(Vector("fc-cache", "-f", root.toString))),
             )
           }
+      }
+    ,
+    test("a failed family install never refreshes the font cache"):
+      Workspace.use("font-installer") { ws =>
+        val root   = ws / "fonts"
+        val runner = FakeProcessRunner(
+          Vector(Script.succeeding(Vector("fc-cache"))),
+          Map("fc-cache" -> os.Path("/usr/bin/fc-cache")),
+        )
+        val sink   = RecordingSink()
+        val http   =
+          InMemoryHttpClient(Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.status(404)))
+        val req    = request(root, Vector(hack), refresh = RefreshFontCache.Enabled)
+        installer(ws, http, refresher = FcCacheRefresher(runner)).install(req, sink).either.map { result =>
+          assertTrue(
+            result == Left(download404(hack)),
+            runner.calls == Vector.empty,
+            !sink.events.contains(InstallEvent.RefreshingFontCache(root)),
+          )
+        }
       }
     ,
     test("a non-zero fc-cache exit fails the run with run fc-cache"):

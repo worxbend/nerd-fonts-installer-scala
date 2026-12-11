@@ -7,6 +7,8 @@ import zio.UIO
 import zio.ZIO
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object PathExpanderSuite extends ZIOSpecDefault:
   private val home = os.Path("/home/test")
@@ -29,7 +31,7 @@ object PathExpanderSuite extends ZIOSpecDefault:
     case Some(path) => PathExpander.expand(path, environment)
     case None       => ZIO.die(AssertionError(s"blank input $raw"))
 
-  def spec = suite("PathExpander")(
+  override def spec: Spec[TestEnvironment, Any] = suite("PathExpander")(
     test("a bare tilde is the home directory"):
       expand("~").either.map(result => assertTrue(result == Right(home)))
     ,

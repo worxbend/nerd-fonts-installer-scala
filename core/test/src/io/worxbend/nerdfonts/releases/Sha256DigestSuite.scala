@@ -6,11 +6,13 @@ import java.util.Locale
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object Sha256DigestSuite extends ZIOSpecDefault:
   private val hex = "0123456789abcdef" * 4
 
-  def spec = suite("Sha256Digest")(
+  override def spec: Spec[TestEnvironment, Any] = suite("Sha256Digest")(
     test("accepts 64 hex characters"):
       assertTrue(Sha256Digest.parse(hex).map(_.value) == Some(hex))
     ,

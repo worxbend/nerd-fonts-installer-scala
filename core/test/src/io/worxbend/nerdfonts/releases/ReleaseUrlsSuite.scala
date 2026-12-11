@@ -7,6 +7,8 @@ import io.worxbend.nerdfonts.http.Url
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 /**
  * URL construction for release downloads and checksum manifests, plus the percent-escape character
@@ -15,7 +17,7 @@ import zio.test.assertTrue
 object ReleaseUrlsSuite extends ZIOSpecDefault:
   private def tagged(value: String): ReleaseSelector = ReleaseSelector.Tagged(tag(value))
 
-  def spec = suite("ReleaseUrls")(
+  override def spec: Spec[TestEnvironment, Any] = suite("ReleaseUrls")(
     test("the latest selector uses the latest/download shape"):
       assertTrue(
         ReleaseUrls.github.download(ReleaseSelector.Latest, family("JetBrainsMono")).value ==

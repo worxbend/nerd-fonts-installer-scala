@@ -2,9 +2,11 @@ package io.worxbend.nerdfonts
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object PosixPathSuite extends ZIOSpecDefault:
-  def spec = suite("PosixPath")(
+  override def spec: Spec[TestEnvironment, Any] = suite("PosixPath")(
     test("baseName is the last slash-separated element"):
       assertTrue(PosixPath.baseName("a/b") == "b")
     ,

@@ -2,9 +2,11 @@ package io.worxbend.nerdfonts.http
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object HttpErrorSuite extends ZIOSpecDefault:
-  def spec = suite("HttpError")(
+  override def spec: Spec[TestEnvironment, Any] = suite("HttpError")(
     test("statusLine renders registered codes with their reason phrase"):
       assertTrue(
         HttpError.Status(404).statusLine == "404 Not Found",

@@ -7,6 +7,8 @@ import java.security.MessageDigest
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object ChecksumManifestSuite extends ZIOSpecDefault:
   private val hackDigest      = "a" * 64
@@ -15,7 +17,7 @@ object ChecksumManifestSuite extends ZIOSpecDefault:
   private def parsed(text: String): Map[String, String] =
     ChecksumManifest.parse(text).map((name, sha) => name.value -> sha.value)
 
-  def spec = suite("ChecksumManifest")(
+  override def spec: Spec[TestEnvironment, Any] = suite("ChecksumManifest")(
     test("parses the two-column format and ignores a single-column line"):
       val manifest = s"$hackDigest  Hack.zip\n$jetBrainsDigest  JetBrainsMono.ZIP\nskipped\n"
       assertTrue(parsed(manifest) == Map("Hack" -> hackDigest, "JetBrainsMono" -> jetBrainsDigest))

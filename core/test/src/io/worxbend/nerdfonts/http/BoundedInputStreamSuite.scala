@@ -5,6 +5,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object BoundedInputStreamSuite extends ZIOSpecDefault:
   private val limit = ByteLimit.bytes(4)
@@ -12,7 +14,7 @@ object BoundedInputStreamSuite extends ZIOSpecDefault:
   private def bounded(content: String, overflow: Overflow): BoundedInputStream =
     BoundedInputStream(ByteArrayInputStream(content.getBytes), limit, overflow)
 
-  def spec = suite("BoundedInputStream")(
+  override def spec: Spec[TestEnvironment, Any] = suite("BoundedInputStream")(
     test("reject mode hands out one byte past the limit and flags the excess"):
       val stream = bounded("abcdefgh", Overflow.Reject)
       assertTrue(

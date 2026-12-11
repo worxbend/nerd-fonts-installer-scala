@@ -14,6 +14,8 @@ import zio.ZIO
 import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 /** Real subprocesses, but only POSIX-standard ones (`echo`, `cat`, `false`, `ls`) and never through a shell. */
 object JdkProcessRunnerSuite extends ZIOSpecDefault:
@@ -26,7 +28,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
     os.perms.set(path, Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE).asJava)
   }.orDie
 
-  def spec = suite("JdkProcessRunner")(
+  override def spec: Spec[TestEnvironment, Any] = suite("JdkProcessRunner")(
     test("captures stdout as UTF-8 when asked"):
       runner
         .run(ProcessSpec(Vector("echo", "héllo"), stdout = Stdout.Capture))

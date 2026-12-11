@@ -60,6 +60,23 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
     renderer.emit(InstallEvent.Installed(hostile, target))
     out.toString + err.toString
 
+  private def hostileRootEmission(colours: ColourMode): String =
+    val hostileRoot = os.Path(s"/fonts${esc}[2J")
+    val out         = StringWriter()
+    val err         = StringWriter()
+    val renderer    = ConsoleEventRenderer(PrintWriter(out, true), PrintWriter(err, true), colours)
+    Vector(
+      InstallEvent.WouldInstall(hack, url, hostileRoot / "Hack"),
+      InstallEvent.WouldRefreshCache(hostileRoot),
+      InstallEvent.Installed(hack, hostileRoot / "Hack"),
+      InstallEvent.RefreshingFontCache(hostileRoot),
+    ).foreach(renderer.emit)
+    out.toString + err.toString
+
+  /** Every ESC in `text` opens an SGR colour code; none starts any other sequence. */
+  private def onlyColourEscapes(text: String): Boolean =
+    text.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*"))
+
   private def manifestCauseEmission(colours: ColourMode): String =
     val err      = StringWriter()
     val renderer = ConsoleEventRenderer(PrintWriter(StringWriter(), true), PrintWriter(err, true), colours)
@@ -107,7 +124,19 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
         plain.contains("Hack?]0;pwned?[2J?[8m"),
         coloured.contains("Hack?]0;pwned?[2J?[8m"),
         !coloured.contains(s"$esc[8m"),
-        coloured.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*")),
+        onlyColourEscapes(coloured),
+      )
+    ,
+    test(
+      "a destination root carrying an escape character is sanitised in every path event, in either colour mode",
+    ):
+      val plain    = hostileRootEmission(ColourMode.Plain)
+      val coloured = hostileRootEmission(ColourMode.Ansi)
+      assertTrue(
+        !plain.contains(esc),
+        plain.contains("/fonts?[2J"),
+        coloured.contains("/fonts?[2J"),
+        onlyColourEscapes(coloured),
       )
     ,
     test("a checksum-manifest cause carrying an escape character is sanitised in plain mode"):
@@ -118,6 +147,6 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
       val err = manifestCauseEmission(ColourMode.Ansi)
       assertTrue(
         err.contains("bad?[2Jcause"),
-        err.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*")),
+        onlyColourEscapes(err),
       ),
   )

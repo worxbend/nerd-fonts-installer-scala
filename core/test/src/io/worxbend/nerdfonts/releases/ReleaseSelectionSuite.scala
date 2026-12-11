@@ -6,13 +6,15 @@ import io.worxbend.nerdfonts.http.HttpError
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object ReleaseSelectionSuite extends ZIOSpecDefault:
   private val newest   = Release("v3.4.0", tag("v3.4.0"), Vector("Hack"))
   private val older    = Release("v3.3.0", tag("v3.3.0"), Vector("Hack"))
   private val releases = Vector(newest, older)
 
-  def spec = suite("ReleaseSelection")(
+  override def spec: Spec[TestEnvironment, Any] = suite("ReleaseSelection")(
     test("Latest selects the first release in catalogue order"):
       assertTrue(ReleaseSelection.select(releases, ReleaseSelector.Latest) == Right(newest))
     ,

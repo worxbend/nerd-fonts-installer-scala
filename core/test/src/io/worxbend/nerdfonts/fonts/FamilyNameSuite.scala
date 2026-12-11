@@ -4,18 +4,22 @@ import io.worxbend.nerdfonts.Quoting
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object FamilyNameSuite extends ZIOSpecDefault:
   private val safeNames   = Vector("Hack", "JetBrainsMono", "Symbols Nerd Font", "0xProto", "Fira-Code_1")
   private val unsafeNames =
     Vector(".", "..", "Hack/Regular", "Hack\\Regular", "/tmp/Hack", "../Hack", "Hack\u0000")
 
-  def spec = suite("FamilyName")(
+  override def spec: Spec[TestEnvironment, Any] = suite("FamilyName")(
     test("accepts every name in the acceptance table"):
-      assertTrue(safeNames.forall(name => FamilyName.parse(name).map(_.value) == Right(name)))
+      assertTrue(safeNames.map(name => FamilyName.parse(name).map(_.value)) == safeNames.map(Right(_)))
     ,
     test("rejects every name in the rejection table as unsafe"):
-      assertTrue(unsafeNames.forall(name => FamilyName.parse(name) == Left(FamilyNameError.Unsafe(name))))
+      assertTrue(
+        unsafeNames.map(FamilyName.parse) == unsafeNames.map(name => Left(FamilyNameError.Unsafe(name))),
+      )
     ,
     test("rejects the empty name with its own error"):
       assertTrue(FamilyName.parse("") == Left(FamilyNameError.Empty))

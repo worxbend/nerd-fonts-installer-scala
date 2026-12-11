@@ -7,9 +7,11 @@ import scala.util.Try
 import zio.ZIO
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object EnvironmentSuite extends ZIOSpecDefault:
-  def spec = suite("Environment")(
+  override def spec: Spec[TestEnvironment, Any] = suite("Environment")(
     test("a fixed environment answers exactly what it was given"):
       val env = Environment.fixed(
         variables = Map("NO_COLOR" -> "1"),

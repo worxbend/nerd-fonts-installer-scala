@@ -102,16 +102,17 @@ private[cli] object Fakes:
     val d    = base.copy(installFonts = (request, _) => ZIO.succeed(seen.set(Some(request))))
     (d, seen)
 
+  /** The engine failure for family `name` whose latest-release download answered 404. */
+  def download404(name: FamilyName): InstallError = InstallError.Family(
+    name,
+    FamilyInstallError.Download(
+      ReleaseUrls.github.download(ReleaseSelector.Latest, name),
+      HttpError.Status(404),
+    ),
+  )
+
   /** The engine failure for family `Inter` whose latest-release download answered 404. */
-  val interDownload404: InstallError =
-    val inter = family("Inter")
-    InstallError.Family(
-      inter,
-      FamilyInstallError.Download(
-        ReleaseUrls.github.download(ReleaseSelector.Latest, inter),
-        HttpError.Status(404),
-      ),
-    )
+  val interDownload404: InstallError = download404(family("Inter"))
 
   /** What one `Cli.run` produced. */
   final case class Run(code: Int, out: String, err: String)
@@ -122,6 +123,10 @@ private[cli] object Fakes:
     Cli
       .run(args.toArray, PrintWriter(out, true), PrintWriter(err, true), deps)
       .map(code => Run(code, out.toString, err.toString))
+
+  /** The bare `Cli.run` effect with stdout discarded and stderr captured in `err`, for tests that fork or inspect the exit. */
+  def cliEffect(deps: AppDependencies, err: StringWriter, args: String*): UIO[Int] =
+    Cli.run(args.toArray, PrintWriter(StringWriter(), true), PrintWriter(err, true), deps)
 
   def options(
       explicitConfig: Option[String] = None,

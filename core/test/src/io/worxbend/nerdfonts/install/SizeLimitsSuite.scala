@@ -5,6 +5,8 @@ import io.worxbend.nerdfonts.releases.GitHubReleaseCatalogue
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 /**
  * Pins the §3.1 defaults, the security boundary AGENTS.md says must never weaken: every install test either
@@ -16,7 +18,7 @@ object SizeLimitsSuite extends ZIOSpecDefault:
   // spare, and the archive cap (the decompression-bomb guard) must never be tighter than the download cap.
   private val minNotoBytes = 601_124_599L
 
-  def spec = suite("SizeLimits")(
+  override def spec: Spec[TestEnvironment, Any] = suite("SizeLimits")(
     test("the default download cap is 768 MiB"):
       assertTrue(SizeLimits.default.download == ByteLimit.mebibytes(768))
     ,

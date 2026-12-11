@@ -4,6 +4,8 @@ import zio.test.Gen
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 import zio.test.check
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 /**
  * A property: anything `FamilyName` accepts is a benign single path component. This is the invariant the
@@ -21,7 +23,7 @@ object FamilyNamePropertySuite extends ZIOSpecDefault:
     Gen.elements("Hack", "", ".", "..", "../x", "..\\x", "/abs", "a/b", "x\u0000y", "Symbols Nerd Font"),
   )
 
-  def spec = suite("FamilyNameProperty")(
+  override def spec: Spec[TestEnvironment, Any] = suite("FamilyNameProperty")(
     test("every accepted family name is a benign single path component"):
       check(candidate)(raw => assertTrue(FamilyName.parse(raw).forall(name => isBenign(name.value))))
     ,

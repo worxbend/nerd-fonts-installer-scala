@@ -9,6 +9,8 @@ import java.nio.file.NotDirectoryException
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 /**
  * The JDK's Unix `FileSystemException`s carry no reason (`getMessage` is just the path), so `Diagnostics`
@@ -17,7 +19,7 @@ import zio.test.assertTrue
  * user running it being unprivileged.
  */
 object DiagnosticsSuite extends ZIOSpecDefault:
-  def spec = suite("Diagnostics")(
+  override def spec: Spec[TestEnvironment, Any] = suite("Diagnostics")(
     test("an ordinary exception describes itself by its trimmed message"):
       assertTrue(Diagnostics.describe(IOException("connection reset")) == "connection reset")
     ,

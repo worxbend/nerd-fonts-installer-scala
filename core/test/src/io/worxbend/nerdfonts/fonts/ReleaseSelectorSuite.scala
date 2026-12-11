@@ -2,9 +2,11 @@ package io.worxbend.nerdfonts.fonts
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object ReleaseSelectorSuite extends ZIOSpecDefault:
-  def spec = suite("ReleaseSelector")(
+  override def spec: Spec[TestEnvironment, Any] = suite("ReleaseSelector")(
     test("a blank value selects the latest release"):
       assertTrue(ReleaseSelector.parse("   ") == ReleaseSelector.Latest)
     ,

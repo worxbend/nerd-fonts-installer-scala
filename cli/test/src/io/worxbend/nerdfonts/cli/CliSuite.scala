@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.config.ConfigLocations
@@ -11,14 +12,11 @@ import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.HttpError
-import io.worxbend.nerdfonts.install.FamilyInstallError
-import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.install.InstallEvent
 import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.releases.ReleaseError
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
-import java.io.PrintWriter
 import java.io.StringWriter
 
 import zio.Cause
@@ -408,31 +406,24 @@ object CliSuite extends ZIOSpecDefault:
       val err           = StringWriter()
       val parallelCause = Cause.Both(Cause.die(RuntimeException("boom")), Cause.interrupt(FiberId.None))
       val d             = withConfig().copy(installFonts = (_, _) => ZIO.failCause(parallelCause))
-      Cli
-        .run(Array("--config", "fonts.yaml"), PrintWriter(StringWriter(), true), PrintWriter(err, true), d)
-        .exit
-        .map(exit =>
-          assert(exit)(dies(hasMessage(equalTo("boom")))) &&
-            assertTrue(!err.toString.contains("install fonts: interrupted")),
-        )
+      cliEffect(d, err, "--config", "fonts.yaml").exit.map(exit =>
+        assert(exit)(dies(hasMessage(equalTo("boom")))) && assertTrue(err.toString == ""),
+      )
     ,
     test("a failing family whose name carries an escape character is reported with it neutralised"):
       val hostile = family("Hack\u001b[2J")
-      val failure = InstallError.Family(
-        hostile,
-        FamilyInstallError.Download(
-          ReleaseUrls.github.download(ReleaseSelector.Latest, hostile),
-          HttpError.Status(404),
-        ),
+      val url     = TerminalSafe.sanitize(ReleaseUrls.github.download(ReleaseSelector.Latest, hostile).value)
+      runCli(
+        withConfig().copy(installFonts = (_, _) => ZIO.fail(download404(hostile))),
+        "--config",
+        "fonts.yaml",
       )
-      runCli(withConfig().copy(installFonts = (_, _) => ZIO.fail(failure)), "--config", "fonts.yaml").map(
-        result =>
+        .map(result =>
           assertTrue(
             result.code == 1,
-            !result.err.contains("\u001b"),
-            result.err.contains("family Hack?[2J"),
+            result.err == s"install fonts: install Nerd Font family Hack?[2J: download $url: 404 Not Found\n",
           ),
-      )
+        )
     ,
     test("a discovered config path carrying an escape character is announced with it neutralised"):
       val found = DiscoveredConfig(cwd / "evil\u001b[2J.yaml", hackConfig)
@@ -462,14 +453,7 @@ object CliSuite extends ZIOSpecDefault:
         started <- Promise.make[Nothing, Unit]
         err      = StringWriter()
         d        = withConfig().copy(installFonts = (_, _) => started.succeed(()) *> ZIO.never)
-        fiber   <- Cli
-                     .run(
-                       Array("--config", "fonts.yaml"),
-                       PrintWriter(StringWriter(), true),
-                       PrintWriter(err, true),
-                       d,
-                     )
-                     .fork
+        fiber   <- cliEffect(d, err, "--config", "fonts.yaml").fork
         _       <- started.await
         exit    <- fiber.interrupt
       yield assertTrue(
@@ -482,14 +466,7 @@ object CliSuite extends ZIOSpecDefault:
         started <- Promise.make[Nothing, Unit]
         err      = StringWriter()
         d        = deps().copy(loadConfig = _ => started.succeed(()) *> ZIO.never)
-        fiber   <- Cli
-                     .run(
-                       Array("--config", "fonts.yaml"),
-                       PrintWriter(StringWriter(), true),
-                       PrintWriter(err, true),
-                       d,
-                     )
-                     .fork
+        fiber   <- cliEffect(d, err, "--config", "fonts.yaml").fork
         _       <- started.await
         exit    <- fiber.interrupt
       yield assertTrue(err.toString == "interrupted\n", exit.causeOption.exists(_.isInterruptedOnly))

@@ -11,6 +11,8 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import scala.concurrent.duration.DurationInt
 
+import zio.test.Spec
+import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -26,8 +28,8 @@ object InstallErrorSuite extends ZIOSpecDefault:
 
   private def render(cause: FamilyInstallError): String = InstallError.Family(hack, cause).render
 
-  def spec = suite("InstallError")(
-    test("a destination failure"):
+  override def spec: Spec[TestEnvironment, Any] = suite("InstallError")(
+    test("a destination failure renders the root and its cause"):
       assertTrue(
         InstallError
           .Destination(root, "permission denied")
@@ -54,12 +56,12 @@ object InstallErrorSuite extends ZIOSpecDefault:
           s"download ${url.value}: size 99 bytes exceeds 10 byte limit",
       )
     ,
-    test("a temp zip failure"):
+    test("a temp zip failure renders create temporary zip file"):
       assertTrue(
         FamilyInstallError.TempZip("read-only").render(hack) == "create temporary zip file: read-only",
       )
     ,
-    test("a copy failure"):
+    test("a copy failure names the url and the temp zip"):
       assertTrue(
         FamilyInstallError.Copy(url, zip, "disk full").render(hack) ==
           s"copy download ${url.value} to /tmp/nerd-font-123.zip: disk full",
@@ -73,7 +75,7 @@ object InstallErrorSuite extends ZIOSpecDefault:
           s"install Nerd Font family Hack: checksum mismatch for Hack: downloaded sha256 ${"a" * 64}, expected ${"b" * 64}",
       )
     ,
-    test("a staging failure"):
+    test("a staging failure names the root"):
       assertTrue(
         FamilyInstallError.Staging(root, "read-only").render(hack) ==
           "create temporary family destination in /fonts: read-only",
@@ -91,9 +93,8 @@ object InstallErrorSuite extends ZIOSpecDefault:
           "extract Big.ttf: font file Big.ttf exceeds 10 byte limit",
       )
       assertTrue(
-        errors.forall: (error, expected) =>
-          FamilyInstallError.Extraction(zip, staging, error).render(hack) ==
-            s"extract /tmp/nerd-font-123.zip to /fonts/.Hack-456: $expected",
+        errors.map((error, _) => FamilyInstallError.Extraction(zip, staging, error).render(hack)) ==
+          errors.map((_, expected) => s"extract /tmp/nerd-font-123.zip to /fonts/.Hack-456: $expected"),
       )
     ,
     test("every entry error renders its step"):

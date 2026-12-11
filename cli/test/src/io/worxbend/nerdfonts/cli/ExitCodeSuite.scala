@@ -27,7 +27,8 @@ object ExitCodeSuite extends ZIOSpecDefault:
 
   override def spec: Spec[TestEnvironment, Any] = suite("ExitCode")(
     test("every outcome is 0"):
-      assertTrue(AppOutcome.values.forall(outcome => ExitCode.of(Right(outcome)) == 0))
+      val outcomes = AppOutcome.values.toVector
+      assertTrue(outcomes.map(outcome => ExitCode.of(Right(outcome))) == outcomes.map(_ => 0))
     ,
     test("no config is 2"):
       assertTrue(ExitCode.of(Left(AppFailure.NoConfig(Vector.empty))) == 2)
@@ -39,5 +40,5 @@ object ExitCodeSuite extends ZIOSpecDefault:
       assertTrue(ExitCode.of(Left(AppFailure.Release(ReleaseError.NoReleases))) == 2)
     ,
     test("every other failure is 1"):
-      assertTrue(otherFailures.forall(failure => ExitCode.of(Left(failure)) == 1)),
+      assertTrue(otherFailures.map(failure => ExitCode.of(Left(failure))) == otherFailures.map(_ => 1)),
   )

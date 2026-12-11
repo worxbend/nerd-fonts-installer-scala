@@ -10,6 +10,8 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object InstallPlanSuite extends ZIOSpecDefault:
   private val root = os.Path("/fonts")
@@ -17,7 +19,7 @@ object InstallPlanSuite extends ZIOSpecDefault:
   private def request(selector: ReleaseSelector, names: String*): InstallRequest =
     InstallRequest(selector, root, names.toVector.map(family), RefreshFontCache.Disabled, DryRun.Disabled)
 
-  def spec = suite("InstallPlan")(
+  override def spec: Spec[TestEnvironment, Any] = suite("InstallPlan")(
     test("plans one download URL and one target directory per family, in request order"):
       val plan = InstallPlan.of(request(ReleaseSelector.Latest, "Hack", "JetBrainsMono"))
       assertTrue(

@@ -2,6 +2,8 @@ package io.worxbend.nerdfonts.fonts
 
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
+import zio.test.Spec
+import zio.test.TestEnvironment
 
 object InstallConfigSuite extends ZIOSpecDefault:
   private def validated(
@@ -11,7 +13,7 @@ object InstallConfigSuite extends ZIOSpecDefault:
   ): Either[ConfigValidationError, InstallConfig] =
     InstallConfig.validated(release, destination, RefreshFontCache.Disabled, families)
 
-  def spec = suite("InstallConfig")(
+  override def spec: Spec[TestEnvironment, Any] = suite("InstallConfig")(
     test("accepts a complete configuration and keeps family order"):
       val config = validated(release = "v3.4.0", families = Vector("JetBrainsMono", "Hack"))
       assertTrue(
