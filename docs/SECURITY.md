@@ -56,7 +56,7 @@ implementation, including the test fake, so the production cap logic is what the
 | `download` | 768 MiB | one font archive |
 | `fontFile` | 128 MiB | one entry inside an archive |
 | `archive` | 2 GiB | total bytes extracted from one archive |
-| `manifest` | 1 MiB | `SHA-256.txt` (truncated, not rejected) |
+| `manifest` | 1 MiB | `SHA-256.txt` (truncated, not rejected, unless an oversize `Content-Length` is declared) |
 | `apiPage` | 8 MiB | one page of the GitHub releases API (`GitHubReleaseCatalogue.defaultPageLimit`) |
 
 `core/src/io/worxbend/nerdfonts/http/ResponseDelivery.scala` applies the caps for every `HttpClient`
@@ -117,7 +117,11 @@ from a config file. Redirect `Location` values do come from the network, and eac
 rule below. The client is zio-http, streaming through `ZClient.streaming`. TLS is built from
 `ClientSSLConfig.FromJavaxNetSsl()`, because zio-http's `Client.default` does not validate certificates
 (a security invariant in the ARCHITECTURE decision log); the trust store is the JDK's `cacerts` (the native image carries the build JDK's
-copy), which `javax.net.ssl.trustStore` can override at run time. Redirects are a hand-rolled loop capped at
+copy), which `javax.net.ssl.trustStore` can override at run time. Hostname verification is configured
+neither by this code nor by zio-http: it comes from Netty 4.2's default endpoint identification on client
+`SslContext` handlers, so a dependency override resolving `netty-handler` 4.1.x would silently drop it.
+`ZioHttpClientSuite` guards that with a loopback TLS server whose trusted certificate names another host and
+must still be refused. Redirects are a hand-rolled loop capped at
 5 hops: an `https` to `http` hop is refused and surfaces as `HttpError.Transport`, an `Authorization` header
 is dropped whenever the scheme, host or port changes, and each hop's response is released before the next
 request. A 30 s connect timeout is the only client-level timer; callers own overall deadlines (30 s per API

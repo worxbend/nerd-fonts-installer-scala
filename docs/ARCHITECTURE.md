@@ -154,7 +154,7 @@ developer's own config and installs from it.
 2. **Every body is capped.** `HttpClient.get` returns a scoped `HttpResponse` whose body is a
    `ZStream[Any, HttpError, Byte]`; bodies are never materialised by the port. `ResponseDelivery` is the one
    implementation of the response discipline (non-2xx and oversize `Content-Length` refused before the stream
-   is read, body closed on every path via the response `Scope`, overflow raising `HttpError.TooLarge(limit,
+   is read under either `Overflow` mode, body closed on every path via the response `Scope`, overflow raising `HttpError.TooLarge(limit,
    declared)` unless `Overflow.Truncate` was requested, in which case the stream is `take`-truncated). The
    zio-http adapter and the in-memory fake both delegate to it, so tests exercise the production cap logic.
    `Overflow.Truncate` is for the checksum manifest only.
@@ -277,6 +277,11 @@ one concern per function; scaladoc on public types explains why, not what.
   to use the JDK's default trust store. This is a security invariant: a plain `Client.default` would silently
   accept a forged or expired certificate on every download and manifest fetch, defeating the checksum and
   path-safety guarantees that assume the bytes came from GitHub. The flag must never be dropped.
+  Hostname verification is configured neither here nor by zio-http: it comes from Netty 4.2's default
+  endpoint identification (`HTTPS`) on client `SslContext` handlers. A dependency override that resolved
+  `netty-handler` 4.1.x would silently drop the hostname check; `ZioHttpClientSuite`'s "a trusted certificate
+  for another host is still refused" test (a loopback `HttpsServer` whose certificate names only
+  `wrong.invalid`) fails if that ever happens.
 - **`HttpError.TooLarge` carries an optional `Content-Length`.** One `TooLarge` case carries the declared size so
   the tool prints `size <n> bytes exceeds <limit> byte limit` when it rejected on the `Content-Length` header
   and `exceeds <limit> byte limit` when the stream overran — both renderings without a second error type.

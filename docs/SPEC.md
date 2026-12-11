@@ -274,8 +274,10 @@ URL builders (path segments percent-escaped):
 
 `ChecksumManifest.parse(text)`: each line `<hex>  <file>`; keep only `.zip` entries; digest lowercased; key is
 the file name without extension parsed as `FamilyName` (lines that fail to parse are skipped — they can never
-match a validated family). Read at most 1 MiB, **truncating** (not rejecting) anything beyond; a line cut by
-the limit is skipped like any other unparseable line. Manifest fetch failure is a
+match a validated family). Read at most 1 MiB; a body without a declared size is **truncated** (not rejected)
+at the cap, while a declared `Content-Length` above the cap is refused before the read like any other
+oversized response, and so becomes the `ChecksumManifestUnavailable` warning. A line cut by the limit is
+skipped like any other unparseable line. Manifest fetch failure is a
 **warning**, digest mismatch is **fatal** — never weaken that.
 
 ## 6. Install engine (`FontInstaller`)
@@ -396,8 +398,10 @@ streams `Inherit`), then emit `FontCacheRefreshed`. A non-zero exit or launch fa
 Fetched once before the fan-out via `httpClient.getString(checksumUrl, limits.manifest, Overflow.Truncate)`
 under a 30 s `.timeoutFail`, acceptable because a manifest failure is only a warning. Any `HttpError`
 or timeout → emit `ChecksumManifestUnavailable(cause)` and continue with an empty map, where `<cause>` is
-`statusLine` for a non-2xx response and the transport text otherwise. A truncated body still yields every
-complete line parsed before the cut. Any family absent from the map installs unverified; a present-but-mismatching
+`statusLine` for a non-2xx response and the transport text otherwise. `Truncate` cuts only a body without
+a declared size; a declared `Content-Length` above 1 MiB is refused before the read like any other oversized
+response, and so becomes that warning. A truncated body still yields every complete line parsed before the
+cut. Any family absent from the map installs unverified; a present-but-mismatching
 digest is fatal.
 
 ### 6.8 Interrupts (SIGINT)
