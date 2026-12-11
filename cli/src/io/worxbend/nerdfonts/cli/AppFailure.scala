@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.config.ConfigLocations
 import io.worxbend.nerdfonts.environment.PathError
@@ -25,8 +26,13 @@ enum AppFailure:
   case Install(cause: InstallError)
   case Interrupted(phase: InterruptPhase)
 
-  /** One stderr line. Not sanitised as a whole: `Cli` sanitises the final line. */
-  def render: String = this match
+  /**
+   * One stderr line. The whole message is `TerminalSafe`-sanitised (control characters become `?`) because a
+   * library caller of `Application.run` may print it; `Cli`'s final-line sanitise stays as defence in depth.
+   */
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case Config(cause, path)                       => s"load config $path: ${AppFailure.renderAsTyped(cause, path)}"
     case DiscoveredConfig(cause)                   => AppFailure.renderDiscovered(cause)
     case NoConfig(candidates)                      => AppFailure.renderNoConfig(candidates)
@@ -61,7 +67,7 @@ object AppFailure:
   // typed everywhere else in the message, so the same absolute spelling is substituted back to `raw` here (the
   // loader absolutises the path, so the inner error would otherwise disagree with the raw spelling the outer
   // wrap shows). It reads `renderUnsanitised` so a `Parse` message that echoes a path with control characters
-  // still matches; `Cli` sanitises the final line.
+  // still matches; `render` sanitises the message after the substitution.
   private def renderAsTyped(cause: ConfigError, raw: String): String = cause.configPath match
     case Some(path) => cause.renderUnsanitised.replace(path.toString, raw)
     case None       => cause.render

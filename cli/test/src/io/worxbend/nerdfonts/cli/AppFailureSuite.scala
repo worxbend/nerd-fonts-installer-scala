@@ -36,10 +36,10 @@ object AppFailureSuite extends ZIOSpecDefault:
           "load config fonts.yaml: parse fonts.yaml: String: fonts.yaml: 1: bad",
       )
     ,
-    test("an explicit config path with control characters renders raw; Cli sanitises the final line"):
+    test("an explicit config path with control characters is sanitised after the raw-path substitution"):
       assertTrue(
         AppFailure.Config(ConfigError.NotFound(cwd / "evil\u001b[2J.yaml"), "evil\u001b[2J.yaml").render ==
-          "load config evil\u001b[2J.yaml: open evil\u001b[2J.yaml: no such file or directory",
+          "load config evil?[2J.yaml: open evil?[2J.yaml: no such file or directory",
       )
     ,
     test("a discovered config failure names the candidate"):
@@ -62,6 +62,12 @@ object AppFailureSuite extends ZIOSpecDefault:
       assertTrue(
         AppFailure.NoConfig(Vector(path, cwd / "nerd-fonts-installer.yml")).render ==
           "no config found; pass --config, set NERD_FONTS_INSTALLER_CONFIG, or create one of: /workspace/nerd-fonts-installer.yaml, /workspace/nerd-fonts-installer.yml",
+      )
+    ,
+    test("no config sanitises a candidate path with control characters"):
+      assertTrue(
+        AppFailure.NoConfig(Vector(cwd / "evil\u001b[2J.yaml")).render ==
+          "no config found; pass --config, set NERD_FONTS_INSTALLER_CONFIG, or create one of: /workspace/evil?[2J.yaml",
       )
     ,
     test("no config without candidates degrades to the short hint"):
