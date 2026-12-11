@@ -48,4 +48,5 @@ final class FcCacheRefresher(processes: ProcessRunner) extends FontCacheRefreshe
     .flatMap(result => if result.exit.isSuccess then ZIO.unit else ZIO.fail(FontCacheError.Exit(result.exit)))
 
 object FcCacheRefresher:
+  /** The executable looked up on `PATH` and run as `fc-cache -f <root>`. */
   val program: String = "fc-cache"

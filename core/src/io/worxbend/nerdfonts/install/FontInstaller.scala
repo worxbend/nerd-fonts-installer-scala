@@ -255,5 +255,8 @@ object FontInstaller:
   /** The installed family directory's mode before umask; the fonts in it are public data. */
   private val familyDirPerms: os.PermSet = os.PermSet.fromString("rwxr-xr-x")
 
+  /** Name prefix of each family's temp download, `nerd-font-<random>.zip` in `tempDir` (SPEC §6.3). */
   val tempZipPrefix: String = "nerd-font-"
+
+  /** Name suffix of each family's temp download, `nerd-font-<random>.zip` in `tempDir` (SPEC §6.3). */
   val tempZipSuffix: String = ".zip"

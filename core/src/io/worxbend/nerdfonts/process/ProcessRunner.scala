@@ -46,14 +46,21 @@ final case class ProcessResult(exit: ExitStatus, stdout: String)
 opaque type ExitStatus = Int
 
 object ExitStatus:
+  /** The conventional success code, `0`. */
   val success: ExitStatus = 0
 
+  /** Wraps a raw child exit code as reported by the OS; no range check. */
   def of(code: Int): ExitStatus = code
 
   extension (status: ExitStatus)
-    def code: Int          = status
+    /** The raw exit code. */
+    def code: Int = status
+
+    /** Whether the child exited with `0`. */
     def isSuccess: Boolean = status == 0
-    def render: String     = s"exit status $status"
+
+    /** The message form, `exit status N`. */
+    def render: String = s"exit status $status"
 
 /** Why a child could not be run at all; a non-zero exit is a `ProcessResult`, not an error. */
 enum ProcessError:

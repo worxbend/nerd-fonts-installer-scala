@@ -76,11 +76,20 @@ final class GitHubReleaseCatalogue private (
   private def timedOut: ReleaseError = ReleaseError.Http(HttpError.timedOut(pageBudget.pageTimeout))
 
 object GitHubReleaseCatalogue:
-  val defaultBaseUrl: Url                = Url("https://api.github.com/repos/ryanoasis/nerd-fonts/releases")
-  val defaultMaxPages: Int               = 5
-  val defaultPageLimit: ByteLimit        = ByteLimit.mebibytes(8)
+  /** The GitHub REST releases endpoint for `ryanoasis/nerd-fonts` (SPEC §5). */
+  val defaultBaseUrl: Url = Url("https://api.github.com/repos/ryanoasis/nerd-fonts/releases")
+
+  /** How many API pages are fetched before giving up on finding enough releases. */
+  val defaultMaxPages: Int = 5
+
+  /** The byte cap on one API page body; `SizeLimits.apiPage` defaults to it. */
+  val defaultPageLimit: ByteLimit = ByteLimit.mebibytes(8)
+
+  /** The deadline for one API page: connect, headers, body and decode. */
   val defaultPageTimeout: FiniteDuration = 30.seconds
-  val perPage: Int                       = 100
+
+  /** The `per_page` value every request sends; GitHub's maximum. */
+  val perPage: Int = 100
 
   /** One fetch budget, so a page count cannot be passed where a byte cap belongs. */
   final private case class PageBudget(maxPages: Int, pageLimit: ByteLimit, pageTimeout: FiniteDuration)

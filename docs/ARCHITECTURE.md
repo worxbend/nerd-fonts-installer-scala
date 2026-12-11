@@ -183,7 +183,10 @@ developer's own config and installs from it.
    child to be reaped before the interrupt propagates: a captured-stdout read is a classic pipe read that
    ignores interruption and only EOFs once every holder of the pipe, a grandchild included, is gone, so its
    destroy-and-EOF cleanup runs as a finalizer, registered through `acquireReleaseWith` atomically with a
-   successful `start`.
+   successful `start`. Limit: only descendants still attached to a live child at interrupt time are killed.
+   A pipe holder the child detached before exiting is out of reach, and with `Stdout.Capture` the drain (and
+   so the fiber that forked it) waits until that holder closes the pipe. Production runs `fc-cache` with
+   `Stdout.Inherit`, so it is unaffected.
 6. **No shell, ever.** `ProcessSpec.command` is an argv vector handed to `ProcessBuilder`; `Inherit` streams map
    to `Redirect.INHERIT` so `fc-cache` shares the real terminal.
 7. **Nothing below the composition root reads `sys.env` / `sys.props`.** `Environment.System` is the only

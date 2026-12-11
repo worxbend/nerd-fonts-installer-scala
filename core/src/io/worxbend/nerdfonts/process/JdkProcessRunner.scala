@@ -22,6 +22,11 @@ import zio.ZIO
  * "not installed" case is decided before the JDK turns it into an opaque `IOException`. On interruption the
  * child and its descendants are destroyed and the child is reaped, with a bounded wait, before the
  * interruption completes, so an interrupted run never leaves a live subprocess behind.
+ *
+ * Limit: only descendants still attached to a live child at interrupt time are killed. A pipe holder the
+ * child detached before exiting is out of reach; with `Stdout.Capture` the stdout drain, and so the fiber
+ * that forked it, waits until that holder closes the pipe. Production runs `fc-cache` with
+ * `Stdout.Inherit`, so it is unaffected.
  */
 final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // The resolved path is used as argv[0] (`builder`) rather than the bare program name, so `ProcessBuilder`
@@ -97,7 +102,9 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // the interrupt. They are snapshotted before the child dies, since a dead child's children are reparented
   // and vanish from `descendants()`. A bare `destroy()` returns immediately, so the caller (and the process it
   // exits to) could otherwise observe "interrupted" while the child is still alive, sharing the terminal or
-  // racing a caller that inspects the destination right after `run` returns.
+  // racing a caller that inspects the destination right after `run` returns. A child that already exited
+  // returns at once: a descendant it detached before exiting is no longer reachable, and with
+  // `Stdout.Capture` the drain (and the fiber that forked it) waits until that holder closes the pipe.
   private def destroyAndReap(process: Process): UIO[Unit] = ZIO
     .succeed(process.isAlive)
     .flatMap: alive =>
