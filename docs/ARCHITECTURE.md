@@ -25,7 +25,7 @@ terminal code; zio-http appears only inside its own `http` adapter (`ZioHttpClie
 
 | Package | Role | Public surface |
 | --- | --- | --- |
-| (root) | Shared helpers | `Diagnostics.describe(error)` (`private[nerdfonts]`): the `<cause>` text of every message, so no adapter renders a `null` or blank cause; `TerminalSafe.sanitize` (`private[nerdfonts]`): replaces every C0/C1 control character and `DEL` with `?` so upstream text (a family stem, a zip entry name) cannot inject a terminal escape into a rendered line; `Quoting.quote` (`private[nerdfonts]`): double-quotes a rejected value for an error message, escaping quotes, backslashes and the same control set as `TerminalSafe` (named escapes or `\xNN`); `PosixPath.baseName` (`private[nerdfonts]`): the last `/`-separated element, shared by the `FamilyName` guard and the archive extractor so both read a backslash as an ordinary character; `PosixPath.absolute` (`private[nerdfonts]`): a path only for an absolute, platform-accepted value, never resolved against the working directory, shared by the `PATH` search, the direct-path resolver and `$XDG_CONFIG_HOME` discovery; `Deadline.timedOutAfter` (`private[nerdfonts]`): the one `timed out after <duration>` wording shared by `HttpError.timedOut` and `FamilyInstallError.TimedOut`; `discard` (public, `@deprecated` since 1.0.2): an `Any` extension that throws a value away, kept only for source compatibility; internal code binds `val _ = …` instead |
+| (root) | Shared helpers | `Diagnostics.describe(error)` (`private[nerdfonts]`): the `<cause>` text of every message, so no adapter renders a `null` or blank cause; `TerminalSafe.sanitize` (`private[nerdfonts]`): replaces every C0/C1 control character and `DEL` with `?` so upstream text (a family stem, a zip entry name) cannot inject a terminal escape into a rendered line; `Quoting.quote` (`private[nerdfonts]`): double-quotes a rejected value for an error message, escaping quotes, backslashes and the same control set as `TerminalSafe` (named escapes or `\xNN`); `PosixPath.baseName` (`private[nerdfonts]`): the last `/`-separated element, shared by the `FamilyName` guard and the archive extractor so both read a backslash as an ordinary character; `PosixPath.absolute` (`private[nerdfonts]`): a path only for an absolute, platform-accepted value, never resolved against the working directory, shared by the `PATH` search, the direct-path resolver and `$XDG_CONFIG_HOME` discovery; `PosixPath.extension` (`private[nerdfonts]`): the text after the last `.`, folded with `Locale.ROOT`, shared by the archive extractor's font filter and `ConfigFormat`; `PosixPath.building` (`private[nerdfonts]`): builds a path value, catching only the `IllegalArgumentException` os-lib and `java.nio` use for an unbuildable path (anything else stays a defect), shared by the `PATH` search, the archive extractor and `PathExpander`; `Deadline.timedOutAfter` (`private[nerdfonts]`): the one `timed out after <duration>` wording shared by `HttpError.timedOut` and `FamilyInstallError.TimedOut`; `discard` (public, `@deprecated` since 1.0.2): an `Any` extension that throws a value away, kept only for source compatibility; internal code binds `val _ = …` instead |
 | `fonts` | Validated domain values | `FamilyName` (+ `FamilyNameError`), `ReleaseTag`, `ReleaseSelector`, `DestinationPath`, `RefreshFontCache`, `DryRun`, `InstallConfig` (+ `InstallConfig.validated`, `ConfigValidationError`) |
 | `environment` | The process environment as a port | `Environment` (`variable`, `property`, `homeDirectory`, `workingDirectory`; `System`, `fixed`), `EnvironmentError`, `PathExpander` (+ `PathError`), `ColourMode` |
 | `http` | The one HTTP port and its adapter | `HttpClient` (+ `getBytes`, `getString`, and `readString`, which leaves the response `Scope` to the caller so a deadline can sit inside it), `HttpRequest`, `HttpResponse`, `Url`, `ByteLimit`, `Overflow`, `HttpError` (+ `statusLine`), `HttpStatus`, `ResponseDelivery`, `ZioHttpClient`; `BoundedInputStream`, a synchronous byte-capped `InputStream` for local data, public for compatibility (`ResponseDelivery` is the HTTP-side cap) |
@@ -42,7 +42,7 @@ canned response, records requests, serves bodies through the same `ResponseDeliv
 uses) and
 `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table).
 The `install` suites add package-private helpers only (`FontZips` builds zips in memory, `RecordingSink` is a
-deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch); `config` and `cli`
+deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch, `TappedHttpClient` wraps a delegate client and hands each request and its pending answer to a test-supplied tap, to delay it, add a finalizer to its response `Scope` or rewrite its body); `config` and `cli`
 tests do not depend on `core.test`; `cli` drives the engine through `AppDependencies.installFonts` fakes in
 `cli.Fakes`.
 
@@ -87,8 +87,9 @@ Deadlines and concurrency constants live on the `FontInstaller` companion: `maxC
 | `ConfigDiscovery.discover(env, load): IO[ConfigError, Option[DiscoveredConfig]]` | First existing candidate; `DiscoveredConfig(path, config)` pairs a discovered path with its loaded config |
 | `ConfigError` | `NotFound`, `Unreadable`, `Parse`, `UnsupportedFormat`, `Invalid(ConfigValidationError)`, `NoWorkingDirectory`; `render` is the detail only, the CLI adds `load config <path>: ` / `load discovered config <path>: `. `NotFound` stays distinct because discovery skips it; discovery also skips an `Unreadable` under a regular-file parent (ENOTDIR, invariant 10). Every other case, including `UnsupportedFormat` and a permission-denied `Unreadable`, is fatal and exits 1 |
 
-Test-side helper: `config.ConfigFiles.write(dir, name, text)` (package-private) writes fixtures into a suite's temp
-directory.
+Test-side helpers (package-private): `config.ConfigFiles.write(dir, name, text)` writes fixtures into a suite's temp
+directory, and `config.TempDir` (`scoped`, `use`) gives the file-based suites a scoped temporary directory, removed
+however the test ends, with the `TestResult` forced before cleanup.
 
 
 ### `cli` module — `io.worxbend.nerdfonts.cli`
@@ -104,9 +105,9 @@ or the argument array.
 | The hand-rolled parser (`private[cli]`) | Folds the argument vector into `CliOptions` with no mutable state and no reflection: double-dash long flags only (a single-dash long flag is a usage error), last-wins on a repeated flag, `--help`/`--version` handled directly, an unknown flag is a usage error (stderr, exit 2). Chosen over picocli (a Java/reflection dependency) and zio-cli (which ignores unknown/single-dash flags and exits 0) — see the decision log |
 | `CliOptions(explicitConfig: Option[String], mode: CliMode, dryRun)` with `enum CliMode { FontNames, Install }` | The immutable result of parsing; the raw `--config` text survives so `load config <path>` echoes what was typed |
 | `AppDependencies` | Function-typed seams (`loadConfig`, `discoverConfig`, `configCandidates`, `listReleases`, `installFonts`, `expandDestination`) plus `environment` and `colours`; the effectful seams are ZIO effects. `production(env, tempDir)` is the composition root, building the TLS-hardened zio-http client via `ZioHttpClient.live`, `GitHubReleaseCatalogue`, `FontInstaller(http, tempDir, FcCacheRefresher(JdkProcessRunner(env)), urls = …)`, `ConfigLoader`/`ConfigDiscovery`/`ConfigLocations`, `PathExpander`, `OutputStyle.detect(env, TerminalProbe.isTerminal())`. It is also the only reader of the test hook `NERD_FONTS_INSTALLER_BASE_URL` (`AppDependencies.baseUrlVariable`): a non-blank value becomes `ReleaseUrls(Url(base))`, so the CI interrupt smoke (`scripts/ci/interrupt-smoke.sh`) can aim the binary's downloads and manifest fetch at a local stub; blank or unset keeps `ReleaseUrls.github`. The release catalogue (`--font-names`) always uses `GitHubReleaseCatalogue.defaultBaseUrl` |
-| `Application` | `run` dispatches on `CliMode`; `printFontNames` (explicit/env/discovered release, else `latest`, never announced — the one command that reaches the network without a config file), `resolveConfig` (explicit → env → discovered with `Using config <path>` → no-config failure), `selectRelease` (delegates to `ReleaseSelection.fromListing`: an empty listing is `NoReleases` whatever the selector), `install` (expand the destination, build the `InstallRequest`, run the engine through `ConsoleEventRenderer`) |
+| `Application` | `run` dispatches on `CliMode`; `printFontNames` (explicit/env/discovered release, else `latest`, never announced — the one command that reaches the network without a config file; it picks the release with `ReleaseSelection.fromListing`, so an empty listing is `NoReleases` whatever the selector), `resolveConfig` (explicit → env → discovered with `Using config <path>` → no-config failure), `install` (expand the destination, build the `InstallRequest`, run the engine through `ConsoleEventRenderer`) |
 | `AppOutcome` | `Installed`, `DryRunPrinted`, `FontNamesPrinted` |
-| `AppFailure` (+ `InterruptPhase`) | One stderr line per case and the only place the operation prefixes live: `Config(cause, rawPath)` → `load config <raw>: `, with `rawPath` also substituted back in for the absolute path `cause.render` would otherwise show (the raw `--config`/`$NERD_FONTS_INSTALLER_CONFIG` path is never absolutised, so both the prefix and the wrapped error echo the same raw text; `ConfigLocations.resolveExplicit` treats an empty raw path as `NotFound` outright rather than resolving it to the working directory); `DiscoveredConfig(cause)` → `load discovered config <path>: ` (bare for `NoWorkingDirectory`; no raw-path substitution, since a discovered candidate has no separate raw spelling), `NoConfig(candidates)` → the two hints, `Release`, `Destination`/`Install` → `install fonts: `, `Interrupted(Install | BeforeInstall)` |
+| `AppFailure` (+ `InterruptPhase`) | One stderr line per case and the only place the operation prefixes live: `Config(cause, path)` → `load config <raw>: `, with `path` also substituted back in for the absolute path `cause.render` would otherwise show (the raw `--config`/`$NERD_FONTS_INSTALLER_CONFIG` path is never absolutised, so both the prefix and the wrapped error echo the same raw text; `ConfigLocations.resolveExplicit` treats an empty raw path as `NotFound` outright rather than resolving it to the working directory); `DiscoveredConfig(cause)` → `load discovered config <path>: ` (bare for `NoWorkingDirectory`; no raw-path substitution, since a discovered candidate has no separate raw spelling), `NoConfig(candidates)` → the two hints, `Release`, `Destination`/`Install` → `install fonts: `, `Interrupted(Install | BeforeInstall)` |
 | `ExitCode.of` | `Right` → 0; `NoConfig`, `Release(NotFound | NoReleases)` → 2; every other `Left` → 1 |
 | `OutputStyle.detect(env, consoleAttached)` | `NO_COLOR` and `TERM=dumb` always win; otherwise a console, `CLICOLOR_FORCE` with any value but `0` (empty included), or `FORCE_COLOR` with a non-empty value other than `0` enables `Ansi` |
 | `ConsoleEventRenderer(out, err, colours)` | The only `InstallEventSink` in production: exhaustive match over the eight events, plan lines to stdout, everything else to stderr, the selected colours 63/42/214/81/39/219 through fansi in `Ansi` only, no locking |
@@ -117,7 +118,7 @@ or the argument array.
 Test-side helper: `cli.Fakes` (package-private) builds an `AppDependencies` whose every seam is a fake, and
 `Fakes.run(deps, args*)` captures both streams and the exit code.
 
-**Exit-code table** (the union of the parser's and `ExitCode.of`):
+**Exit-code table** (the union of the parser's, `ExitCode.of`'s and `app.Main`'s):
 
 | Situation | Code | Produced by |
 | --- | --- | --- |
@@ -125,7 +126,9 @@ Test-side helper: `cli.Fakes` (package-private) builds an `AppDependencies` whos
 | `--help`, `--version` | 0 | the hand-rolled parser |
 | unknown flag, single-dash long flag, missing option value | 2 | the hand-rolled parser (message to stderr) |
 | no config, unknown release tag, no releases | 2 | `ExitCode.of` |
-| everything else: config load/parse/validation, network, filesystem, extraction, checksum, `fc-cache`, interrupt | 1 | `ExitCode.of` |
+| everything else: config load/parse/validation, network, filesystem, extraction, checksum, `fc-cache` | 1 | `ExitCode.of` |
+| interrupt | 1 | `ExitCode.of` (`AppFailure.Interrupted`) or `Main.codeOf` (an externally interrupted fiber) |
+| second SIGINT while unwinding | 130 | `Main` (`Runtime.halt`) |
 
 
 ### `app` module — `io.worxbend.nerdfonts.app`
@@ -256,8 +259,11 @@ developer's own config and installs from it.
     `list Nerd Fonts releases: `, `locate current directory: `, `open <path>: `/`read <path>: `/`parse <path>: ` —
     so a rendered line can carry two prefixes chained together (e.g. `load config <path>: open <path>: no such
     file or directory`), not just `AppFailure`'s own.
-20. **Exit codes come from `ExitCode.of` or from the hand-rolled parser, nowhere else.** `Application` returns
-    values; no step chooses a number. The union of the two sources is the exit-code table above.
+20. **Exit codes come from `ExitCode.of`, from the hand-rolled parser, and at the process edge from `app.Main`,
+    nowhere else.** `Application` returns values; no step chooses a number. `Main.codeOf` maps a fiber that ended
+    interrupted (an external SIGINT, which is sticky, so `Cli`'s computed `Int` is never seen) to the `cli`
+    `ExitCode.failure` constant, choosing no number of its own; a second SIGINT while unwinding halts with 130
+    (`Runtime.halt`). The union of these sources is the exit-code table above.
 21. **`Application` never sees the argument array.** Parsing stops at `Cli`; everything below receives
     `CliOptions` and `AppDependencies`, which is what makes every §9 `cli` scenario a test on writers and an `Int`.
 
@@ -418,9 +424,10 @@ one concern per function; scaladoc on public types explains why, not what.
   the real error or fail a successful install.
 - **`--help` goes to stdout and exits 0.** `--help | less` is what people do, so usage goes to stdout with exit
   0; `-h`, `-help` and `--help` are all accepted, and there is no `-V`.
-- **The exit-code table is the union of the hand-rolled parser's and `ExitCode.of`.** The parser produces 2 for a
-  malformed command line (message to stderr) and 0 for `--help`/`--version`; every other code is `ExitCode.of`
-  (`AppFailure.NoConfig`, `ReleaseError.NoReleases` and `ReleaseError.NotFound` are 2). Both sources name their
+- **The exit-code table is the union of the hand-rolled parser's, `ExitCode.of`'s and `app.Main`'s.** The parser
+  produces 2 for a malformed command line (message to stderr) and 0 for `--help`/`--version`; `Main.codeOf` maps an
+  externally interrupted fiber to `ExitCode.failure` and a second SIGINT while unwinding halts with 130; every other
+  code is `ExitCode.of` (`AppFailure.NoConfig`, `ReleaseError.NoReleases` and `ReleaseError.NotFound` are 2). Both sources name their
   codes from one `ExitCode` value set so the two cannot drift.
 - **A hand-rolled argument parser, not zio-cli or picocli.** zio-cli was rejected on concrete evidence: it
   silently ignores an unknown flag and a single-dash long flag and still exits 0, so a mistyped `-dry-run` would

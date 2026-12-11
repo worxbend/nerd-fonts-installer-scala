@@ -124,10 +124,11 @@ fails the effect — never skipped), `ConfigError` ADT (`NotFound(path)`, `Unrea
   `environment` and `colours`. The effectful seams are ZIO effects — `loadConfig`
   (`os.Path => IO[ConfigError, InstallConfig]`), `discoverConfig`
   (`() => IO[ConfigError, Option[DiscoveredConfig]]`), `configCandidates` (`() => UIO[Vector[os.Path]]`),
-  `listReleases` (`IO[ReleaseError, Vector[Release]]`), `installFonts` (`IO[InstallError, Unit]`) and
+  `listReleases` (`() => IO[ReleaseError, Vector[Release]]`),
+  `installFonts` (`(InstallRequest, InstallEventSink) => IO[InstallError, Unit]`) and
   `expandDestination` (`DestinationPath => IO[PathError, os.Path]`). Tests substitute a fake at each seam.
 - `Application.run(options: CliOptions, deps: AppDependencies, out, err)`
-  composed of `resolveConfig`, `printFontNames`, `selectRelease`, `install`; never sees `args` or
+  composed of `resolveConfig`, `printFontNames` (selection through `ReleaseSelection.fromListing`), `install`; never sees `args` or
   the parser. Its result is `Either[AppFailure, AppOutcome]`. An overload takes an extra
   `restore: ZIO.InterruptibilityRestorer` so the caller opens the uninterruptible mask: `Cli` passes its own
   `restore`, so one uninterruptible region covers the run and the report of an interrupt, and an external
@@ -138,10 +139,12 @@ fails the effect — never skipped), `ConfigError` ADT (`NotFound(path)`, `Unrea
   `NoConfig(candidates: Vector[os.Path])`,
   `Release(ReleaseError)`, `Destination(PathError)`, `Install(InstallError)`, `Interrupted(phase)`. Every case
   renders one stderr line.
-- `ExitCode.of(result: Either[AppFailure, AppOutcome]): Int` — the only place application results become POSIX
+- `ExitCode.of(result: Either[AppFailure, AppOutcome]): Int` — where application results become POSIX
   codes: any `Right` → 0; `NoConfig`, `Release(NotFound | NoReleases)` → 2; every other `Left`
   → 1. The exit 2 for a malformed/unknown flag and the exit 0 for `--help`/`--version` are produced by the
-  hand-rolled parser (§7) and are the sole codes not routed through `ExitCode.of`.
+  hand-rolled parser (§7). At the process edge `app.Main`'s `Main.codeOf` maps a fiber that ended interrupted
+  (an external SIGINT) to the `cli` `ExitCode.failure` constant (1), and a second SIGINT while unwinding halts
+  with 130 (§6.8); no other code bypasses `ExitCode.of`.
 - `OutputStyle.detect(env, consoleAttached): UIO[ColourMode]`: `NO_COLOR` (any value) and `TERM=dumb` always
   win and give `Plain`; otherwise a console, `CLICOLOR_FORCE` with any value but `0` (empty included), or
   `FORCE_COLOR` with a non-empty value other than `0` turns `Ansi` on.
