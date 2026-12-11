@@ -649,6 +649,26 @@ object FontInstallerSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("plan names exactly the URLs and targets a real install fetches and writes, under an injected base"):
+      inWorkspace { (ws, root) =>
+        val mirror   = ReleaseUrls(Url("http://mirror.test/"))
+        val manifest = mirror.checksums(ReleaseSelector.Latest)
+        val download = mirror.download(ReleaseSelector.Latest, hack)
+        val http     = InMemoryHttpClient(
+          Map(manifest -> noManifest, download.url -> Response.ok(FontZips.family("Hack"))),
+        )
+        val engine   = installer(ws, http, urls = mirror)
+        val plan     = engine.plan(request(root, Vector(hack)))
+        engine.install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+          assertTrue(
+            plan.families == Vector(PlannedFamily(hack, download, root / "Hack")),
+            result == Right(()),
+            http.requests.map(_.url).filterNot(_ == manifest) == plan.families.map(_.url.url),
+            plan.families.forall(planned => os.isFile(planned.targetDir / "Hack.ttf")),
+          )
+        }
+      }
+    ,
     test("a truncated manifest keeps the digests parsed before the cut"):
       inWorkspace { (ws, root) =>
         val firstLine = s"${"a" * 64}  Hack.zip\n"
