@@ -244,6 +244,21 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     test("a HOCON environment substitution is rejected as a Parse error, not resolved"):
       parseFailure("fonts.conf", "release = ${HOME}\nfamilies = [Hack]\n")
     ,
+    test("a deeply nested YAML file is a Parse error, not a fatal stack overflow"):
+      tooDeep("fonts.yaml")
+    ,
+    test("a deeply nested HOCON file is a Parse error, not a fatal stack overflow"):
+      tooDeep("fonts.conf")
+    ,
+    test("a deeply nested JSON file is a Parse error, not a fatal stack overflow"):
+      tooDeep("fonts.json")
+    ,
+    test("a value of the wrong type is a one-line Parse error naming the key"):
+      wrongType("fonts.yaml", "refresh_font_cache: maybe\nfamilies: [Hack]\n")
+    ,
+    test("a HOCON value of the wrong type is a one-line Parse error naming the key"):
+      wrongType("fonts.conf", "refresh_font_cache = maybe\nfamilies = [Hack]\n")
+    ,
     test("a HOCON substitution of a key in the same file still resolves"):
       loaded("fonts.conf", "base = Hack\nfamilies = [${base}]\n").map(config =>
         assertTrue(families(config) == Right(Vector("Hack"))),
@@ -282,6 +297,30 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
           })
             && assertTrue(result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: "))),
         )
+    },
+  )
+
+  // Deep enough to overflow the parser's recursion on a default JVM stack, small enough to stay fast.
+  private val NestingDepth = 200000
+
+  private def tooDeep(name: String): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
+    TempDir.scoped("config-loader").flatMap { dir =>
+      load(dir, name, "[" * NestingDepth).either.map(result =>
+        assertTrue(result == Left(ConfigError.Parse(dir / name, "configuration is nested too deeply"))),
+      )
+    },
+  )
+
+  // zio-config's own wording, folded to one line with the offending key appended by `renderError`.
+  private def wrongType(name: String, text: String): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
+    TempDir.scoped("config-loader").flatMap { dir =>
+      load(dir, name, text).either.map(result =>
+        assertTrue(
+          result == Left(
+            ConfigError.Parse(dir / name, "Expected a boolean value, but found maybe at 'refresh_font_cache'"),
+          ),
+        ),
+      )
     },
   )
 

@@ -331,6 +331,10 @@ one concern per function; scaladoc on public types explains why, not what.
   `setUseSystemEnvironment(false)`; `ConfigLoader` hands the result to `TypesafeConfigProvider.fromTypesafeConfig`. A
   discovered file may sit in an untrusted working directory, and `include url(...)` would bypass the hardened
   HTTP client; in-file substitutions still resolve.
+- **Nesting depth is bounded by the stack, and an overflow is a `Parse` error.** Neither snakeyaml-engine nor
+  Typesafe Config caps nesting, and ZIO treats a `StackOverflowError` as fatal, so `ConfigLoader` catches
+  exactly that error while building the provider (YAML, JSON and HOCON alike) and reports
+  `ConfigError.Parse(path, "configuration is nested too deeply")` instead of crashing.
 - **Format is chosen by extension, and an unknown extension is fatal.** `.json` → JSON, `.yaml`/`.yml` → YAML,
   `.conf`/`.hocon` → HOCON (the last extension, case-insensitive); any other extension, or none, is
   `ConfigError.UnsupportedFormat`, which like every other `ConfigError` exits 1 (exit 2 is reserved for

@@ -164,7 +164,8 @@ passes `FamilyName.parse`. An unknown or missing file extension is fatal (`Unsup
 format guess. Only a bare `~` or a leading `~/` in `destination` is expanded. A discovered config that exists but cannot be read,
 parsed or validated is an error, never silently skipped in favour of the next candidate. HOCON/JSON includes
 and environment-variable substitution are not supported, so a config file found in an untrusted working
-directory cannot fetch another file or URL or read the environment.
+directory cannot fetch another file or URL or read the environment. Nesting depth (YAML, JSON and HOCON) is
+bounded by the stack, and an overflow is a parse error rather than a crash.
 
 ### Release artefacts
 

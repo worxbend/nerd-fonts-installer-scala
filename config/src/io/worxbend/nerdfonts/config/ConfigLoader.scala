@@ -49,9 +49,9 @@ object ConfigLoader:
       case error                  => ConfigError.Unreadable(path, Diagnostics.describe(error))
 
   // A malformed file fails one of two ways: the provider throws while parsing (YAML -> snakeyaml's
-  // `ParserException`, HOCON/JSON -> Typesafe `ConfigException.Parse`), before `load` runs, so provider
-  // construction is wrapped in `ZIO.attempt`; or a value will not fit the schema, which `load` reports as a
-  // `Config.Error`. Both collapse to a single `Parse` line.
+  // `ParserException`, HOCON/JSON -> Typesafe `ConfigException.Parse`, deep nesting -> `NestedTooDeeply`),
+  // before `load` runs, so provider construction is wrapped in `ZIO.attempt`; or a value will not fit the
+  // schema, which `load` reports as a `Config.Error`. Both collapse to a single `Parse` line.
   private def decode(path: os.Path, format: ConfigFormat, text: String): IO[ConfigError, ConfigDocument] =
     provider(format, text)
       .mapError(throwable => ConfigError.Parse(path, firstLine(throwable.getMessage)))
@@ -59,11 +59,22 @@ object ConfigLoader:
       .map(_.toDocument)
 
   private def provider(format: ConfigFormat, text: String): IO[Throwable, ConfigProvider] = ZIO.attempt(
-    format match
-      case ConfigFormat.Yaml                      => YamlConfigProvider.fromYamlString(text)
-      case ConfigFormat.Json | ConfigFormat.Hocon =>
-        TypesafeConfigProvider.fromTypesafeConfig(HardenedHocon.parse(text)),
+    boundedByStack(
+      format match
+        case ConfigFormat.Yaml                      => YamlConfigProvider.fromYamlString(text)
+        case ConfigFormat.Json | ConfigFormat.Hocon =>
+          TypesafeConfigProvider.fromTypesafeConfig(HardenedHocon.parse(text)),
+    ),
   )
+
+  // Neither snakeyaml-engine nor Typesafe Config limits nesting depth: both recurse once per level. ZIO treats a
+  // `StackOverflowError` as fatal, so a discovered file of nested brackets from an untrusted working directory
+  // would crash the process. Only that error is translated; everything else propagates unchanged.
+  private def boundedByStack(build: => ConfigProvider): ConfigProvider =
+    try build
+    catch case _: StackOverflowError => throw NestedTooDeeply()
+
+  final private class NestedTooDeeply extends RuntimeException("configuration is nested too deeply")
 
   private def firstLine(message: String): String = Option(message)
     .map(_.linesIterator)
