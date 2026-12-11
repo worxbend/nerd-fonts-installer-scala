@@ -175,6 +175,12 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
           result.left.map(_.render) == Left("unsafe font family name \"Hack/Regular\""),
         )
     ,
+    test("rejects a JSON family name holding an unpaired surrogate as unsafe"):
+      val text = "{\"release\":\"v3.4.0\",\"destination\":\"/tmp/fonts\",\"families\":[\"Foo\\uD800\"]}"
+      loadedIn("fonts.json", _ => text): (dir, result) =>
+        val unsafe = ConfigValidationError.InvalidFamily(FamilyNameError.Unsafe("Foo\uD800"))
+        assertTrue(result == Left(ConfigError.Invalid(dir / "fonts.json", unsafe)))
+    ,
     test("an empty file is a document with every key absent"):
       loaded("fonts.yaml", "").map(result =>
         assertTrue(result.left.map(_.render) == Left("at least one font family is required")),

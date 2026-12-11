@@ -19,6 +19,15 @@ object FamilyNameSuite extends ZIOSpecDefault:
         unsafeNames.map(FamilyName.parse) == unsafeNames.map(name => Left(FamilyNameError.Unsafe(name))),
       )
     ,
+    test("rejects a name holding an unpaired UTF-16 surrogate as unsafe"):
+      val loneSurrogates = Vector("Foo\uD800", "\uDC00", "\uDC00\uD800")
+      assertTrue(
+        loneSurrogates.map(FamilyName.parse) == loneSurrogates.map(name => Left(FamilyNameError.Unsafe(name))),
+      )
+    ,
+    test("accepts a name holding a valid surrogate pair unchanged"):
+      assertTrue(FamilyName.parse("Foo\uD83D\uDE00").map(_.value) == Right("Foo\uD83D\uDE00"))
+    ,
     test("rejects the empty name with its own error"):
       assertTrue(FamilyName.parse("") == Left(FamilyNameError.Empty))
     ,

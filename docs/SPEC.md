@@ -249,8 +249,8 @@ counts as not existing; any other unreadable candidate, such as permission denie
 env-var configs print nothing. `printFontNames` also falls back to a discovered config for `release` but never
 prints `Using config`.
 
-`FamilyName.parse(raw)` rejects: empty, `.`, `..`, any `/` or `\`, NUL, absolute paths, and anything whose base
-name differs from itself. Messages: `font family names cannot be empty`, `unsafe font family name "<name>"`.
+`FamilyName.parse(raw)` rejects: empty, `.`, `..`, any `/` or `\`, NUL, any unpaired UTF-16 surrogate, absolute
+paths, and anything whose base name differs from itself. Messages: `font family names cannot be empty`, `unsafe font family name "<name>"`.
 Config validation messages: `release is required`, `destination is required`,
 `at least one font family is required`, `duplicate font family "<name>"`.
 

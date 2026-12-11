@@ -25,11 +25,17 @@ object FamilyName:
     else Right(raw)
 
   // Absolute paths and names whose base name differs from themselves are implied by the separator check on
-  // POSIX, but each rule is kept explicit so the guard reads as the security argument it is.
+  // POSIX, but each rule is kept explicit so the guard reads as the security argument it is. A lone
+  // surrogate cannot be encoded into any path, so it is refused too.
   private def isUnsafe(raw: String): Boolean = raw == "." || raw == ".." ||
     raw.exists(c => c == '/' || c == '\\' || c == '\u0000') ||
     raw.startsWith("/") ||
-    PosixPath.baseName(raw) != raw
+    PosixPath.baseName(raw) != raw ||
+    hasUnpairedSurrogate(raw)
+
+  // `codePoints` merges a valid pair into one supplementary code point, so only an unpaired half stays in range.
+  private def hasUnpairedSurrogate(raw: String): Boolean =
+    raw.codePoints.anyMatch(cp => cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE)
 
   /** Plain UTF-16 text order (`String.compareTo`). */
   given Ordering[FamilyName] = Ordering.String

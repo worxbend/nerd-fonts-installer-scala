@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.PosixPath
 import zio.test.Gen
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -13,9 +14,9 @@ import zio.test.check
  */
 object FamilyNamePropertySuite extends ZIOSpecDefault:
   // Arbitrary strings rarely contain the interesting bytes, so half the inputs are drawn from a hazardous
-  // alphabet where separators, dots and NUL are common.
+  // alphabet where separators, dots, NUL and lone surrogates are common.
   private val hazardousChar: Gen[Any, Char] =
-    Gen.elements('a', 'Z', '0', '/', '\\', '.', '\u0000', ' ', '~', '-', '_', 'é')
+    Gen.elements('a', 'Z', '0', '/', '\\', '.', '\u0000', ' ', '~', '-', '_', 'é', '\uD800', '\uDC00')
 
   private val candidate: Gen[Any, String] = Gen.oneOf(
     Gen.string,
@@ -36,4 +37,5 @@ object FamilyNamePropertySuite extends ZIOSpecDefault:
 
   private def isBenign(value: String): Boolean = value.nonEmpty &&
     value != "." && value != ".." &&
-    !value.contains('/') && !value.contains('\\') && !value.contains('\u0000')
+    !value.contains('/') && !value.contains('\\') && !value.contains('\u0000') &&
+    PosixPath.building(os.root / value).isRight

@@ -167,8 +167,8 @@ developer's own config and installs from it.
 ## Invariants
 
 1. **The family-name trust boundary.** `FamilyName.parse` is the single path-traversal guard. It rejects the
-   empty string, `.`, `..`, any `/` or `\`, NUL, absolute paths and anything whose base name differs from
-   itself, with the documented messages verbatim. Every family name touches a path or a URL only as a `FamilyName`.
+   empty string, `.`, `..`, any `/` or `\`, NUL, any unpaired UTF-16 surrogate, absolute paths and anything
+   whose base name differs from itself, with the documented messages verbatim. Every family name touches a path or a URL only as a `FamilyName`.
    `Release.families` is deliberately `Vector[String]`: raw upstream asset stems are display data and are never
    converted. Configured names cross the boundary in `InstallConfig.validated` (reached from
    `ConfigDocument.validated`); checksum-manifest stems cross it in `ChecksumManifest.parse`, which skips any

@@ -49,6 +49,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - `--config /` and a `$TMPDIR` containing `..` no longer crash with a defect.
+- A family name with an unpaired UTF-16 surrogate is now refused as `unsafe font family name` instead of
+  crashing with a defect.
 - An interrupt (SIGINT) is reported as interrupted, with exit 1, in every phase, including dependency
   construction and while a sibling fails with a defect.
 
