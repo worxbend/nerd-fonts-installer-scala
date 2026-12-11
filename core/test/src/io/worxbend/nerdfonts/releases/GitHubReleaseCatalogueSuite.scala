@@ -269,4 +269,4 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         GitHubReleaseCatalogue.defaultPageLimit == ByteLimit.mebibytes(8),
         GitHubReleaseCatalogue.defaultPageTimeout == 30.seconds,
       ),
-  ) @@ TestAspect.withLiveClock
+  ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(zio.Duration.fromScala(60.seconds))

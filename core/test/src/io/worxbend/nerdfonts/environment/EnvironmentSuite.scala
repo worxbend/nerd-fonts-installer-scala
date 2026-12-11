@@ -50,8 +50,9 @@ object EnvironmentSuite extends ZIOSpecDefault:
         resolved == Left(EnvironmentError.NoWorkingDirectory("no such file or directory")),
       )
     ,
-    test("the system environment resolves an absolute home directory"):
-      Environment.System.homeDirectory.map(home => assertTrue(home.exists(_.toString.startsWith("/"))))
+    test("the system environment reads its home directory from $HOME"):
+      Environment.System.homeDirectory.either
+        .map(home => assertTrue(home == Environment.homeFrom(sys.env.get("HOME"))))
     ,
     test("the system environment reads real variables"):
       Environment.System.variable("PATH").map(value => assertTrue(value == sys.env.get("PATH")))

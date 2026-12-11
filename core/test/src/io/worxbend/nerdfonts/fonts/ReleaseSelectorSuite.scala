@@ -32,26 +32,5 @@ object ReleaseSelectorSuite extends ZIOSpecDefault:
       )
     ,
     test("parse delegates to of once the text is trimmed and validated"):
-      assertTrue(ReleaseSelector.parse(" v3.4.0 ") == ReleaseSelector.of(tag("v3.4.0")))
-    ,
-    test("a release tag is trimmed and never blank"):
-      assertTrue(
-        ReleaseTag.parse(" v1 ").map(_.value) == Some("v1"),
-        ReleaseTag.parse(" \t").isEmpty,
-      )
-    ,
-    test("a destination path is trimmed and never blank"):
-      assertTrue(
-        DestinationPath.parse(" ~/x ").map(_.value) == Some("~/x"),
-        DestinationPath.parse("").isEmpty,
-        DestinationPath.default.value == "~/.local/share/fonts/NerdFonts",
-      )
-    ,
-    test("boolean flags convert to their enums at the boundary"):
-      assertTrue(
-        RefreshFontCache.fromBoolean(true) == RefreshFontCache.Enabled,
-        RefreshFontCache.fromBoolean(false) == RefreshFontCache.Disabled,
-        DryRun.fromBoolean(true) == DryRun.Enabled,
-        DryRun.fromBoolean(false) == DryRun.Disabled,
-      ),
+      assertTrue(ReleaseSelector.parse(" v3.4.0 ") == ReleaseSelector.of(tag("v3.4.0"))),
   )

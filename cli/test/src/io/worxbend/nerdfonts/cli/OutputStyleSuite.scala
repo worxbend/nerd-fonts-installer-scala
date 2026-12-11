@@ -30,6 +30,18 @@ object OutputStyleSuite extends ZIOSpecDefault:
     test("a dumb terminal is plain"):
       detect(Map("TERM" -> "dumb"), consoleAttached = true).map(mode => assertTrue(mode == ColourMode.Plain))
     ,
+    test("a dumb terminal wins over CLICOLOR_FORCE"):
+      detect(Map("TERM" -> "dumb", "CLICOLOR_FORCE" -> "1"), consoleAttached = false)
+        .map(mode => assertTrue(mode == ColourMode.Plain))
+    ,
+    test("a dumb terminal wins over FORCE_COLOR"):
+      detect(Map("TERM" -> "dumb", "FORCE_COLOR" -> "1"), consoleAttached = false)
+        .map(mode => assertTrue(mode == ColourMode.Plain))
+    ,
+    test("NO_COLOR wins over CLICOLOR_FORCE"):
+      detect(Map("NO_COLOR" -> "", "CLICOLOR_FORCE" -> "1"), consoleAttached = false)
+        .map(mode => assertTrue(mode == ColourMode.Plain))
+    ,
     test("CLICOLOR_FORCE enables colour without a console"):
       detect(Map("CLICOLOR_FORCE" -> "1"), consoleAttached = false)
         .map(mode => assertTrue(mode == ColourMode.Ansi))
