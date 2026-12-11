@@ -247,8 +247,10 @@ developer's own config and installs from it.
 ## Conventions that reviewers enforce
 
 Braceless Scala 3; explicit return types on public members; opaque types and enums for domain values; `Either`
-with a sealed error ADT per concern, each with a `render` that yields the message without any operation
-prefix (the caller adds `download <url>: `, `list Nerd Fonts releases: ` and so on); no class-level `var`;
+with a sealed error ADT per concern, each with a `render` that gives the wording for its own step and may
+carry that step's operation prefix (`open <path>: `, `list Nerd Fonts releases: `, `download <url>: `; see
+invariant 19); only `AppFailure` adds the top-level `load config`, `load discovered config` and
+`install fonts` prefixes; no class-level `var`;
 no `null`, `return`, `while` or mutable collections outside test fakes;
 one concern per function; scaladoc on public types explains why, not what.
 

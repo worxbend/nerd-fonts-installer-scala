@@ -41,11 +41,11 @@ object ConfigLocations:
    * Resolves an explicit (`--config` or `$NERD_FONTS_INSTALLER_CONFIG`) path to the absolute path the loader
    * needs, against the working directory when it is relative; the caller keeps the raw text for its message.
    *
-   * An absolute path needs no working directory, so its absence only fails a relative one. Anything argv or an
-   * environment variable can carry is a well-formed POSIX path (no NUL), so `Path.of` cannot throw here. An empty
-   * `raw` would resolve to the working directory itself, which must not be opened as a file: reporting
-   * `NotFound(cwd)` directly gives the expected `no such file or directory` instead of a different error shape
-   * (`Is a directory`).
+   * An absolute path needs no working directory, so its absence only fails a relative one. `Path.of` can still
+   * throw `InvalidPathException`: under a non-UTF-8 `sun.jnu.encoding` (`LANG=C`) a non-ASCII argument decodes
+   * to unmappable text, and that surfaces as a defect today. An empty `raw` would resolve to the working
+   * directory itself, which must not be opened as a file: reporting `NotFound(cwd)` directly gives the expected
+   * `no such file or directory` instead of a different error shape (`Is a directory`).
    */
   def resolveExplicit(raw: String, env: Environment): IO[ConfigError, os.Path] =
     val path = Path.of(raw)

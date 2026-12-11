@@ -44,7 +44,8 @@ object ConfigLoader:
    *   - `Parse` when the text is malformed or a value does not fit the schema;
    *   - `Invalid` when the decoded document breaks a validation rule (§4).
    *
-   * Only `NotFound` is meant to be skippable by discovery; every other case is a real failure of that file.
+   * Which of these discovery may skip is decided by `ConfigDiscovery` (`NotFound`, and an `Unreadable` under a
+   * regular-file parent); every case stays distinguishable so it can.
    */
   def load(path: os.Path): IO[ConfigError, InstallConfig] =
     for

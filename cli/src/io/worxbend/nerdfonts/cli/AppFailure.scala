@@ -8,9 +8,10 @@ import io.worxbend.nerdfonts.releases.ReleaseError
 
 /**
  * Why a run did not reach a successful outcome. Every case renders exactly one stderr line, and this is the
- * only place the operation prefixes (`load config <path>: `, `load discovered config <path>: `,
- * `install fonts: `) are added: the nested error ADTs render their detail only, so the same `ConfigError`
- * reads differently depending on how the file was chosen.
+ * only place the top-level prefixes (`load config <path>: `, `load discovered config <path>: `,
+ * `install fonts: `) are added. The nested error ADTs render the wording for their own step and may carry that
+ * step's prefix (`open <path>: `, `list Nerd Fonts releases: `), so the same `ConfigError` reads differently
+ * depending on how the file was chosen.
  */
 enum AppFailure:
   /** An explicit `--config` or `$NERD_FONTS_INSTALLER_CONFIG` file failed; `path` is the text as given. */

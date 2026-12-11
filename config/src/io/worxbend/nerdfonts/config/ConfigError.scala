@@ -7,8 +7,9 @@ import io.worxbend.nerdfonts.fonts.Quoting
 /**
  * Why a configuration file could not become an `InstallConfig`.
  *
- * `render` yields the detail only: the CLI prefixes it with `load config <path>: ` or
- * `load discovered config <path>: ` depending on how the path was chosen, so one error type serves both routes.
+ * `render` yields the step wording, including its own `open/read/parse <path>: ` step prefix, and the CLI adds
+ * the outer `load config <path>: ` or `load discovered config <path>: ` prefix depending on how the path was
+ * chosen, so one error type serves both routes.
  * `NotFound` is kept apart from `Unreadable` because discovery skips the former (and an `Unreadable` under a
  * regular-file parent, which cannot exist); a candidate that exists but cannot be read or parsed is fatal,
  * since it is almost certainly the file the user meant.
