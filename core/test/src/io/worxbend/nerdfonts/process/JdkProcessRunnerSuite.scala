@@ -65,7 +65,12 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
       runner
         .run(ProcessSpec(Vector.empty))
         .either
-        .map(result => assertTrue(result == Left(ProcessError.Failed("", "empty command"))))
+        .map(result =>
+          assertTrue(
+            result == Left(ProcessError.Failed("", "empty command")),
+            result.left.map(_.render) == Left("empty command"),
+          ),
+        )
     ,
     test("feeds stdin from a file"):
       withTempDir: dir =>

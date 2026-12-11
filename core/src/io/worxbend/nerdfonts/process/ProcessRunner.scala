@@ -62,4 +62,5 @@ enum ProcessError:
 
   def render: String = this match
     case NotFound(command)      => s"$command: executable file not found in PATH"
+    case Failed("", cause)      => cause
     case Failed(command, cause) => s"$command: $cause"
