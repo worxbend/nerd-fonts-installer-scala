@@ -170,8 +170,11 @@ object ZioHttpClient:
    * The only client timer is the connect attempt. zio-http's default idle timeout of 50 seconds would
    * install a Netty read timeout and close a quiet transfer inside the caller's deadline.
    */
-  val hardenedClient: ZLayer[Any, Throwable, Client] = ZLayer.make[Client](
-    ZLayer.succeed(clientConfig),
+  val hardenedClient: ZLayer[Any, Throwable, Client] = clientWith(clientConfig)
+
+  /** The one Netty `Client` wiring, over `config`; tests reuse it to swap only the trust store. */
+  private[http] def clientWith(config: ZClient.Config): ZLayer[Any, Throwable, Client] = ZLayer.make[Client](
+    ZLayer.succeed(config),
     ZClient.customized,
     NettyClientDriver.live,
     ZLayer.succeed(NettyConfig.default),
@@ -182,7 +185,7 @@ object ZioHttpClient:
    * The `HttpClient` port, wired onto whatever `Client` is in the environment. TLS validation and timeouts
    * come from that `Client`, so this layer alone does not meet the TLS invariant: [[live]]
    * (`hardenedClient >>> layer`) is the only wiring that does. `layer` exists for tests that swap the trust
-   * store.
+   * store through `clientWith`.
    */
   val layer: ZLayer[Client, Nothing, HttpClient] = ZLayer.fromFunction(ZioHttpClient(_))
 

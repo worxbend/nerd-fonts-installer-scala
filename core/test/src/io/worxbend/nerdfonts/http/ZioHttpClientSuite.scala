@@ -21,13 +21,8 @@ import zio.Scope
 import zio.ZIO
 import zio.ZLayer
 import zio.durationInt
-import zio.http.Client
 import zio.http.ClientSSLConfig
-import zio.http.DnsResolver
 import zio.http.URL
-import zio.http.ZClient
-import zio.http.netty.NettyConfig
-import zio.http.netty.client.NettyClientDriver
 import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
@@ -68,7 +63,9 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
 
   /** A loopback server stopped with the scope; yields its origin, `http://127.0.0.1:<port>`. */
   private def serving(respond: HttpExchange => Served): ZIO[Scope, Nothing, String] = ZIO
-    .acquireRelease(ZIO.succeed(startServer(respond)))(server => ZIO.succeed(server.stop(0)))
+    .acquireRelease(ZIO.attemptBlockingIO(startServer(respond)).orDie)(server =>
+      ZIO.attemptBlocking(server.stop(0)).orDie,
+    )
     .map(server => s"http://127.0.0.1:${server.getAddress.getPort}")
 
   /** The credential headers a request carried, keyed by the name asked for; the JDK server matches case-insensitively. */
@@ -109,7 +106,9 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
 
   /** A loopback TLS server presenting `keyStore`'s certificate, stopped with the scope; yields its origin. */
   private def servingTls(keyStore: String): ZIO[Scope, Throwable, String] = ZIO
-    .acquireRelease(ZIO.attempt(startTlsServer(keyStore)))(server => ZIO.succeed(server.stop(0)))
+    .acquireRelease(ZIO.attemptBlocking(startTlsServer(keyStore)))(server =>
+      ZIO.attemptBlocking(server.stop(0)).orDie,
+    )
     .map(server => s"https://127.0.0.1:${server.getAddress.getPort}")
 
   private def startTlsServer(keyStore: String): HttpsServer =
@@ -131,21 +130,15 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     keyStore
 
   /** `ZioHttpClient.hardenedClient`'s wiring and config, with only the trust store swapped for `keyStore`. */
-  private def clientTrusting(keyStore: String): ZLayer[Any, Throwable, HttpClient] = ZLayer.make[Client](
-    ZLayer.succeed(
-      ZioHttpClient.clientConfig.ssl(
-        ClientSSLConfig
-          .FromJavaxNetSsl()
-          .trustManagerKeyStoreType("PKCS12")
-          .trustManagerResource(keyStore)
-          .trustManagerPassword(keyStorePassword)
-          .build(),
-      ),
+  private def clientTrusting(keyStore: String): ZLayer[Any, Throwable, HttpClient] = ZioHttpClient.clientWith(
+    ZioHttpClient.clientConfig.ssl(
+      ClientSSLConfig
+        .FromJavaxNetSsl()
+        .trustManagerKeyStoreType("PKCS12")
+        .trustManagerResource(keyStore)
+        .trustManagerPassword(keyStorePassword)
+        .build(),
     ),
-    ZClient.customized,
-    NettyClientDriver.live,
-    ZLayer.succeed(NettyConfig.default),
-    DnsResolver.default,
   ) >>> ZioHttpClient.layer
 
   private def tlsGet(served: String): ZIO[HttpClient, Throwable, Either[HttpError, String]] = ZIO.scoped:
