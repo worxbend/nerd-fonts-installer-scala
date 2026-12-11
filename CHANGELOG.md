@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows
 
 - `AppFailure.render` now returns terminal-safe text: control characters become `?`, as in every other
   public error ADT's `render`. The CLI's stderr output is unchanged.
+- `ProcessError.render` and `EnvironmentError.render` (and so `FontCacheError.render`, through its parts) now
+  return terminal-safe text: control characters become `?`. The CLI's output is unchanged.
 - HOCON and JSON config files can no longer use `include` or substitute system environment variables, and
   YAML config files can no longer substitute them either: a `${NAME}` plain scalar is now a parse error, as
   SPEC §4 already said.

@@ -33,9 +33,9 @@ enum FontCacheError:
   case Exit(status: ExitStatus)
 
   /**
-   * The message after the `run fc-cache for <root>: ` prefix, which the engine adds, not this method. Not
-   * `TerminalSafe`-sanitised: it is meant to be embedded in a wrapper that is, such as
-   * `InstallError.FontCache` (ARCHITECTURE invariant 18).
+   * The message form after the `run fc-cache for <root>: ` prefix, which the engine adds, not this method;
+   * `TerminalSafe`-sanitised through its parts (`ProcessError.render`, `ExitStatus.render`), like every public
+   * error ADT's render (ARCHITECTURE invariant 18).
    */
   def render: String = this match
     case Launch(cause) => cause.render

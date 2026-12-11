@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.process
 
+import io.worxbend.nerdfonts.TerminalSafe
+
 import zio.IO
 import zio.UIO
 
@@ -75,10 +77,12 @@ enum ProcessError:
   case Failed(command: String, cause: String)
 
   /**
-   * The message form, `<program>: <cause>`. The text is not sanitised: it is meant to be embedded in a wrapper
-   * that is, such as `FontCacheError` inside `InstallError`.
+   * The message form, `<program>: <cause>`; `TerminalSafe`-sanitised, like every public error ADT's render
+   * (ARCHITECTURE invariant 18): the program name and the platform cause are not trusted text.
    */
-  def render: String = this match
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case NotFound("")           => "executable file not found in PATH"
     case NotFound(command)      => s"$command: executable file not found in PATH"
     case Failed("", cause)      => cause

@@ -163,6 +163,12 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         ProcessError.Failed("fc-cache", "permission denied").render == "fc-cache: permission denied",
       )
     ,
+    test("process errors render terminal-safe text"):
+      assertTrue(
+        ProcessError.NotFound("fc\u001bcache").render == "fc?cache: executable file not found in PATH",
+        ProcessError.Failed("fc\u001bcache", "bad\u0007").render == "fc?cache: bad?",
+      )
+    ,
     test("a relative or empty PATH entry is never searched, so a cwd binary cannot shadow the real one"):
       Workspace.use("process-runner"): dir =>
         val impostor = dir / "fc-cache"

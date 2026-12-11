@@ -54,5 +54,12 @@ object FcCacheRefresherSuite extends ZIOSpecDefault:
       FcCacheRefresher(runner)
         .refresh(root)
         .either
-        .map(result => assertTrue(result == Left(FontCacheError.Launch(error)))),
+        .map(result => assertTrue(result == Left(FontCacheError.Launch(error))))
+    ,
+    test("a launch error renders terminal-safe text through its cause"):
+      assertTrue(
+        FontCacheError
+          .Launch(ProcessError.NotFound("a\u001b"))
+          .render == "a?: executable file not found in PATH",
+      ),
   )

@@ -79,5 +79,8 @@ object EnvironmentSuite extends ZIOSpecDefault:
       )
     ,
     test("an environment error renders its cause"):
-      assertTrue(EnvironmentError.NoWorkingDirectory("boom").render == "boom"),
+      assertTrue(EnvironmentError.NoWorkingDirectory("boom").render == "boom")
+    ,
+    test("an environment error renders terminal-safe text"):
+      assertTrue(EnvironmentError.NoWorkingDirectory("x\u001by").render == "x?y"),
   )

@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.environment
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.TerminalSafe
 
 import java.nio.file.Path
 
@@ -93,8 +94,13 @@ object Environment:
 enum EnvironmentError:
   case NoWorkingDirectory(cause: String)
 
-  /** The platform's message alone, with no prefix and not `TerminalSafe`-sanitised. */
-  def render: String = this match
+  /**
+   * The message form, the platform's message alone with no prefix; `TerminalSafe`-sanitised, like every public
+   * error ADT's render (ARCHITECTURE invariant 18).
+   */
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case NoWorkingDirectory(cause) => cause
 
   /** [[render]] as the failed `locate current directory: ` step, shared by every error that wraps this one. */
