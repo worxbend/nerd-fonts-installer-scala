@@ -91,14 +91,20 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           result <- runner.run(spec).map(_.stdout).either
         yield assertTrue(result == Right("from file"))
     ,
-    test("discards stderr when asked and still reports the exit status"):
+    test("discards stderr when asked and still captures stdout and the exit status"):
       Workspace.use("process-runner"): dir =>
-        val spec = ProcessSpec(
-          Vector("ls", (dir / "missing").toString),
-          stderr = Stderr.Discard,
-          stdout = Stdout.Capture,
-        )
-        runner.run(spec).either.map(result => assertTrue(result.exists(!_.exit.isSuccess)))
+        val script = dir / "noisy"
+        val spec   = ProcessSpec(Vector(script.toString), stderr = Stderr.Discard, stdout = Stdout.Capture)
+        for
+          _      <- writeExecutable(script, "#!/bin/sh\necho out\necho err >&2\nexit 3\n")
+          result <- runner.run(spec).either
+        yield assertTrue(result == Right(ProcessResult(ExitStatus.of(3), "out\n")))
+    ,
+    test("a program name that cannot form a path is not found rather than a defect"):
+      for
+        found  <- runner.lookPath("a\u0000b")
+        result <- runner.run(ProcessSpec(Vector("a\u0000b"))).either
+      yield assertTrue(found == None, result == Left(ProcessError.NotFound("a\u0000b")))
     ,
     test("lookPath finds an executable file on PATH and ignores a plain file"):
       Workspace.use("process-runner"): dir =>
