@@ -23,5 +23,15 @@ object PosixPathSuite extends ZIOSpecDefault:
       assertTrue(PosixPath.absolute("/x") == Some(os.root / "x"))
     ,
     test("absolute rejects a relative or empty value instead of resolving it"):
-      assertTrue(PosixPath.absolute("x").isEmpty, PosixPath.absolute("").isEmpty),
+      assertTrue(PosixPath.absolute("x").isEmpty, PosixPath.absolute("").isEmpty)
+    ,
+    test("extension is the text after the last dot, folded to lower case"):
+      val cases = List(
+        "a"        -> None,
+        "a."       -> Some(""),
+        ".ttf"     -> Some("ttf"),
+        "A.TTF"    -> Some("ttf"),
+        "a.b.Conf" -> Some("conf"),
+      )
+      assertTrue(cases.map((name, _) => PosixPath.extension(name)) == cases.map((_, expected) => expected)),
   )

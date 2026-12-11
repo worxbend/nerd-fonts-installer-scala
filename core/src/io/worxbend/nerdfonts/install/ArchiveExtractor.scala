@@ -16,7 +16,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
-import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
@@ -46,8 +45,8 @@ object ArchiveExtractor:
   /**
    * Extracts on the blocking pool, one entry per blocking step. An interrupt (SIGINT, a failing sibling, the
    * family deadline) is honoured between entries; a single entry's inflate, write and fsync run to completion,
-   * because `attemptBlockingIO` never interrupts its thread. Any exception escaping the internals (already
-   * carefully caught: the per-entry writer catches its own I/O failures), such as a failure to close the archive, is a defect.
+   * because `attemptBlockingIO` never interrupts its thread. The per-entry writer turns its own I/O failures
+   * into typed errors; any other exception that escapes, such as a failure to close the archive, is a defect.
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
     extractFrom(blockingStep(open(zip)), zip, into, limits)
@@ -123,7 +122,10 @@ object ArchiveExtractor:
   ): Either[ArchiveError, Progress] =
     capped(session, entry, progress)(drainCapped(session, entry.getName))(_.addBytes(_))
 
-  /** Refuses a declared size over the caps, runs `move`, records its byte count, then checks the running total. */
+  /**
+   * Refuses a declared size over the caps, runs `move`, records its byte count, then checks the running
+   * total.
+   */
   private def capped(session: Session, entry: ZipEntry, progress: Progress)(
       move: => Either[ArchiveError, Long],
   )(record: (Progress, Long) => Progress): Either[ArchiveError, Progress] =
@@ -138,16 +140,17 @@ object ArchiveExtractor:
   // as one `ArchiveError.Open`; only a failure while writing a font file is an entry-level `Copy` error.
   private def drainCapped(session: Session, name: String): Either[ArchiveError, Long] =
     transferCapped(session, OutputStream.nullOutputStream()) match
-      case Left(error)       => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))
-      case Right(None)       =>
+      case Left(error)                 => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))
+      case Right(Transfer.Exceeded)    =>
         Left(ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, session.limits.fontFile)))
-      case Right(Some(read)) => Right(read)
+      case Right(Transfer.Moved(read)) => Right(read)
 
   // Copies the current entry into `sink` capped at `fontFile + 1`, so an entry that runs past the limit is
-  // detected without buffering. `None` means the entry exceeded the limit.
-  private def transferCapped(session: Session, sink: OutputStream): Either[IOException, Option[Long]] =
+  // detected without buffering.
+  private def transferCapped(session: Session, sink: OutputStream): Either[IOException, Transfer] =
     val capped = BoundedInputStream(session.entries, session.limits.fontFile, Overflow.Reject)
-    catching[IOException](capped.transferTo(sink)).map(moved => Option.when(!capped.exceeded)(moved))
+    catching[IOException](capped.transferTo(sink)).map: moved =>
+      if capped.exceeded then Transfer.Exceeded else Transfer.Moved(moved)
 
   private def finished(zip: os.Path, progress: Progress): Either[ArchiveError, ExtractedCount] =
     if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
@@ -215,9 +218,9 @@ object ArchiveExtractor:
       target: os.Path,
       name: String,
   ): Either[ArchiveEntryError, Long] = transferCapped(session, out) match
-    case Left(error)          => Left(ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)))
-    case Right(None)          => Left(ArchiveEntryError.Oversize(name, session.limits.fontFile))
-    case Right(Some(written)) => Right(written)
+    case Left(error)                    => Left(ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)))
+    case Right(Transfer.Exceeded)       => Left(ArchiveEntryError.Oversize(name, session.limits.fontFile))
+    case Right(Transfer.Moved(written)) => Right(written)
 
   private def sync(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
     catching[IOException](channel.force(true)).left
@@ -228,9 +231,12 @@ object ArchiveExtractor:
       .map(error => ArchiveEntryError.Finalize(target, Diagnostics.describe(error)))
 
   /** The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`). */
-  private def isFontFile(base: String): Boolean = base.lastIndexOf('.') match
-    case -1    => false
-    case index => fontExtensions.contains(base.substring(index + 1).toLowerCase(Locale.ROOT))
+  private def isFontFile(base: String): Boolean = PosixPath.extension(base).exists(fontExtensions.contains)
+
+  /** How one capped transfer of the current entry ended. */
+  private enum Transfer:
+    case Moved(bytes: Long)
+    case Exceeded
 
   /** One extraction pass: the archive being read and where its fonts go. */
   final private case class Session(zip: os.Path, into: os.Path, limits: SizeLimits, entries: ZipInputStream)
@@ -292,13 +298,17 @@ enum ArchiveEntryError:
   // The target's last segment is the raw entry base name, and `cause` repeats that path. `ArchiveEntryError`
   // is public and a library caller may print `render` directly, so both are sanitised here as well as on
   // `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
-  def render: String =
-    def sanitized(value: String): String = TerminalSafe.sanitize(value)
-    this match
-      case InvalidName(entry, cause)  => s"invalid font file name ${sanitized(entry)}: ${sanitized(cause)}"
-      case Create(target, cause)      => s"create font file ${sanitized(target.toString)}: ${sanitized(cause)}"
-      case Copy(entry, target, cause) =>
-        s"copy font file ${sanitized(entry)} to ${sanitized(target.toString)}: ${sanitized(cause)}"
-      case Oversize(entry, limit)     => s"font file ${sanitized(entry)} exceeds ${limit.render} byte limit"
-      case Flush(target, cause)       => s"flush font file ${sanitized(target.toString)}: ${sanitized(cause)}"
-      case Finalize(target, cause)    => s"finalize font file ${sanitized(target.toString)}: ${sanitized(cause)}"
+  def render: String = this match
+    case InvalidName(entry, cause)  =>
+      s"invalid font file name ${TerminalSafe.sanitize(entry)}: ${TerminalSafe.sanitize(cause)}"
+    case Create(target, cause)      =>
+      s"create font file ${TerminalSafe.sanitize(target.toString)}: ${TerminalSafe.sanitize(cause)}"
+    case Copy(entry, target, cause) =>
+      val shown = s"${TerminalSafe.sanitize(entry)} to ${TerminalSafe.sanitize(target.toString)}"
+      s"copy font file $shown: ${TerminalSafe.sanitize(cause)}"
+    case Oversize(entry, limit)     =>
+      s"font file ${TerminalSafe.sanitize(entry)} exceeds ${limit.render} byte limit"
+    case Flush(target, cause)       =>
+      s"flush font file ${TerminalSafe.sanitize(target.toString)}: ${TerminalSafe.sanitize(cause)}"
+    case Finalize(target, cause)    =>
+      s"finalize font file ${TerminalSafe.sanitize(target.toString)}: ${TerminalSafe.sanitize(cause)}"

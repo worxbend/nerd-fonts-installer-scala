@@ -1,6 +1,6 @@
 package io.worxbend.nerdfonts.config
 
-import java.util.Locale
+import io.worxbend.nerdfonts.PosixPath
 
 /**
  * Which reader a file gets, decided by its last extension alone, compared case-insensitively. Each case owns
@@ -19,15 +19,10 @@ private[config] enum ConfigFormat(val extensions: Vector[String]):
   case Hocon extends ConfigFormat(Vector("conf", "hocon"))
 
 private[config] object ConfigFormat:
-  // The root has no file name, so it takes the no-extension route instead of `path.last` throwing.
+  // The root has no file name, so it takes the no-extension route instead of `path.last` throwing. A leading
+  // dot counts as an extension (`.json` is JSON), unlike `os.Path.ext`; the dot is kept for the error payload.
   def of(path: os.Path): Either[ConfigError, ConfigFormat] =
-    val extension = dottedExtension(path.lastOpt.getOrElse("")).toLowerCase(Locale.ROOT)
+    val extension = PosixPath.extension(path.lastOpt.getOrElse("")).fold("")("." + _)
     values
       .find(_.extensions.exists(known => s".$known" == extension))
       .toRight(ConfigError.UnsupportedFormat(path, extension))
-
-  // The extension is taken from the last dot onward, keeping the dot and treating a leading dot as an
-  // extension (`.json` is JSON), unlike `os.Path.ext`.
-  private def dottedExtension(fileName: String): String = fileName.lastIndexOf('.') match
-    case -1    => ""
-    case index => fileName.substring(index)

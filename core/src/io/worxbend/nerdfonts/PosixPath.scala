@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts
 
+import java.util.Locale
+
 import scala.util.Try
 
 /**
@@ -9,6 +11,14 @@ import scala.util.Try
 private[nerdfonts] object PosixPath:
   /** The last `/`-separated element, or `""` when the name is empty or ends with `/`. */
   def baseName(name: String): String = name.substring(name.lastIndexOf('/') + 1)
+
+  /**
+   * The text after the last `.` of `name`, folded with `Locale.ROOT`; a leading dot counts (`.ttf` is `ttf`),
+   * a trailing dot gives `""`, and a name without a dot has no extension.
+   */
+  def extension(name: String): Option[String] = name.lastIndexOf('.') match
+    case -1    => None
+    case index => Some(name.substring(index + 1).toLowerCase(Locale.ROOT))
 
   /**
    * `raw` as a path only when it is absolute and the platform accepts it; a relative value is `None`, never
