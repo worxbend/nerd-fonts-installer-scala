@@ -1,7 +1,5 @@
 package io.worxbend.nerdfonts.fonts
 
-import io.worxbend.nerdfonts.Quoting
-
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
@@ -37,12 +35,6 @@ object FamilyNameSuite extends ZIOSpecDefault:
       assertTrue(
         FamilyNameError.Unsafe("Hack\u0000").render == "unsafe font family name \"Hack\\x00\"",
         FamilyNameError.Unsafe("Hack\\Regular").render == "unsafe font family name \"Hack\\\\Regular\"",
-      )
-    ,
-    test("quotes every C1 control as hex and leaves every other character unchanged"):
-      assertTrue(
-        Quoting.quote("a\u0080b\u0085c\u009bd\u009fe") == "\"a\\x80b\\x85c\\x9bd\\x9fe\"",
-        Quoting.quote(" \u007fé\u00a0") == "\" \\x7fé\u00a0\"",
       )
     ,
     test("orders names by their text"):

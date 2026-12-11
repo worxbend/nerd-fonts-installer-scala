@@ -242,8 +242,15 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       assertTrue(decoded == expected)
     ,
     test("families are the sorted unique zip stems, case-insensitively on the extension"):
-      val assets =
-        Vector("JetBrainsMono.zip", "README.md", "Hack.ZIP", "JetBrainsMono.zip", "SymbolsOnly.tar.xz")
+      val assets = Vector(
+        "JetBrainsMono.zip",
+        "README.md",
+        "Hack.ZIP",
+        "JetBrainsMono.zip",
+        "SymbolsOnly.tar.xz",
+        ".zip",
+        ".ZIP",
+      )
       assertTrue(ReleasePageDecoder.familiesFromAssets(assets) == Vector("Hack", "JetBrainsMono"))
     ,
     // Locale independence (a Turkish default locale must not break `.ZIP`) is enforced statically by the

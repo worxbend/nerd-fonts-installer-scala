@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.TestValues.tag
+
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
@@ -24,13 +26,13 @@ object ReleaseSelectorSuite extends ZIOSpecDefault:
     ,
     test("of classifies an already-validated tag without re-parsing it"):
       assertTrue(
-        ReleaseSelector.of(ReleaseTag.parse("latest").get) == ReleaseSelector.Latest,
-        ReleaseSelector.of(ReleaseTag.parse("v3.4.0").get) ==
-          ReleaseSelector.Tagged(ReleaseTag.parse("v3.4.0").get),
+        ReleaseSelector.of(tag("latest")) == ReleaseSelector.Latest,
+        ReleaseSelector.of(tag("v3.4.0")) ==
+          ReleaseSelector.Tagged(tag("v3.4.0")),
       )
     ,
     test("parse delegates to of once the text is trimmed and validated"):
-      assertTrue(ReleaseSelector.parse(" v3.4.0 ") == ReleaseSelector.of(ReleaseTag.parse("v3.4.0").get))
+      assertTrue(ReleaseSelector.parse(" v3.4.0 ") == ReleaseSelector.of(tag("v3.4.0")))
     ,
     test("a release tag is trimmed and never blank"):
       assertTrue(

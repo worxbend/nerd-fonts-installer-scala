@@ -8,6 +8,12 @@ package io.worxbend.nerdfonts.fonts
  */
 enum ReleaseSelector:
   case Latest
+
+  /**
+   * A specific release. `ReleaseSelector.of` and `ReleaseSelector.parse` are the canonical constructors: a
+   * `Tagged` built directly from the `latest` keyword is not normalised to `Latest`, so it selects a release
+   * literally tagged `latest` (the `releases/download/<tag>/...` URL shape).
+   */
   case Tagged(tag: ReleaseTag)
 
   /** The configuration spelling: `latest` or the tag itself. */
