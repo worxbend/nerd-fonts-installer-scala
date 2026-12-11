@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.Workspace
 
 import java.io.IOException
 

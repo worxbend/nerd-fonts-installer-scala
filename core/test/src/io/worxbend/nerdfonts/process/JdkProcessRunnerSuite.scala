@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.process
 
 import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
+import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.environment.Environment
 
 import java.nio.file.attribute.PosixFilePermission
@@ -19,10 +20,6 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
   private val systemPath =
     Environment.fixed(variables = Map("PATH" -> sys.env.getOrElse("PATH", "/usr/bin:/bin")))
   private val runner     = JdkProcessRunner(systemPath)
-
-  private def withTempDir(use: os.Path => UIO[TestResult]): UIO[TestResult] = ZIO.acquireReleaseWith(
-    ZIO.attemptBlocking(os.temp.dir(prefix = "process-runner")).orDie,
-  )(dir => ZIO.attemptBlocking(os.remove.all(dir)).orDie)(use)
 
   private def writeExecutable(path: os.Path, script: String): UIO[Unit] = ZIO.attemptBlocking {
     os.write(path, script)
@@ -72,8 +69,19 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           ),
         )
     ,
+    test("an empty program name is NotFound and renders without a leading colon"):
+      runner
+        .run(ProcessSpec(Vector("")))
+        .either
+        .map(result =>
+          assertTrue(
+            result == Left(ProcessError.NotFound("")),
+            result.left.map(_.render) == Left("executable file not found in PATH"),
+          ),
+        )
+    ,
     test("feeds stdin from a file"):
-      withTempDir: dir =>
+      Workspace.use("process-runner"): dir =>
         val input = dir / "input.txt"
         for
           _      <- ZIO.attemptBlocking(os.write(input, "from file")).orDie
@@ -82,7 +90,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         yield assertTrue(result == Right("from file"))
     ,
     test("discards stderr when asked and still reports the exit status"):
-      withTempDir: dir =>
+      Workspace.use("process-runner"): dir =>
         val spec = ProcessSpec(
           Vector("ls", (dir / "missing").toString),
           stderr = Stderr.Discard,
@@ -91,7 +99,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         runner.run(spec).either.map(result => assertTrue(result.exists(!_.exit.isSuccess)))
     ,
     test("lookPath finds an executable file on PATH and ignores a plain file"):
-      withTempDir: dir =>
+      Workspace.use("process-runner"): dir =>
         val tool  = dir / "mytool"
         val plain = dir / "notes"
         for
@@ -103,7 +111,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         yield assertTrue(foundTool == Some(tool), foundNotes == None)
     ,
     test("lookPath checks a name with a slash directly instead of searching PATH"):
-      withTempDir: dir =>
+      Workspace.use("process-runner"): dir =>
         val tool = dir / "direct"
         for
           _           <- writeExecutable(tool, "#!/bin/sh\n")
@@ -122,7 +130,7 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
       )
     ,
     test("a relative or empty PATH entry is never searched, so a cwd binary cannot shadow the real one"):
-      withTempDir: dir =>
+      Workspace.use("process-runner"): dir =>
         val impostor = dir / "fc-cache"
         for
           _      <- writeExecutable(impostor, "#!/bin/sh\necho pwned\n")

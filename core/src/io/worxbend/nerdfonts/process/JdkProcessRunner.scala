@@ -35,15 +35,13 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
         case Some(resolved) => ZIO.acquireReleaseWith(start(spec, resolved))(destroyAndReap)(await(_, spec))
 
   def lookPath(name: String): UIO[Option[os.Path]] =
-    if name.contains('/') then resolveDirect(name).flatMap(filterExecutable)
-    else
-      searchPath.flatMap(paths =>
-        ZIO.attemptBlockingIO(paths.map(_ / os.RelPath(name)).find(isExecutableFile)).orDie,
-      )
+    candidates(name).flatMap(paths => ZIO.attemptBlockingIO(paths.find(isExecutableFile)).orDie)
 
-  private def filterExecutable(candidate: Option[os.Path]): UIO[Option[os.Path]] = candidate match
-    case None       => ZIO.none
-    case Some(path) => ZIO.attemptBlockingIO(Option.when(isExecutableFile(path))(path)).orDie
+  // The paths `lookPath` checks, in order: the named path itself for a name with a slash, otherwise the name
+  // under each absolute `PATH` entry.
+  private def candidates(name: String): UIO[Vector[os.Path]] =
+    if name.contains('/') then resolveDirect(name).map(_.toVector)
+    else searchPath.map(_.map(_ / os.RelPath(name)))
 
   private def start(spec: ProcessSpec, resolved: os.Path): IO[ProcessError, Process] = ZIO
     .attemptBlockingIO(builder(spec, resolved).start())
@@ -102,10 +100,8 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
       if !alive then ZIO.unit
       else
         ZIO.succeed(process.destroyForcibly()) *>
-          ZIO
-            .attemptBlockingIO(process.waitFor(JdkProcessRunner.destroyReapSeconds, TimeUnit.SECONDS))
-            .orDie
-            .unit
+          // Best-effort reap: a failed wait must not turn an interrupted run into a defect.
+          ZIO.attemptBlocking(process.waitFor(JdkProcessRunner.destroyReapSeconds, TimeUnit.SECONDS)).ignore
 
   // A `PATH` search must never resolve a binary relative to the current directory: the resolved binary
   // would then depend on the working directory and be trivially hijackable. An empty entry is exactly that

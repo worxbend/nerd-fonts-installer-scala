@@ -1,4 +1,4 @@
-package io.worxbend.nerdfonts.install
+package io.worxbend.nerdfonts
 
 import zio.Task
 import zio.ZIO
@@ -10,7 +10,7 @@ import zio.test.TestResult
  * The `TestResult` is forced through [[EagerAssertion.eagerly]] inside the resource's `use`, so an assertion that
  * reads the directory back is evaluated before the directory is removed.
  */
-private[install] object Workspace:
+private[nerdfonts] object Workspace:
   def use(prefix: String)(test: os.Path => Task[TestResult]): Task[TestResult] = ZIO.acquireReleaseWith(
     ZIO.attemptBlockingIO(os.temp.dir(prefix = prefix)),
   )(dir => ZIO.attemptBlockingIO(os.remove.all(dir)).orDie)(dir => test(dir).map(EagerAssertion.eagerly))

@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.http.ByteLimit
 
 import java.nio.channels.FileChannel

@@ -2,6 +2,7 @@ package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
