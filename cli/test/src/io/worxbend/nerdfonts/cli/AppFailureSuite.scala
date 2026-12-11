@@ -3,9 +3,9 @@ package io.worxbend.nerdfonts.cli
 import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.environment.EnvironmentError
+import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
 import io.worxbend.nerdfonts.fonts.FamilyNameError
-import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
 
