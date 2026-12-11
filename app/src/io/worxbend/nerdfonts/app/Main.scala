@@ -1,17 +1,20 @@
 package io.worxbend.nerdfonts.app
 
 import io.worxbend.nerdfonts.cli.Cli
+import io.worxbend.nerdfonts.cli.ExitCode as CliExitCode
 
 import java.io.PrintWriter
 import java.util.concurrent.atomic.AtomicBoolean
 
 import sun.misc.Signal
 import sun.misc.SignalHandler
+import zio.Exit
 import zio.ExitCode
 import zio.Fiber
 import zio.Runtime
 import zio.Scope
 import zio.Trace
+import zio.UIO
 import zio.Unsafe
 import zio.ZIO
 import zio.ZIOAppArgs
@@ -24,8 +27,9 @@ import zio.ZIOAppDefault
  * exit-130, because that default does not unwind finalizers (and native-image is simply killed): a
  * half-downloaded `nerd-font-*.zip` and a `<root>/.<Family>-*` staging directory would be left behind. ZIO
  * fiber interruption ends every `.ensuring`/`ZIO.acquireRelease` finalizer first, then `Cli.run` reports the
- * interrupt and returns exit 1. A second SIGINT while that is in progress halts the process outright with
- * 130, the one escape hatch for a hung finalizer (SPEC §6.8).
+ * interrupt on stderr. The application fiber itself still ends interrupted, so `Main` maps that interrupted
+ * exit to 1 explicitly, then flushes both writers and calls `exit`. A second SIGINT while that is in progress
+ * halts the process outright with 130, the one escape hatch for a hung finalizer (SPEC §6.8).
  *
  * The exit code is produced by calling `exit`, not by returning an `ExitCode` value: a returned value leaves
  * the process exiting 0.
@@ -42,12 +46,18 @@ object Main extends ZIOAppDefault:
       runtime <- ZIO.runtime[Any]
       fiber   <- Cli.run(args.toArray, out, err).fork
       _       <- installInterruptHandler(runtime, fiber)
-      code    <- fiber.join
+      code    <- fiber.await.flatMap(codeOf)
       _       <- ZIO.succeed:
                    out.flush()
                    err.flush()
       _       <- exit(ExitCode(code))
     yield ()
+
+  private def codeOf(exit: Exit[Nothing, Int]): UIO[Int] = exit match
+    case Exit.Success(code)                             => ZIO.succeed(code)
+    // `Cli` already printed its one stderr line inside its mask; this only maps the interrupted exit to 1.
+    case Exit.Failure(cause) if cause.isInterruptedOnly => ZIO.succeed(CliExitCode.failure)
+    case Exit.Failure(cause)                            => ZIO.failCause(cause)
 
   // The signal handler runs on a bare OS thread and cannot run a ZIO effect directly, so it schedules the
   // interrupt on the runtime. The first SIGINT interrupts the application fiber (unwinding its finalizers); a

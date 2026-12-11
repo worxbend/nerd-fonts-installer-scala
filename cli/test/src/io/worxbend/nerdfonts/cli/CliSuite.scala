@@ -396,7 +396,7 @@ object CliSuite extends ZIOSpecDefault:
       // `ZIO.interrupt` above is self-interruption; a SIGINT is a real `Fiber.interrupt` from outside, which is
       // sticky and would skip the report if reporting ran interruptibly (see `Cli.runApplication`). The line is
       // printed inside the mask, then the sticky interrupt re-fires as the mask closes, so the fiber itself ends
-      // interrupted rather than with `Success(1)`; `Main`'s `fiber.join` then fails and `ZIOAppDefault` exits 1
+      // interrupted rather than with `Success(1)`; `Main` maps the interrupted exit to 1 explicitly
       // (SPEC §6.8, checked end to end by `scripts/ci/interrupt-smoke.sh`).
       for
         started <- Promise.make[Nothing, Unit]

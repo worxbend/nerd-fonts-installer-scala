@@ -122,7 +122,8 @@ Test-side helper: `cli.Fakes` (package-private) builds an `AppDependencies` whos
 ### `app` module — `io.worxbend.nerdfonts.app`
 
 `Main` is a `ZIOAppDefault` and holds no behaviour: its `run` forks `Cli.run(args, out, err)`, installs a SIGINT
-handler that interrupts that fiber, joins it, flushes both writers and exits with the computed code. The
+handler that interrupts that fiber, awaits it, maps an interrupted exit to 1 itself (`Cli` has already printed
+the stderr line), flushes both writers and exits with the computed code. The
 interrupt unwinds every finalizer (§6.8 of `SPEC.md`), so a half-downloaded `nerd-font-*.zip` or
 `<root>/.<Family>-*` staging directory is always removed; a second SIGINT halts the process with 130. The
 composition root is `cli.AppDependencies.production`, which `Cli.run` builds. The hand-rolled parser needs no
@@ -385,7 +386,7 @@ one concern per function; scaladoc on public types explains why, not what.
   unwinding finalizers (native-image is simply killed), which would leak `nerd-font-*.zip` files and `.<Family>-*`
   staging directories. `Main` is a `ZIOAppDefault`, whose runtime installs an interrupt handler that interrupts
   the main fiber, so every `.ensuring`/`acquireRelease`/response-`Scope` finalizer runs, and the process exits 1
-  through `Cli` with `install fonts: interrupted` (or `interrupted` before the install). A second SIGINT forces
+  (`Main` maps the interrupted application fiber to 1 explicitly) after `Cli` prints `install fonts: interrupted` (or `interrupted` before the install). A second SIGINT forces
   the process down with 130, an escape hatch for a cleanup that itself hangs.
 - **`AppDependencies` is a case class of functions, not a set of port traits.** Each seam has one call site and the
   tests replace one at a time with a lambda (`deps().copy(listReleases = …)`). `environment` and `colours`

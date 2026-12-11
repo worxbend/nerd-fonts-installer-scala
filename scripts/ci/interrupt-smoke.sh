@@ -8,7 +8,8 @@
 # sends SIGINT one second into the download and asserts:
 #   * exit code 1 and the `install fonts: interrupted` line on stderr,
 #   * no nerd-font-*.zip left under $TMPDIR,
-#   * no .Hack-* staging directory and no Hack directory under the destination.
+#   * no .Hack-* staging directory and no Hack directory under the destination,
+#   * no ZIO `level=ERROR` log line on stdout.
 set -euo pipefail
 
 if [[ $# -ne 1 || ! -x "$1" ]]; then
@@ -107,6 +108,11 @@ if [[ "${code}" -ne 1 ]]; then
 fi
 if ! grep -q "^install fonts: interrupted$" "${work}/stderr"; then
   echo "expected 'install fonts: interrupted' on stderr" >&2
+  failed=1
+fi
+if grep -q 'level=ERROR' "${work}/stdout"; then
+  echo "a ZIO ERROR log on stdout after SIGINT:" >&2
+  cat "${work}/stdout" >&2
   failed=1
 fi
 if compgen -G "${work}/tmp/nerd-font-*.zip" > /dev/null; then
