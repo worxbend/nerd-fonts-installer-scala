@@ -30,6 +30,7 @@ object ConfigErrorSuite extends ZIOSpecDefault:
         ConfigError.NotFound(file).render == "open /tmp/fonts.yaml: no such file or directory",
         ConfigError.Unreadable(file, "denied").render == "read /tmp/fonts.yaml: denied",
         ConfigError.Parse(file, "bad").render == "parse /tmp/fonts.yaml: bad",
+        ConfigError.Parse(file, "bad \u001b[2J value").render == "parse /tmp/fonts.yaml: bad ?[2J value",
         ConfigError.UnsupportedFormat(file, "").render == "/tmp/fonts.yaml: config file has no extension",
         ConfigError.UnsupportedFormat(file, ".t\u001bxt").render ==
           "/tmp/fonts.yaml: unsupported config extension \".t\\x1bxt\"",

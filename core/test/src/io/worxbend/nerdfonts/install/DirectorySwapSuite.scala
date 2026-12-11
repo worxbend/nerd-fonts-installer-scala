@@ -202,5 +202,10 @@ object DirectorySwapSuite extends ZIOSpecDefault:
         SwapError.MoveInto(staging, target, cause).render ==
           s"move extracted fonts $staging to $target: ${Diagnostics.describe(error)}; " +
           s"restore previous fonts from $backup failed: EBUSY",
-      ),
+      )
+    ,
+    test("render sanitises control characters in a family-derived path"):
+      val staging  = os.root / "fonts" / ".Ev-staging"
+      val rendered = SwapError.MoveInto(staging, os.root / "fonts" / "Ev\u001bil", "boom").render
+      assertTrue(rendered.contains("Ev?il"), !rendered.contains("\u001b")),
   )

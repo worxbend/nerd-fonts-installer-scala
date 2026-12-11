@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.TerminalSafe
 
 import java.io.IOException
 
@@ -100,7 +101,12 @@ enum SwapError:
   case MoveAside(target: os.Path, backup: os.Path, cause: String)
   case MoveInto(staging: os.Path, target: os.Path, cause: String)
 
-  def render: String = this match
+  // The paths derive from a family name that may carry control characters. `SwapError` is public and a library
+  // caller may print `render` directly, so the whole message is sanitised here as well as by the wrapping
+  // `FamilyInstallError` and on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  def render: String = TerminalSafe.sanitize(message)
+
+  private def message: String = this match
     case RemoveBackup(backup, cause)      => s"remove old backup $backup: $cause"
     case MoveAside(target, backup, cause) => s"move existing destination $target to $backup: $cause"
     case MoveInto(staging, target, cause) => s"move extracted fonts $staging to $target: $cause"
