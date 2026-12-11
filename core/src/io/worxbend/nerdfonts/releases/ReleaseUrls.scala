@@ -32,7 +32,7 @@ object DownloadUrl:
  */
 final class ReleaseUrls private (base: Url):
   def download(selector: ReleaseSelector, family: FamilyName): DownloadUrl =
-    DownloadUrl(asset(selector, s"${PathEscape.escape(family.value)}.zip"))
+    DownloadUrl(asset(selector, FamilyAsset.fileName(PathEscape.escape(family.value))))
 
   def checksums(selector: ReleaseSelector): Url = Url(asset(selector, ReleaseUrls.checksumFile))
 

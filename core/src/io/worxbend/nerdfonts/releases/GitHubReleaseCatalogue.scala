@@ -8,8 +8,6 @@ import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.HttpRequest
 import io.worxbend.nerdfonts.http.Url
 
-import java.util.Locale
-
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
@@ -93,8 +91,6 @@ final private[releases] case class ReleasePage(rawCount: Int, releases: Vector[R
  * decoding is strict.
  */
 private[releases] object ReleasePageDecoder:
-  private val zipSuffix = ".zip"
-
   def decode(body: String): Either[ReleaseError, ReleasePage] =
     for
       json   <- parse(body)
@@ -102,12 +98,8 @@ private[releases] object ReleasePageDecoder:
       usable <- traverse(items)(decodeRelease).map(_.flatten)
     yield ReleasePage(items.size, usable)
 
-  private[releases] def familiesFromAssets(assets: Vector[String]): Vector[String] = assets
-    .filter(_.toLowerCase(Locale.ROOT).endsWith(zipSuffix))
-    .map(_.dropRight(zipSuffix.length))
-    .filter(_.nonEmpty)
-    .distinct
-    .sorted
+  private[releases] def familiesFromAssets(assets: Vector[String]): Vector[String] =
+    assets.flatMap(FamilyAsset.stem).distinct.sorted
 
   private def parse(body: String): Either[ReleaseError, Json] = body
     .fromJson[Json]

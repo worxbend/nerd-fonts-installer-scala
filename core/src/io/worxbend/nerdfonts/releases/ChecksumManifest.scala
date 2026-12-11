@@ -2,8 +2,6 @@ package io.worxbend.nerdfonts.releases
 
 import io.worxbend.nerdfonts.fonts.FamilyName
 
-import java.util.Locale
-
 /**
  * Parses the `SHA-256.txt` a release publishes: one `<hex>  <file>` line per asset.
  *
@@ -13,14 +11,13 @@ import java.util.Locale
  * last assignment into the map taking precedence.
  */
 object ChecksumManifest:
-  private val zipSuffix = ".zip"
-
   def parse(text: String): Map[FamilyName, Sha256Digest] = text.linesIterator.flatMap(entry).toMap
 
   private def entry(line: String): Option[(FamilyName, Sha256Digest)] = line.trim.split("\\s+").toList match
-    case digest :: file :: Nil if file.toLowerCase(Locale.ROOT).endsWith(zipSuffix) =>
+    case digest :: file :: Nil =>
       for
-        family <- FamilyName.parse(file.dropRight(zipSuffix.length)).toOption
+        stem   <- FamilyAsset.stem(file)
+        family <- FamilyName.parse(stem).toOption
         sha    <- Sha256Digest.parse(digest)
       yield family -> sha
-    case _                                                                          => None
+    case _                     => None
