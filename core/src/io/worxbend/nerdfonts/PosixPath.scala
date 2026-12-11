@@ -31,5 +31,4 @@ private[nerdfonts] object PosixPath:
    * that is caught; anything else is a bug and stays a defect.
    */
   def building[A](build: => A): Either[IllegalArgumentException, A] =
-    try Right(build)
-    catch case error: IllegalArgumentException => Left(error)
+    Catching.catching[IllegalArgumentException](build)

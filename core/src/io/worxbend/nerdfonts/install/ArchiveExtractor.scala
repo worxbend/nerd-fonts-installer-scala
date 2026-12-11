@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.Catching.catching
 import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.TerminalSafe
@@ -19,7 +20,6 @@ import java.nio.file.StandardOpenOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
-import scala.reflect.TypeTest
 import scala.util.Try
 
 import zio.IO
@@ -83,11 +83,6 @@ object ArchiveExtractor:
   /** One bounded synchronous step on the blocking pool; an escaping exception is a defect. */
   private def blockingStep[A](step: => Either[ArchiveError, A]): IO[ArchiveError, A] =
     ZIO.attemptBlockingIO(step).orDie.absolve
-
-  /** Runs `block`, turning only an exception of type `E` into a `Left`; anything else propagates. */
-  private def catching[E <: Throwable](using TypeTest[Throwable, E])[A](block: => A): Either[E, A] =
-    try Right(block)
-    catch case error: E => Left(error)
 
   /** Runs `block`, turning an `IOException` into the typed error `wrap` builds from its description. */
   private def describingIO[E, A](wrap: String => E)(block: => A): Either[E, A] =
