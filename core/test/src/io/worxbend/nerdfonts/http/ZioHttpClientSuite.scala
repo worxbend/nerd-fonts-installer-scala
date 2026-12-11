@@ -69,8 +69,15 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     .acquireRelease(ZIO.succeed(startServer(respond)))(server => ZIO.succeed(server.stop(0)))
     .map(server => s"http://127.0.0.1:${server.getAddress.getPort}")
 
-  private def authorizationOf(exchange: HttpExchange): Option[String] =
-    Option(exchange.getRequestHeaders.getFirst("Authorization"))
+  /** The credential headers a request carried, keyed by the name asked for; the JDK server matches case-insensitively. */
+  private def credentialsOf(exchange: HttpExchange): Map[String, String] =
+    credentialNames.flatMap(name => Option(exchange.getRequestHeaders.getFirst(name)).map(name -> _)).toMap
+
+  private val credentialNames: List[String] = List("Authorization", "Proxy-Authorization", "Cookie")
+
+  // `cookie` in lower case: the redirect rule must match header names case-insensitively (RFC 9110 §5.1).
+  private val credentials: Map[String, String] =
+    Map("Authorization" -> "token x", "Proxy-Authorization" -> "Basic cHJveHk=", "cookie" -> "session=s")
 
   private def startServer(respond: HttpExchange => Served): HttpServer =
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -277,31 +284,39 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           // The initial request plus the five redirects the cap allows.
           .map(result => assertTrue(result == Left(HttpError.Status(302)), exchanges.get() == 6))
     ,
-    test("a cross-origin redirect drops the Authorization header"):
-      val seenByTarget = AtomicReference(Option("not reached"))
+    test("a cross-origin redirect drops the Authorization, Proxy-Authorization and Cookie headers"):
+      val seenByTarget = AtomicReference(Map("not" -> "reached"))
       ZIO.scoped:
         for
           target <- serving: exchange =>
-                      seenByTarget.set(authorizationOf(exchange))
+                      seenByTarget.set(credentialsOf(exchange))
                       Served(200, "arrived")
           origin <- serving(_ => Served(302, "", location = Some(s"$target/landing")))
           client <- ZIO.service[HttpClient]
-          request = HttpRequest(Url(s"$origin/asset"), Map("Authorization" -> "token x"))
+          request = HttpRequest(Url(s"$origin/asset"), credentials)
           result <- client.getString(request, limit).either
         yield assertTrue(result == Right("arrived"), seenByTarget.get().isEmpty)
     ,
-    test("a same-origin redirect keeps the Authorization header"):
-      val seenAfterRedirect               = AtomicReference(Option.empty[String])
+    test("a same-origin redirect keeps the Authorization, Proxy-Authorization and Cookie headers"):
+      val seenAfterRedirect               = AtomicReference(Map.empty[String, String])
       val respond: HttpExchange => Served = exchange =>
         if exchange.getRequestURI.getPath == "/asset" then Served(302, "", location = Some("/moved"))
         else
-          seenAfterRedirect.set(authorizationOf(exchange))
+          seenAfterRedirect.set(credentialsOf(exchange))
           Served(200, "arrived")
       withServer(respond): (client, url) =>
         client
-          .getString(HttpRequest(url, Map("Authorization" -> "token x")), limit)
+          .getString(HttpRequest(url, credentials), limit)
           .either
-          .map(result => assertTrue(result == Right("arrived"), seenAfterRedirect.get().contains("token x")))
+          .map: result =>
+            assertTrue(
+              result == Right("arrived"),
+              seenAfterRedirect.get() == Map(
+                "Authorization"       -> "token x",
+                "Proxy-Authorization" -> "Basic cHJveHk=",
+                "Cookie"              -> "session=s",
+              ),
+            )
     ,
     test("a redirect without a Location header is delivered as its status"):
       withServer(_ => Served(302, "")): (client, url) =>

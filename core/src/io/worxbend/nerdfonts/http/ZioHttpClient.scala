@@ -29,9 +29,9 @@ import zio.http.netty.client.NettyClientDriver
  *   - Redirects that never leak credentials cross-host, and never silently downgrade the transport. zio-http
  *     has redirects off by default (every GitHub release download redirects at least once), and its built-in
  *     `ZClientAspect.followRedirects` forwards every request header, `Authorization` included, to whatever
- *     host the redirect points at. [[followRedirects]] is a small hand-rolled loop instead, so an
- *     `Authorization` header — none is sent today, but this is the invariant that must hold if one ever is —
- *     is dropped the moment the redirect target's scheme, host or port differs from the original request's,
+ *     host the redirect points at. [[followRedirects]] is a small hand-rolled loop instead, so the credential
+ *     headers `Authorization`, `Proxy-Authorization` and `Cookie` — none is sent today, but this is the
+ *     invariant that must hold if one ever is — are dropped, whatever their case, the moment the redirect target's scheme, host or port differs from the original request's,
  *     and an `https` response may never redirect to plain `http`; zio-http provides neither rule.
  *
  * Each redirect hop's response lives in its own child scope, closed before the next hop is requested, so a
@@ -90,7 +90,7 @@ final class ZioHttpClient(client: Client) extends HttpClient:
   // and must not carry credentials either.
   private def headersForRedirect(request: Request, next: URL): Headers =
     if ZioHttpClient.sameOrigin(request.url, next) then request.headers
-    else request.headers.removeHeader(Header.Authorization)
+    else Headers(request.headers.filterNot(header => ZioHttpClient.isCredential(header.headerName)))
 
   private def headersFor(request: HttpRequest): Headers =
     // Header names are case-insensitive (RFC 9110 §5.1), so a caller's `user-agent` must displace the
@@ -127,6 +127,12 @@ object ZioHttpClient:
   /** Credentials travel only within one origin; a scheme or port change is a different origin than the host alone. */
   private[http] def sameOrigin(from: URL, to: URL): Boolean =
     from.host == to.host && from.scheme == to.scheme && from.port == to.port
+
+  /** Headers that carry credentials and so never cross an origin; matched case-insensitively (RFC 9110 §5.1). */
+  private val credentialHeaders: Set[String] = Set("Authorization", "Proxy-Authorization", "Cookie")
+
+  private def isCredential(headerName: String): Boolean =
+    credentialHeaders.exists(_.equalsIgnoreCase(headerName))
 
   private def isSecure(url: URL): Boolean = url.scheme.contains(Scheme.HTTPS)
 

@@ -123,8 +123,8 @@ neither by this code nor by zio-http: it comes from Netty 4.2's default endpoint
 `SslContext` handlers, so a dependency override resolving `netty-handler` 4.1.x would silently drop it.
 `ZioHttpClientSuite` guards that with a loopback TLS server whose trusted certificate names another host and
 must still be refused. Redirects are a hand-rolled loop capped at
-5 hops: an `https` to `http` hop is refused and surfaces as `HttpError.Transport`, an `Authorization` header
-is dropped whenever the scheme, host or port changes, and each hop's response is released before the next
+5 hops: an `https` to `http` hop is refused and surfaces as `HttpError.Transport`, the credential headers
+`Authorization`, `Proxy-Authorization` and `Cookie` (any case) are dropped whenever the scheme, host or port changes, and each hop's response is released before the next
 request. A 30 s connect timeout is the only client-level timer; callers own overall deadlines (30 s per API
 page, 30 s for the manifest, 10 minutes per family) through `.timeoutFail`, so a stalled transfer cannot
 hang the process indefinitely. Requests send
