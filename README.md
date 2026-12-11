@@ -310,8 +310,8 @@ This is a closed, stable set, safe under `set -e`:
 
 ```bash
 nerd-fonts-installer --config fonts.yaml || case $? in
-  2) echo "fix the config or the flags, then retry" >&2 ;;
-  1) echo "transient/runtime failure — safe to retry" >&2 ;;
+  2) echo "no config found, unknown release tag or a bad flag: fix it, then retry" >&2 ;;
+  1) echo "runtime failure (config file, network, filesystem, checksum): see the message above" >&2 ;;
 esac
 ```
 
@@ -394,8 +394,9 @@ font list at launch.
 
 <br>
 
-Expected: the first `Ctrl-C` interrupts the main thread so every `finally` runs (temp zip removed, staging
-dir removed, terminal restored) and exits `1` with `install fonts: interrupted`. A **second** `Ctrl-C`
+Expected: the first `Ctrl-C` interrupts the running install; its ZIO finalizers remove the temp zip and the
+staging directory, and it exits `1` with `install fonts: interrupted` (or `interrupted` if it arrives before
+the install starts, SPEC §6.8). A **second** `Ctrl-C`
 while that cleanup is still in flight halts the process immediately with `130` — the intentional escape
 hatch for a cleanup that itself hangs. The next run removes a stale `<Family>.old` on its own; a leftover
 temp zip under `$TMPDIR` is safe to delete by hand.
@@ -422,7 +423,7 @@ never a public issue.
   | download | 768 MiB | one font archive |
   | font file | 128 MiB | one entry inside an archive |
   | archive | 2 GiB | total bytes extracted from one archive |
-  | manifest | 1 MiB | `SHA-256.txt` (truncated, not rejected) |
+  | manifest | 1 MiB | `SHA-256.txt`: a body without a declared size is truncated at 1 MiB; a larger declared `Content-Length` makes the manifest unavailable (a warning; families install unverified) |
   | API page | 8 MiB | one page of the GitHub releases API |
 
 - **A missing checksum manifest warns; a mismatching one is fatal.** Never weakened (`AGENTS.md`).

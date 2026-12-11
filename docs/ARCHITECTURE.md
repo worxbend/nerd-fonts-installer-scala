@@ -481,9 +481,12 @@ one concern per function; scaladoc on public types explains why, not what.
   tests replace one at a time with a lambda (`deps().copy(listReleases = …)`). `environment` and `colours`
   ride along because the config variable, path expansion and every renderer need them and nothing below the
   composition root may read `sys.env`.
-- **`InterruptPhase` is carried on the failure, not decided by the caller.** Only `Application.install` knows an
-  interrupt landed inside the engine, so that case gets the `install fonts: ` prefix; catching once in `install`
-  and once at the `Cli` boundary keeps both messages exact without threading a phase through every step.
+- **`InterruptPhase` is a `Ref` read where the interrupt is reported.** `Application.run` creates a
+  `Ref[InterruptPhase]` starting at `BeforeInstall` and carries it in `RunContext`. `Application.install` sets
+  it to `Install` right before the engine call, so only an interrupt inside the engine gets the
+  `install fonts: ` prefix. `Application.recover` reads the `Ref` when it turns an interrupt-only cause into
+  `AppFailure.Interrupted(phase)`, and `Cli.runProduction` calls `recover` with a fixed `BeforeInstall` for
+  an interrupt while the dependencies are built. One `Ref` replaces per-step catches.
 - **The image builder runs with `-Dsun.misc.unsafe.memory.access=allow`.** JDK 25 warns on stderr the first time
   each class calls a deprecated `sun.misc.Unsafe` memory-access method, and `scala.runtime.LazyVals$` does on every
   start. The policy is a `static final` of `sun.misc.Unsafe`, read from the VM's saved startup properties when the

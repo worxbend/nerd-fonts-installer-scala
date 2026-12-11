@@ -34,4 +34,5 @@ final case class SizeLimits(
 )
 
 object SizeLimits:
+  /** Every cap at its default value. */
   val default: SizeLimits = SizeLimits()

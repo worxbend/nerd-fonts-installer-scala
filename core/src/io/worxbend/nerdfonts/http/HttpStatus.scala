@@ -5,6 +5,7 @@ package io.worxbend.nerdfonts.http
  * output, so they are not updated to the current IANA registry names.
  */
 object HttpStatus:
+  /** The frozen classic phrase for `code`, or `None` for an unregistered code. */
   def reasonPhrase(code: Int): Option[String] = phrases.get(code)
 
   private val phrases: Map[Int, String] = Map(

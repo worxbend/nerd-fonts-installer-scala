@@ -11,6 +11,10 @@ import io.worxbend.nerdfonts.fonts.FamilyName
  * line for the same family wins, the last assignment into the map taking precedence.
  */
 object ChecksumManifest:
+  /**
+   * Family to digest for every well-formed `.zip` line (rules above); empty when nothing parses, in which
+   * case every family installs unverified.
+   */
   def parse(text: String): Map[FamilyName, Sha256Digest] = text.linesIterator.flatMap(entry).toMap
 
   private def entry(line: String): Option[(FamilyName, Sha256Digest)] = line.trim.split("\\s+").toList match

@@ -9,6 +9,10 @@ package io.worxbend.nerdfonts.http
 opaque type Url = String
 
 object Url:
+  /**
+   * Wraps `value` unchecked (see the type's doc); a malformed URL surfaces as `HttpError.Transport` at
+   * request time.
+   */
   def apply(value: String): Url = value
 
   extension (url: Url)
