@@ -45,6 +45,9 @@ The `install` suites add package-private helpers only (`FontZips` builds zips in
 deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch, `TappedHttpClient` wraps a delegate client and hands each request and its pending answer to a test-supplied tap, to delay it, add a finalizer to its response `Scope` or rewrite its body); `config` and `cli`
 tests do not depend on `core.test`; `cli` drives the engine through `AppDependencies.installFonts` fakes in
 `cli.Fakes`.
+Root-package helpers (`private[nerdfonts]`, `core.test`): `TestValues` (family/tag/digest from a literal; a bad
+literal throws), `Workspace.use` (a temp directory per test, removed afterwards, result forced through
+`EagerAssertion.eagerly`) and `AwaitCondition.awaitCondition` (polls every 10 ms, fails after 5 s).
 
 ### The install engine — `io.worxbend.nerdfonts.install`
 
@@ -233,8 +236,10 @@ developer's own config and installs from it.
     first family's `Left`/error ends the fan-out and interrupts the in-flight workers, whose finalizers remove
     their scratch files. Fiber interruption is never swallowed, so SIGINT unwinds every finalizer and exits
     through the CLI.
-16. **Deadlines are values.** Each family runs under `.timeoutFail(TimedOut)(familyDeadline)`; the manifest
-    fetch under `.timeoutFail(…)(manifestTimeout)`. There is no throwing timeout, so a deadline can never
+16. **Deadlines are values.** Each family's download-through-swap step (SPEC §6.3 steps 2-5) runs under
+    `.timeoutFail(TimedOut)(familyDeadline)`, nested inside the temp zip's `acquireReleaseWith` and the
+    response/channel `ZIO.scoped` (see the install-engine table and the decision-log entry on `timeoutFail`);
+    the manifest fetch under `.timeoutFail(…)(manifestTimeout)`. There is no throwing timeout, so a deadline can never
     masquerade as a defect.
 17. **Extraction trusts nothing in the archive.** Entries are chosen by extension (`.ttf`/`.otf`/`.ttc`,
     case-insensitive) and flattened to their base name, so a path inside the zip never decides where a byte
