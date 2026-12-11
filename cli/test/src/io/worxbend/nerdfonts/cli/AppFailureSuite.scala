@@ -3,6 +3,8 @@ package io.worxbend.nerdfonts.cli
 import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.environment.EnvironmentError
+import io.worxbend.nerdfonts.fonts.ConfigValidationError
+import io.worxbend.nerdfonts.fonts.FamilyNameError
 import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
@@ -34,6 +36,14 @@ object AppFailureSuite extends ZIOSpecDefault:
       assertTrue(
         AppFailure.Config(ConfigError.Parse(absolute, s"String: $absolute: 1: bad"), "fonts.yaml").render ==
           "load config fonts.yaml: parse fonts.yaml: String: fonts.yaml: 1: bad",
+      )
+    ,
+    test("an Invalid family name that spells the absolute config path is quoted as written, not rewritten"):
+      val absolute = cwd / "cfg.yaml"
+      val unsafe   = ConfigValidationError.InvalidFamily(FamilyNameError.Unsafe(absolute.toString))
+      assertTrue(
+        AppFailure.Config(ConfigError.Invalid(absolute, unsafe), "cfg.yaml").render ==
+          "load config cfg.yaml: unsafe font family name \"/workspace/cfg.yaml\"",
       )
     ,
     test("an explicit config path with control characters is sanitised after the raw-path substitution"):

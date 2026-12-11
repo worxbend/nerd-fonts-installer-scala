@@ -67,10 +67,11 @@ object AppFailure:
   // typed everywhere else in the message, so the same absolute spelling is substituted back to `raw` here (the
   // loader absolutises the path, so the inner error would otherwise disagree with the raw spelling the outer
   // wrap shows). It reads `renderUnsanitised` so a `Parse` message that echoes a path with control characters
-  // still matches; `render` sanitises the message after the substitution.
-  private def renderAsTyped(cause: ConfigError, raw: String): String = cause.configPath match
-    case Some(path) => cause.renderUnsanitised.replace(path.toString, raw)
-    case None       => cause.render
+  // still matches; `render` sanitises the message after the substitution. `Invalid` carries no path in its
+  // message (only the validation error), so nothing is substituted there.
+  private def renderAsTyped(cause: ConfigError, raw: String): String = cause match
+    case ConfigError.Invalid(_, _) => cause.render
+    case _                         => cause.configPath.fold(cause.render)(path => cause.renderUnsanitised.replace(path.toString, raw))
 
 /**
  * Where an interrupt landed. A SIGINT during the install is reported with the `install fonts: ` prefix, and
