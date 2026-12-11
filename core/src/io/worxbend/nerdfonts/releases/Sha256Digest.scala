@@ -20,7 +20,7 @@ object Sha256Digest:
   /** The digest of a finished `MessageDigest.digest()`; anything but 32 bytes is a programming error. */
   def fromBytes(bytes: Array[Byte]): Sha256Digest =
     require(bytes.length == digestBytes, s"a SHA-256 digest has $digestBytes bytes, got ${bytes.length}")
-    bytes.map(byte => f"${byte & 0xff}%02x").mkString
+    java.util.HexFormat.of().formatHex(bytes)
 
   private def isHexDigit(c: Char): Boolean = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
 

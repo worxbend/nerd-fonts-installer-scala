@@ -10,6 +10,8 @@ object HttpErrorSuite extends ZIOSpecDefault:
         HttpError.Status(404).statusLine == "404 Not Found",
         HttpError.Status(403).statusLine == "403 Forbidden",
         HttpError.Status(429).statusLine == "429 Too Many Requests",
+        HttpError.Status(413).statusLine == "413 Request Entity Too Large",
+        HttpError.Status(422).statusLine == "422 Unprocessable Entity",
       )
     ,
     test("statusLine falls back to the bare number for an unregistered code"):

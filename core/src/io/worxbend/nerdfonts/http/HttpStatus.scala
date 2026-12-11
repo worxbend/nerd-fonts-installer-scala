@@ -1,6 +1,9 @@
 package io.worxbend.nerdfonts.http
 
-/** The IANA status code registry, giving the reason phrase for each status code. */
+/**
+ * The classic (RFC 7231-era) reason phrase for each status code. Deliberately frozen: the phrases are
+ * output, so they are not updated to the current IANA registry names.
+ */
 object HttpStatus:
   def reasonPhrase(code: Int): Option[String] = phrases.get(code)
 

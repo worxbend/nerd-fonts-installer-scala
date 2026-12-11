@@ -15,12 +15,12 @@ opaque type DownloadUrl = String
 object DownloadUrl:
   private[releases] def apply(value: String): DownloadUrl = value
 
-  extension (url: DownloadUrl)
+  extension (download: DownloadUrl)
     /** The request form. */
-    def url: Url = Url(url)
+    def url: Url = Url(download)
 
     /** The text, for messages. */
-    def value: String = url
+    def value: String = download
 
 /**
  * Builds the release asset URLs below one `releases` base. Both segments are percent-escaped with
@@ -50,8 +50,9 @@ object ReleaseUrls:
   def apply(base: Url): ReleaseUrls = new ReleaseUrls(Url(base.value.stripSuffix("/")))
 
 /**
- * Percent-encodes a path segment the way RFC 3986 requires: everything except the unreserved characters
- * and the sub-delimiters that are legal unencoded in a path segment (`$&+:=@`) is escaped. Java's
+ * Percent-encodes a path segment: everything except the RFC 3986 unreserved characters and the fixed subset
+ * `$&+:=@` is escaped. That is stricter than RFC 3986 `pchar` requires; the set is part of the URL output
+ * and must not grow. Java's
  * `URLEncoder` encodes a space as `+` and leaves `*` alone, so it cannot be used here.
  */
 private[releases] object PathEscape:
