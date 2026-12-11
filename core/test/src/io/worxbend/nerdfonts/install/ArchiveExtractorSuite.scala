@@ -184,6 +184,36 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("traversal and absolute entry names land as their base name inside the output directory"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, FontZips.deflated("../../evil.ttf" -> "one", "/abs/evil2.ttf" -> "two")).map {
+          case (zip, out, result) => assertTrue(
+              result.map(_.value) == Right(2),
+              os.read(out / "evil.ttf") == "one",
+              os.read(out / "evil2.ttf") == "two",
+              os.walk(dir).toSet == Set(zip, out, out / "evil.ttf", out / "evil2.ttf"),
+            )
+        }
+      }
+    ,
+    test("a backslash is an ordinary file-name character, so a Windows-style traversal stays literal"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, FontZips.deflated("..\\evil.ttf" -> "font")).map { case (_, out, result) =>
+          assertTrue(result.map(_.value) == Right(1), os.list(out).map(_.last) == Seq("..\\evil.ttf"))
+        }
+      }
+    ,
+    test("entries sharing a base name collapse to one file, the last entry winning, and both are counted"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, FontZips.deflated("a/Hack.ttf" -> "first", "b/Hack.ttf" -> "second")).map {
+          case (_, out, result) => assertTrue(
+              result.map(_.value) == Right(2),
+              os.list(out).map(_.last) == Seq("Hack.ttf"),
+              os.read(out / "Hack.ttf") == "second",
+            )
+        }
+      }
+    ,
     test("an entry of exactly the cap is accepted"):
       Workspace.use("archive-extractor") { dir =>
         val limits = SizeLimits(fontFile = ByteLimit.bytes(4))

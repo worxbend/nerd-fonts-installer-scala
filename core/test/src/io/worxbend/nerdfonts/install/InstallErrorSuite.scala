@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.TestValues.digest
 import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.ByteLimit
@@ -7,7 +8,6 @@ import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.process.ExitStatus
 import io.worxbend.nerdfonts.process.ProcessError
 import io.worxbend.nerdfonts.releases.ReleaseUrls
-import io.worxbend.nerdfonts.releases.Sha256Digest
 
 import scala.concurrent.duration.DurationInt
 
@@ -16,10 +16,6 @@ import zio.test.assertTrue
 
 /** The message table of SPEC §6.3, one row per test. */
 object InstallErrorSuite extends ZIOSpecDefault:
-  private def digest(hex: String): Sha256Digest = Sha256Digest.parse(hex) match
-    case Some(value) => value
-    case None        => throw new AssertionError(s"bad digest $hex")
-
   private val hack    = family("Hack")
   private val url     = ReleaseUrls.github.download(ReleaseSelector.Latest, hack)
   private val root    = os.Path("/fonts")

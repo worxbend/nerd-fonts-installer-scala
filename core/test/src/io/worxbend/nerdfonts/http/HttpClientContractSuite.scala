@@ -71,7 +71,7 @@ object HttpClientContractSuite extends ZIOSpecDefault:
       client(Response.Served(200, Map.empty, closable(closed, Array.ofDim[Byte](20))))
         .getBytes(HttpRequest(url), limit)
         .either
-        .map(result => assertTrue(result.isLeft, closed.get()))
+        .map(result => assertTrue(result == Left(HttpError.TooLarge(limit, None)), closed.get()))
     ,
     test("the body is closed even when the caller's own processing fails after the response is delivered"):
       val closed = AtomicBoolean(false)
@@ -82,7 +82,7 @@ object HttpClientContractSuite extends ZIOSpecDefault:
             .flatMap(_.body.runForeachChunk(_ => ZIO.fail(HttpError.Transport("boom")))),
         )
         .either
-        .map(result => assertTrue(result.isLeft, closed.get()))
+        .map(result => assertTrue(result == Left(HttpError.Transport("boom")), closed.get()))
     ,
     test("a transport failure is reported as such"):
       collect(Response.transport("connection reset")).either.map(result =>

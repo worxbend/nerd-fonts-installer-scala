@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.releases
 
+import io.worxbend.nerdfonts.TestValues.digest
 import io.worxbend.nerdfonts.TestValues.family
 
 import java.security.MessageDigest
@@ -10,10 +11,6 @@ import zio.test.assertTrue
 object ChecksumManifestSuite extends ZIOSpecDefault:
   private val hackDigest      = "a" * 64
   private val jetBrainsDigest = "b" * 64
-
-  private def digest(hex: String): Sha256Digest = Sha256Digest.parse(hex) match
-    case Some(value) => value
-    case None        => throw new AssertionError(s"bad digest $hex")
 
   private def parsed(text: String): Map[String, String] =
     ChecksumManifest.parse(text).map((name, sha) => name.value -> sha.value)

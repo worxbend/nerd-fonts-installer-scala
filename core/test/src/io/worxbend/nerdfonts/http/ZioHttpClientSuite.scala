@@ -40,6 +40,7 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       body: String,
       contentLength: Option[Long] = None,
       location: Option[String] = None,
+      chunked: Boolean = false,
   )
 
   private def withServer[A](respond: HttpExchange => Served)(
@@ -70,7 +71,9 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           exchange.getResponseHeaders.set("Content-Length", length.toString),
         )
         served.location.foreach(value => exchange.getResponseHeaders.set("Location", value))
-        exchange.sendResponseHeaders(served.status, if bytes.isEmpty then -1 else bytes.length.toLong)
+        // A response length of 0 makes `HttpServer` stream the body chunked, with no `Content-Length` at all.
+        val length = if served.chunked then 0L else if bytes.isEmpty then -1L else bytes.length.toLong
+        exchange.sendResponseHeaders(served.status, length)
         Using.resource(exchange.getResponseBody)(_.write(bytes)),
     )
     server.start()
@@ -136,6 +139,26 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           .getString(HttpRequest(url), limit)
           .either
           .map(result => assertTrue(result == Left(HttpError.TooLarge(limit, Some(100L)))))
+    ,
+    test("a chunked body one byte over the limit is rejected without a declared size"):
+      withServer(_ => Served(200, "x" * 65, chunked = true)): (client, url) =>
+        client
+          .getString(HttpRequest(url), limit)
+          .either
+          .map(result => assertTrue(result == Left(HttpError.TooLarge(limit, None))))
+    ,
+    test("a chunked body of exactly the limit is delivered"):
+      val body = "x" * 64
+      withServer(_ => Served(200, body, chunked = true)): (client, url) =>
+        client.getString(HttpRequest(url), limit).either.map(result => assertTrue(result == Right(body)))
+    ,
+    test("a chunked body over the limit is cut to the first limit bytes when truncation is asked for"):
+      val body = ("0123456789abcdef" * 4) + "overflow"
+      withServer(_ => Served(200, body, chunked = true)): (client, url) =>
+        client
+          .getString(HttpRequest(url), limit, Overflow.Truncate)
+          .either
+          .map(result => assertTrue(result == Right(body.take(64))))
     ,
     test("a refused connection is a Transport error"):
       for

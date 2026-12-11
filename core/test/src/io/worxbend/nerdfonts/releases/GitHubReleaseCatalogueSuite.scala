@@ -9,12 +9,9 @@ import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 import io.worxbend.nerdfonts.http.Url
 
-import java.util.Locale
-
 import scala.concurrent.duration.DurationInt
 
 import zio.Chunk
-import zio.ZIO
 import zio.json.*
 import zio.json.ast.Json
 import zio.test.Spec
@@ -42,12 +39,6 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
   private def json(entries: Json.Obj*): Response = Response.ok(Json.Arr(Chunk.from(entries)).toJson)
 
   private val emptyPage = json()
-
-  /** Sets the JVM default locale and returns the one it replaced, so a test can restore it. */
-  private def swapDefaultLocale(next: Locale): Locale =
-    val previous = Locale.getDefault
-    Locale.setDefault(next)
-    previous
 
   private def catalogue(http: InMemoryHttpClient, maxPages: Int): GitHubReleaseCatalogue =
     GitHubReleaseCatalogue(http, baseUrl = base, maxPages = maxPages)
@@ -214,14 +205,9 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         Vector("JetBrainsMono.zip", "README.md", "Hack.ZIP", "JetBrainsMono.zip", "SymbolsOnly.tar.xz")
       assertTrue(ReleasePageDecoder.familiesFromAssets(assets) == Vector("Hack", "JetBrainsMono"))
     ,
-    test("an upper-case .ZIP asset is a family under a Turkish default locale"):
-      // The families are computed inside the locale window; the assertion runs after it is restored.
-      ZIO
-        .acquireReleaseWith(ZIO.succeed(swapDefaultLocale(Locale.forLanguageTag("tr"))))(previous =>
-          ZIO.succeed(swapDefaultLocale(previous)),
-        )(_ => ZIO.succeed(ReleasePageDecoder.familiesFromAssets(Vector("Foo.ZIP"))))
-        .map(families => assertTrue(families == Vector("Foo")))
-    ,
+    // Locale independence (a Turkish default locale must not break `.ZIP`) is enforced statically by the
+    // `defaultLocaleCaseFolding` scalafix rule rather than by mutating the JVM-global default locale here,
+    // which raced every other suite under the parallel runner.
     test("page URLs append to an existing query string"):
       val url = GitHubReleaseCatalogue.pageUrl(Url("https://example.test/releases?existing=1"), 3)
       assertTrue(url == Url("https://example.test/releases?existing=1&page=3&per_page=100"))
