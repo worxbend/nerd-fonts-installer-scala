@@ -70,6 +70,18 @@ object InstallConfigSuite extends ZIOSpecDefault:
           Left("duplicate font family \"Hack\""),
       )
     ,
+    test("reports an unsafe name before a later duplicate"):
+      assertTrue(
+        validated(families = Vector("Hack", "../x", "Hack")).left.map(_.render) ==
+          Left("unsafe font family name \"../x\""),
+      )
+    ,
+    test("keeps input order for three distinct families"):
+      assertTrue(
+        validated(families = Vector("Hack", "FiraCode", "JetBrainsMono")).map(_.families.map(_.value)) ==
+          Right(Vector("Hack", "FiraCode", "JetBrainsMono")),
+      )
+    ,
     test("carries the refresh flag through unchanged"):
       val config = InstallConfig.validated("latest", "~/fonts", RefreshFontCache.Enabled, Vector("Hack"))
       assertTrue(config.map(_.refreshFontCache) == Right(RefreshFontCache.Enabled)),

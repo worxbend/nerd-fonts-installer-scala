@@ -34,24 +34,28 @@ object InstallConfig:
       names <- validatedFamilies(families)
     yield InstallConfig(ReleaseSelector.of(tag), root, refreshFontCache, names)
 
+  /** Families accepted so far: `names` keeps input order, `seen` makes the duplicate check O(1). */
+  final private case class Accepted(names: Vector[FamilyName], seen: Set[FamilyName])
+
   private def validatedFamilies(raw: Vector[String]): Either[ConfigValidationError, Vector[FamilyName]] =
     if raw.isEmpty then Left(ConfigValidationError.NoFamilies)
     else
       raw
         .map(_.trim)
-        .foldLeft[Either[ConfigValidationError, Vector[FamilyName]]](Right(Vector.empty)):
+        .foldLeft[Either[ConfigValidationError, Accepted]](Right(Accepted(Vector.empty, Set.empty))):
           (accepted, candidate) => accepted.flatMap(appendFamily(_, candidate))
+        .map(_.names)
 
   private def appendFamily(
-      accepted: Vector[FamilyName],
+      accepted: Accepted,
       candidate: String,
-  ): Either[ConfigValidationError, Vector[FamilyName]] = FamilyName
+  ): Either[ConfigValidationError, Accepted] = FamilyName
     .parse(candidate)
     .left
     .map(ConfigValidationError.InvalidFamily(_))
     .flatMap: name =>
-      if accepted.contains(name) then Left(ConfigValidationError.DuplicateFamily(name))
-      else Right(accepted :+ name)
+      if accepted.seen.contains(name) then Left(ConfigValidationError.DuplicateFamily(name))
+      else Right(Accepted(accepted.names :+ name, accepted.seen + name))
 
 /** Why raw configuration input was rejected; each case renders its user-facing message verbatim. */
 enum ConfigValidationError:
