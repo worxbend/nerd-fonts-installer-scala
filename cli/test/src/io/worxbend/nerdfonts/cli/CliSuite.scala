@@ -23,16 +23,23 @@ import zio.Cause
 import zio.FiberId
 import zio.Promise
 import zio.ZIO
+import zio.durationInt
 import zio.test.Assertion.dies
 import zio.test.Assertion.equalTo
 import zio.test.Assertion.hasMessage
 import zio.test.Spec
+import zio.test.TestAspect
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assert
 import zio.test.assertTrue
 
-/** Every exit-code path of SPEC §7 `cli`, driven through `Cli.run` with fake dependencies. */
+/**
+ * The `Cli.run` boundary of SPEC §7, driven with fake dependencies: every exit-code path, stdout/stderr routing,
+ * help and version output, the usage text appended after a usage error, config resolution and its messages,
+ * interrupt reporting, and the download temp directory. The pure flag-folding rules live in
+ * `ArgumentParserSuite`.
+ */
 object CliSuite extends ZIOSpecDefault:
   private val envVariable = ConfigLocations.configVariable
 
@@ -163,7 +170,7 @@ object CliSuite extends ZIOSpecDefault:
       runCli(deps(), "--bogus").map(result =>
         assertTrue(
           result.code == 2,
-          result.err.startsWith("flag provided but not defined: --bogus\n"),
+          result.err == s"flag provided but not defined: --bogus\n${Cli.usageText}",
           result.out == "",
         ),
       )
@@ -172,20 +179,18 @@ object CliSuite extends ZIOSpecDefault:
       runCli(withConfig(), "-dry-run", "--config", "fonts.yaml").map(result =>
         assertTrue(
           result.code == 2,
-          result.err.startsWith("flag provided but not defined: -dry-run\n"),
+          result.err == s"flag provided but not defined: -dry-run\n${Cli.usageText}",
           result.out == "",
         ),
       )
     ,
     test("a single-dash -config is a usage error rather than an accepted spelling"):
       runCli(withConfig(), "-config", "fonts.yaml").map(result =>
-        assertTrue(result.code == 2, result.err.startsWith("flag provided but not defined: -config\n")),
-      )
-    ,
-    test("--dry-run=false leaves dry run off"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "--dry-run=false").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
+        assertTrue(
+          result.code == 2,
+          result.err == s"flag provided but not defined: -config\n${Cli.usageText}",
+          result.out == "",
+        ),
       )
     ,
     test("--config with --dry-run builds the install request from the config"):
@@ -205,42 +210,6 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
-    test("a repeated --config keeps the last value"):
-      val (d, seen) = recordingLoad(deps())
-      runCli(d, "--config", "a.yaml", "--config", "b.yaml").map(result =>
-        assertTrue(result.code == 0, seen.get() == Some(cwd / "b.yaml")),
-      )
-    ,
-    test("a repeated --dry-run stays a dry run and exits 0"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "--dry-run", "--dry-run").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Enabled)),
-      )
-    ,
-    test("positionals are ignored and stop option parsing, so a later --dry-run has no effect"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "extra", "--dry-run").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
-      )
-    ,
-    test("-- terminates option parsing, so a later --dry-run has no effect"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "--", "--dry-run").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
-      )
-    ,
-    test("--config=fonts.yaml takes the inline value and resolves it against the working directory"):
-      val (d, seen) = recordingLoad(deps())
-      runCli(d, "--config=fonts.yaml").map(result =>
-        assertTrue(result.code == 0, seen.get() == Some(cwd / "fonts.yaml")),
-      )
-    ,
-    test("--config takes a following flag-like token verbatim as its value"):
-      val (d, seen) = recordingLoad(deps())
-      runCli(d, "--config", "--dry-run").map(result =>
-        assertTrue(result.code == 0, seen.get() == Some(cwd / "--dry-run")),
-      )
-    ,
     test("an inline boolean outside the accepted set is a usage error followed by the usage text"):
       runCli(withConfig(), "--config", "fonts.yaml", "--dry-run=yes").map(result =>
         assertTrue(
@@ -257,30 +226,6 @@ object CliSuite extends ZIOSpecDefault:
           result.err == s"invalid boolean value \"a\\\"b\\x1b[31m\" for --dry-run\n${Cli.usageText}",
           result.out == "",
         ),
-      )
-    ,
-    test("--dry-run=t enables dry run"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "--dry-run=t").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Enabled)),
-      )
-    ,
-    test("--dry-run=0 leaves dry run off"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "--dry-run=0").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
-      )
-    ,
-    test("--font-names=false runs the install instead of listing names"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "--font-names=false").map(result =>
-        assertTrue(result.code == 0, result.out == "", seen.get().isDefined),
-      )
-    ,
-    test("a bare - is a positional, so it stops option parsing and a later --dry-run has no effect"):
-      val (d, seen) = recordingInstall(withConfig())
-      runCli(d, "--config", "fonts.yaml", "-", "--dry-run").map(result =>
-        assertTrue(result.code == 0, seen.get().map(_.dryRun) == Some(DryRun.Disabled)),
       )
     ,
     test("a run with no config found and no explicit config exits 2"):
@@ -499,26 +444,28 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
-    test("the download temp directory is $TMPDIR when it is set"):
-      Cli
-        .tempDir(environment(Map("TMPDIR" -> "/scratch/downloads")))
-        .map(dir => assertTrue(dir == os.Path("/scratch/downloads")))
-    ,
-    test("the download temp directory falls back to the java.io.tmpdir property when $TMPDIR is empty"):
-      val env = environment(Map("TMPDIR" -> ""), properties = Map("java.io.tmpdir" -> "/var/tmp"))
-      Cli.tempDir(env).map(dir => assertTrue(dir == os.Path("/var/tmp")))
-    ,
-    test("a relative $TMPDIR is resolved against the working directory"):
-      Cli
-        .tempDir(environment(Map("TMPDIR" -> "rel/tmp")))
-        .map(dir => assertTrue(dir == os.Path("/workspace/rel/tmp")))
-    ,
-    test("a whitespace-only $TMPDIR is not a fallback: it is non-empty, so it is used (SPEC §6.3)"):
-      val env = environment(Map("TMPDIR" -> "  "), properties = Map("java.io.tmpdir" -> "/var/tmp"))
-      Cli
-        .tempDir(env)
-        .map(dir => assertTrue(dir != os.Path("/var/tmp"), dir.startsWith(os.Path("/workspace"))))
-    ,
-    test("the download temp directory falls back to /tmp when neither is set"):
-      Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp"))),
-  )
+    suite("tempDir")(
+      test("the download temp directory is $TMPDIR when it is set"):
+        Cli
+          .tempDir(environment(Map("TMPDIR" -> "/scratch/downloads")))
+          .map(dir => assertTrue(dir == os.Path("/scratch/downloads")))
+      ,
+      test("the download temp directory falls back to the java.io.tmpdir property when $TMPDIR is empty"):
+        val env = environment(Map("TMPDIR" -> ""), properties = Map("java.io.tmpdir" -> "/var/tmp"))
+        Cli.tempDir(env).map(dir => assertTrue(dir == os.Path("/var/tmp")))
+      ,
+      test("a relative $TMPDIR is resolved against the working directory"):
+        Cli
+          .tempDir(environment(Map("TMPDIR" -> "rel/tmp")))
+          .map(dir => assertTrue(dir == os.Path("/workspace/rel/tmp")))
+      ,
+      test("a whitespace-only $TMPDIR is not a fallback: it is non-empty, so it is used (SPEC §6.3)"):
+        val env = environment(Map("TMPDIR" -> "  "), properties = Map("java.io.tmpdir" -> "/var/tmp"))
+        Cli
+          .tempDir(env)
+          .map(dir => assertTrue(dir == os.Path("/workspace") / "  "))
+      ,
+      test("the download temp directory falls back to /tmp when neither is set"):
+        Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp"))),
+    ),
+  ) @@ TestAspect.timeout(60.seconds)
