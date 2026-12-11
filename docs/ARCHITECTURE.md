@@ -356,7 +356,8 @@ one concern per function; scaladoc on public types explains why, not what.
   on the same fiber `foreachPar` directly interrupts and awaits — the ordering `foreachPar` relies on then holds
   (the comment above `FontInstaller.withTempZip` explains why `acquireReleaseWith`, not `ensuring`, is used).
   `withStaging` (one level deeper) was left as-is: `ArchiveExtractor.extract`/`DirectorySwap.replace` run through
-  a single `ZIO.attemptBlockingIO`, never a `ZStream`, so it does not hit this failure mode. Lesson for future
+  plain `ZIO.attemptBlockingIO` steps (extraction takes one per archive entry, so an interrupt lands between
+  entries), never a `ZStream`, so it does not hit this failure mode. Lesson for future
   work in this codebase: never let `.timeoutFail`/`.timeout`/`race*` wrap an effect that both (a) uses zio-streams
   internally and (b) has a resource-cleanup finalizer that must be observed by an external interrupter — put the
   finalizer outside the race instead.

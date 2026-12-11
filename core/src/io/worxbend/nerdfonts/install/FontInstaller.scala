@@ -14,7 +14,6 @@ import io.worxbend.nerdfonts.releases.ChecksumManifest
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 import io.worxbend.nerdfonts.releases.Sha256Digest
 
-import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 
 import scala.concurrent.duration.DurationInt
@@ -70,9 +69,12 @@ final class FontInstaller(
   private def describe(plan: InstallPlan, request: InstallRequest, sink: InstallEventSink): UIO[Unit] =
     ZIO.foreachDiscard(plan.families)(family =>
       ZIO.succeed(sink.emit(InstallEvent.WouldInstall(family.name, family.url, family.targetDir))),
-    ) *> (request.refreshFontCache match
+    ) *> describeCacheRefresh(request, sink)
+
+  private def describeCacheRefresh(request: InstallRequest, sink: InstallEventSink): UIO[Unit] =
+    request.refreshFontCache match
       case RefreshFontCache.Enabled  => ZIO.succeed(sink.emit(InstallEvent.WouldRefreshCache(request.root)))
-      case RefreshFontCache.Disabled => ZIO.unit)
+      case RefreshFontCache.Disabled => ZIO.unit
 
   // One semaphore per run serialises every `sink.emit`; the family fan-out is the only place several fibers
   // could emit at once.
@@ -99,7 +101,7 @@ final class FontInstaller(
   // declared size; a declared `Content-Length` above the cap is still refused, and so becomes the warning.
   private def fetchDigests(
       selector: ReleaseSelector,
-      emit: InstallEvent => UIO[Unit],
+      emit: FontInstaller.Emit,
   ): UIO[Map[FamilyName, Sha256Digest]] =
     val request = HttpRequest(urls.checksums(selector))
     http
@@ -114,7 +116,7 @@ final class FontInstaller(
       plan: InstallPlan,
       root: os.Path,
       digests: Map[FamilyName, Sha256Digest],
-      emit: InstallEvent => UIO[Unit],
+      emit: FontInstaller.Emit,
   ): IO[InstallError, Unit] = ZIO
     .foreachPar(plan.families)(family =>
       installFamily(FontInstaller.FamilyJob(family, root, digests.get(family.name)), emit)
@@ -132,7 +134,7 @@ final class FontInstaller(
   // stream interruption.
   private def installFamily(
       job: FontInstaller.FamilyJob,
-      emit: InstallEvent => UIO[Unit],
+      emit: FontInstaller.Emit,
   ): IO[FamilyInstallError, Unit] =
     val planned = job.planned
     for
@@ -161,19 +163,10 @@ final class FontInstaller(
       zip: os.Path,
       staging: os.Path,
       target: os.Path,
-  ): IO[FamilyInstallError, Unit] =
-    for
-      _ <- ZIO
-             .attemptBlockingIO(channel.position(0L))
-             .mapError(error =>
-               FamilyInstallError
-                 .Extraction(zip, staging, ArchiveError.Open(zip, Diagnostics.describe(error))),
-             )
-      _ <- ArchiveExtractor
-             .extract(Channels.newInputStream(channel), zip, staging, limits)
-             .mapError(FamilyInstallError.Extraction(zip, staging, _))
-      _ <- DirectorySwap.replace(staging, target).mapError(FamilyInstallError.Swap(_))
-    yield ()
+  ): IO[FamilyInstallError, Unit] = ArchiveExtractor
+    .extract(channel, zip, staging, limits)
+    .mapError(FamilyInstallError.Extraction(zip, staging, _))
+    *> DirectorySwap.replace(staging, target).mapError(FamilyInstallError.Swap(_))
 
   private def verify(actual: Sha256Digest, expected: Option[Sha256Digest]): IO[FamilyInstallError, Unit] =
     expected match
@@ -212,14 +205,14 @@ final class FontInstaller(
     .attemptBlockingIO(os.temp.dir(dir = root, prefix = s".${family.value}-", deleteOnExit = false))
     .mapError(error => FamilyInstallError.Staging(root, Diagnostics.describe(error)))
 
-  private def refreshCache(request: InstallRequest, emit: InstallEvent => UIO[Unit]): IO[InstallError, Unit] =
+  private def refreshCache(request: InstallRequest, emit: FontInstaller.Emit): IO[InstallError, Unit] =
     request.refreshFontCache match
       case RefreshFontCache.Disabled => ZIO.unit
       case RefreshFontCache.Enabled  => refresher.availability.flatMap:
           case FontCacheAvailability.Unavailable => emit(InstallEvent.FontCacheUnavailable)
           case FontCacheAvailability.Available   => runFontCache(request.root, emit)
 
-  private def runFontCache(root: os.Path, emit: InstallEvent => UIO[Unit]): IO[InstallError, Unit] =
+  private def runFontCache(root: os.Path, emit: FontInstaller.Emit): IO[InstallError, Unit] =
     for
       _ <- emit(InstallEvent.RefreshingFontCache(root))
       _ <- refresher.refresh(root).mapError(InstallError.FontCache(root, _))
@@ -230,10 +223,16 @@ object FontInstaller:
   /** One family's unit of work: what to fetch, the root it installs under, and the digest it must match. */
   final private case class FamilyJob(planned: PlannedFamily, root: os.Path, expected: Option[Sha256Digest])
 
+  /** Emits one event through the run's serialising permit. */
+  private type Emit = InstallEvent => UIO[Unit]
+
   /** Downloads all target one host and are bandwidth bound; a small fan-out captures most of the speedup. */
   val maxConcurrentInstalls: Int = 4
 
-  /** Bounds one family's download plus extraction; composes with sibling cancellation instead of a global clock. */
+  /**
+   * Bounds one family's download plus extraction; composes with sibling cancellation instead of a global clock.
+   * Extraction honours it between archive entries; a single entry's inflate, write and fsync is not cut.
+   */
   val defaultFamilyDeadline: FiniteDuration = 10.minutes
 
   /** A deliberately strict bound, acceptable because a manifest failure is only a warning. */

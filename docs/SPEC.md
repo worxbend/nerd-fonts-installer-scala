@@ -354,7 +354,7 @@ Message shapes (`<cause>` is the nested error's text; platform wording may vary)
 | `Copy(url, tmp, cause)` | `copy download <url> to <tmp>: <cause>` |
 | `ChecksumMismatch(got, want)` | `checksum mismatch for <Family>: downloaded sha256 <got>, expected <want>` (name supplied by the `Family` wrapper) |
 | `Staging(root, cause)` | `create temporary family destination in <root>: <cause>` |
-| `Extraction(zip, staging, e)` | `extract <zip> to <staging>: <render(e)>` where `e` renders `open font zip <zip>: <cause>` / `extract <zip>: no font files found` / `extract <zip>: font file <entry> declares <n> bytes, exceeds <limit> byte limit` / `extract <zip>: total uncompressed size exceeds <limit> byte limit` / `extract <entry>: <cause>` |
+| `Extraction(zip, staging, e)` | `extract <zip> to <staging>: <render(e)>` where `e` renders `open font zip <zip>: <cause>` / `extract <zip>: no font files found` / `extract <zip>: font file <entry> declares <n> bytes, exceeds <limit> byte limit` / `extract <zip>: total uncompressed size exceeds <limit> byte limit` / `extract <entry>: <cause>`; the `font file <entry>` wording of the size errors also covers a non-font member drained under the same caps |
 | `Swap(e)` | `remove old backup <backup>: <cause>` / `move existing destination <target> to <backup>: <cause>` / `move extracted fonts <staging> to <target>: <cause>` |
 | `TimedOut(limit)` | `timed out after 10 minutes` |
 | `InstallError.FontCache(root, cause)` | `run fc-cache for <root>: <cause>` |

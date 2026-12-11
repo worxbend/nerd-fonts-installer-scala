@@ -2,6 +2,9 @@ package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.http.ByteLimit
 
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+
 import zio.Task
 import zio.ZIO
 import zio.test.Spec
@@ -256,5 +259,27 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
             case Left(ArchiveError.Entry(_, _: ArchiveEntryError.InvalidName)) => true
             case _                                                             => false)
         }
+      }
+    ,
+    test("a channel that cannot be rewound is an Open error"):
+      Workspace.use("archive-extractor") { dir =>
+        ZIO
+          .attemptBlockingIO {
+            val zip     = FontZips.write(dir, "font.zip", FontZips.deflated("A.ttf" -> "font"))
+            val channel = FileChannel.open(zip.toNIO, StandardOpenOption.READ)
+            channel.close()
+            (zip, channel)
+          }
+          .flatMap((zip, channel) =>
+            ArchiveExtractor
+              .extract(channel, zip, dir, SizeLimits.default)
+              .either
+              .map(result => (zip, result)),
+          )
+          .map { case (zip, result) =>
+            assertTrue(result match
+              case Left(ArchiveError.Open(path, _)) => path == zip
+              case _                                => false)
+          }
       },
   )

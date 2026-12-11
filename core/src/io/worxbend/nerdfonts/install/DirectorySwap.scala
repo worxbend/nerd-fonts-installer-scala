@@ -34,8 +34,9 @@ object DirectorySwap:
       // The trigger is not only SIGINT: a failing sibling family and the per-family deadline both
       // interrupt this fiber at exactly these checkpoints.
       _ <- ZIO.uninterruptible(moveAside(target, backup).flatMap(commit(staging, target, backup, _)))
-      // After the commit point. The recursive delete is unbounded, so it stays interruptible; an interrupt
-      // here leaves only a `.old`, which the next run's `removeStale` clears.
+      // After the commit point. The delete is kept outside the mask so an interrupt arriving before it
+      // starts skips it, and the next run's `removeStale` clears the `.old`. Once started, the blocking
+      // delete runs to completion, because `attemptBlockingIO` does not interrupt its thread.
       _ <- Cleanup.removeTree(backup)
     yield ()
 

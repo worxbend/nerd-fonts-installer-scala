@@ -12,16 +12,16 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
-import scala.annotation.tailrec
 import scala.reflect.TypeTest
 import scala.util.Try
-import scala.util.Using
 
 import zio.IO
 import zio.ZIO
@@ -44,37 +44,47 @@ object ArchiveExtractor:
   private val readBufferSize: Int = 64 * 1024
 
   /**
-   * Extracts on the blocking pool: the whole algorithm below is a synchronous, local-filesystem walk that
-   * never needs to be interrupted mid-entry, so it runs as a single blocking action rather than a
-   * fine-grained ZIO pipeline. Any exception escaping the internals (already carefully caught, see
-   * [[writeFont]]), such as a failure to close the archive, is a defect.
+   * Extracts on the blocking pool, one entry per blocking step. An interrupt (SIGINT, a failing sibling, the
+   * family deadline) is honoured between entries; a single entry's inflate, write and fsync run to completion,
+   * because `attemptBlockingIO` never interrupts its thread. Any exception escaping the internals (already
+   * carefully caught, see [[writeFont]]), such as a failure to close the archive, is a defect.
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
-    ZIO.attemptBlockingIO(extractSync(zip, into, limits)).orDie.absolve
+    extractFrom(blockingStep(open(zip)), zip, into, limits)
 
-  /** Inflates `source` from its current position. `zip` is only the path named in errors. */
+  /**
+   * Rewinds `channel` and inflates it from the start. `zip` is only the path named in errors. Closing the zip
+   * stream closes `channel`, so its owner must tolerate an already-closed channel.
+   */
   private[install] def extract(
-      source: InputStream,
+      channel: FileChannel,
       zip: os.Path,
       into: os.Path,
       limits: SizeLimits,
   ): IO[ArchiveError, ExtractedCount] =
-    ZIO.attemptBlockingIO(extractOpened(zipStream(source), zip, into, limits)).orDie.absolve
+    val rewound = ZIO
+      .attemptBlockingIO(channel.position(0L))
+      .mapError(error => ArchiveError.Open(zip, Diagnostics.describe(error)))
+    extractFrom(rewound.as(zipStream(Channels.newInputStream(channel))), zip, into, limits)
 
-  private def extractSync(
+  private def extractFrom(
+      acquire: IO[ArchiveError, ZipInputStream],
       zip: os.Path,
       into: os.Path,
       limits: SizeLimits,
-  ): Either[ArchiveError, ExtractedCount] =
-    open(zip).flatMap(entries => extractOpened(entries, zip, into, limits))
+  ): IO[ArchiveError, ExtractedCount] = ZIO.acquireReleaseWith(acquire)(entries =>
+    ZIO.attemptBlockingIO(entries.close()).orDie,
+  )(entries => extractEntries(Session(zip, into, limits, entries), Progress.start))
 
-  private def extractOpened(
-      entries: ZipInputStream,
-      zip: os.Path,
-      into: os.Path,
-      limits: SizeLimits,
-  ): Either[ArchiveError, ExtractedCount] =
-    Using.resource(entries)(stream => extractAll(Session(zip, into, limits, stream), Progress.start))
+  private def extractEntries(session: Session, progress: Progress): IO[ArchiveError, ExtractedCount] =
+    blockingStep(nextEntry(session)).flatMap:
+      case None        => ZIO.fromEither(finished(session.zip, progress))
+      case Some(entry) =>
+        blockingStep(extractEntry(session, entry, progress)).flatMap(extractEntries(session, _))
+
+  /** One bounded synchronous step on the blocking pool; an escaping exception is a defect. */
+  private def blockingStep[A](step: => Either[ArchiveError, A]): IO[ArchiveError, A] =
+    ZIO.attemptBlockingIO(step).orDie.absolve
 
   /** Runs `block`, turning only an exception of type `E` into a `Left`; anything else propagates. */
   private def catching[E <: Throwable](using TypeTest[Throwable, E])[A](block: => A): Either[E, A] =
@@ -90,31 +100,20 @@ object ArchiveExtractor:
     catching[IOException](zipStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS))).left
       .map(error => ArchiveError.Open(zip, Diagnostics.describe(error)))
 
-  @tailrec
-  private def extractAll(session: Session, progress: Progress): Either[ArchiveError, ExtractedCount] =
-    nextEntry(session) match
-      case Left(error)        => Left(error)
-      case Right(None)        => finished(session.zip, progress)
-      case Right(Some(entry)) => handle(session, entry, progress) match
-          case Left(error) => Left(error)
-          case Right(next) => extractAll(session, next)
-
   // A header that cannot be read is reported as an unopenable archive: a corrupt file is surfaced as a
   // single "cannot open" failure rather than a mid-stream read error.
   private def nextEntry(session: Session): Either[ArchiveError, Option[ZipEntry]] =
     catching[IOException](Option(session.entries.getNextEntry)).left
       .map(error => ArchiveError.Open(session.zip, Diagnostics.describe(error)))
 
-  private def handle(session: Session, entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
+  private def extractEntry(
+      session: Session,
+      entry: ZipEntry,
+      progress: Progress,
+  ): Either[ArchiveError, Progress] =
     val base = PosixPath.baseName(entry.getName)
     if entry.isDirectory || !isFontFile(base) then skipCapped(session, entry, progress)
-    else
-      for
-        _       <- refuseDeclared(session, entry, progress)
-        written <- writeEntry(session, entry, base)
-        next     = progress.add(written)
-        _       <- refuseTotal(session, next.totalBytes)
-      yield next
+    else capped(session, entry, progress)(writeEntry(session, entry, base))(_.addFont(_))
 
   // The next `getNextEntry` inflates any unread tail via `closeEntry`, so a skipped member is drained
   // under the same caps as a font.
@@ -123,11 +122,17 @@ object ArchiveExtractor:
       entry: ZipEntry,
       progress: Progress,
   ): Either[ArchiveError, Progress] =
+    capped(session, entry, progress)(drainCapped(session, entry.getName))(_.addBytes(_))
+
+  /** Refuses a declared size over the caps, runs `move`, records its byte count, then checks the running total. */
+  private def capped(session: Session, entry: ZipEntry, progress: Progress)(
+      move: => Either[ArchiveError, Long],
+  )(record: (Progress, Long) => Progress): Either[ArchiveError, Progress] =
     for
-      _       <- refuseDeclared(session, entry, progress)
-      drained <- drainCapped(session, entry.getName)
-      next     = progress.addBytes(drained)
-      _       <- refuseTotal(session, next.totalBytes)
+      _     <- refuseDeclared(session, entry, progress)
+      moved <- move
+      next   = record(progress, moved)
+      _     <- refuseTotal(session, next.totalBytes)
     yield next
 
   // A read failure on a member that is not being written (a header, or a skipped member's data) is reported
@@ -213,8 +218,7 @@ object ArchiveExtractor:
     catching[IOException](out.close()).left
       .map(error => ArchiveEntryError.Finalize(target, Diagnostics.describe(error)))
 
-  // The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`).
-
+  /** The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`). */
   private def isFontFile(base: String): Boolean = base.lastIndexOf('.') match
     case -1    => false
     case index => fontExtensions.contains(base.substring(index + 1).toLowerCase(Locale.ROOT))
@@ -224,7 +228,7 @@ object ArchiveExtractor:
 
   /** The immutable running state threaded through the entry loop. */
   final private case class Progress(extracted: Int, totalBytes: Long):
-    def add(written: Long): Progress = Progress(extracted + 1, totalBytes + written)
+    def addFont(written: Long): Progress = Progress(extracted + 1, totalBytes + written)
 
     def addBytes(bytes: Long): Progress = Progress(extracted, totalBytes + bytes)
 
@@ -242,7 +246,8 @@ object ExtractedCount:
 /**
  * Why an archive could not be extracted. Every case except `Entry` carries the archive path even though the caller's
  * `extract <zip> to <staging>: ` prefix already repeats it; that doubling is intentional and is part of
- * the message this program emits.
+ * the message this program emits. The `font file <entry>` wording of `EntryTooLarge` also covers a non-font
+ * member, which is drained under the same caps.
  */
 enum ArchiveError:
   case Open(zip: os.Path, cause: String)
@@ -251,9 +256,9 @@ enum ArchiveError:
   case ArchiveTooLarge(zip: os.Path, limit: ByteLimit)
   case Entry(entry: String, cause: ArchiveEntryError)
 
-  // `entry` is a raw name from inside an untrusted, checksum-unverified-until-later zip; every case that
-  // embeds one goes through `TerminalSafe` so a hostile entry name cannot inject a terminal escape into the
-  // rendered error line.
+  // `entry` is a raw name from inside an untrusted, checksum-unverified-until-later zip. `ArchiveError` is
+  // public and a library caller may print `render` directly, so every embedded entry name is sanitised here
+  // as well as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
   def render: String = this match
     case Open(zip, cause)                           => s"open font zip $zip: $cause"
     case NoFontFiles(zip)                           => s"extract $zip: no font files found"
@@ -263,7 +268,10 @@ enum ArchiveError:
       s"extract $zip: total uncompressed size exceeds ${limit.render} byte limit"
     case Entry(entry, cause)                        => s"extract ${TerminalSafe.sanitize(entry)}: ${cause.render}"
 
-/** Why one font entry could not be written, in the order the steps happen. */
+/**
+ * Why one font entry could not be written, in the order the steps happen. `Oversize` also reports a non-font
+ * member that ran past the per-entry cap while being drained, keeping the `font file <entry>` wording.
+ */
 enum ArchiveEntryError:
   case InvalidName(entry: String, cause: String)
   case Create(target: os.Path, cause: String)
@@ -272,8 +280,9 @@ enum ArchiveEntryError:
   case Flush(target: os.Path, cause: String)
   case Finalize(target: os.Path, cause: String)
 
-  // The target's last segment is the raw entry base name, and `cause` repeats that path. Sanitise both
-  // before concatenation: `Cli` prints `failure.render` with no second pass.
+  // The target's last segment is the raw entry base name, and `cause` repeats that path. `ArchiveEntryError`
+  // is public and a library caller may print `render` directly, so both are sanitised here as well as on
+  // `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
   def render: String =
     def sanitized(value: String): String = TerminalSafe.sanitize(value)
     this match

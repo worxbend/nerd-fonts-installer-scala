@@ -10,7 +10,7 @@ import zio.ZIO
  * real error nor turn a completed install into a reported one; a leftover is harmless and is cleared by the
  * next run. `attemptBlockingIO` runs the removal on the blocking pool and only swallows `IOException` (a
  * missing file, a permission problem, a non-empty directory); any other defect, and fiber interruption,
- * still propagate.
+ * still propagate. A removal cannot be cancelled mid-call; an interrupt is observed only before or after it.
  */
 private[install] object Cleanup:
   def removeFile(path: os.Path): UIO[Unit] =
