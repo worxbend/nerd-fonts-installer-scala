@@ -40,8 +40,8 @@ object HttpClient:
   extension (client: HttpClient)
     /**
      * A GET whose whole body is collected into memory, within the cap. It opens its own `Scope`, so do not
-     * wrap it in `timeoutFail`; read through [[readString]] or [[HttpClient.get]] inside your own
-     * `ZIO.scoped` instead.
+     * put a deadline around it; read through [[readString]] or [[HttpClient.get]] inside your own
+     * `ZIO.scoped` instead, with the deadline inside that `Scope`.
      */
     def getBytes(
         request: HttpRequest,
@@ -52,8 +52,8 @@ object HttpClient:
 
     /**
      * A GET whose whole body is small text (an API page, a checksum manifest), decoded as UTF-8. It opens
-     * its own `Scope`, so do not wrap it in `timeoutFail`; use [[readString]] inside your own `ZIO.scoped`
-     * instead.
+     * its own `Scope`, so do not put a deadline around it; use [[readString]] inside your own `ZIO.scoped`
+     * instead, with the deadline inside that `Scope`.
      */
     def getString(
         request: HttpRequest,
@@ -62,11 +62,19 @@ object HttpClient:
     ): IO[HttpError, String] = ZIO.scoped(readString(request, limit, overflow))
 
     /**
-     * [[getString]] without its own `ZIO.scoped`: the response `Scope` is the caller's. A caller that puts a
-     * deadline (`timeoutFail`) on the read opens the `Scope` outside that deadline, so the connection is never
-     * closed on the raced child fiber (see the ARCHITECTURE decision log on `timeoutFail`):
+     * [[getString]] without its own `ZIO.scoped`: the response `Scope` is the caller's, so a caller that
+     * puts a deadline on the read opens the `Scope` outside that deadline. A race does not await its losing
+     * read, so a caller that needs the `Scope` to close only after the read has stopped forks the read and
+     * interrupts-and-awaits it before the `Scope` closes (see the ARCHITECTURE decision log on
+     * `timeoutFail`):
      * {{{
-     * ZIO.scoped(client.readString(request, limit).timeoutFail(error)(deadline))
+     * ZIO.scoped(
+     *   ZIO.uninterruptibleMask(restore =>
+     *     restore(client.readString(request, limit)).fork.flatMap(fiber =>
+     *       restore(fiber.join.timeoutFail(error)(deadline)).onExit(_ => fiber.interrupt)
+     *     )
+     *   )
+     * )
      * }}}
      */
     def readString(

@@ -432,7 +432,7 @@ never a public issue.
 - **No shell, ever.** `fc-cache` runs from an argv vector through `ProcessBuilder`, never `sh -c`.
 - HTTPS-only production URLs, TLS certificates validated against the JDK trust store (zio-http's
   `ClientSSLConfig.FromJavaxNetSsl()`), and every network deadline owned by the caller through ZIO's
-  `.timeoutFail` — a 30 s deadline on each GitHub API page fetch and a 10-minute deadline per family
+  `Deadline.awaited` (built on `.timeoutFail`) — a 30 s deadline on each GitHub API page fetch and a 10-minute deadline per family
   install — never a hidden global timeout.
 
 ---

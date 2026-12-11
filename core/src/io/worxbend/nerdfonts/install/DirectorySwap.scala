@@ -37,10 +37,11 @@ object DirectorySwap:
     for
       _ <- removeStale(backup)
       // `moveAside` and `commit` must not be separated by an interruption checkpoint. Between them the
-      // user's existing fonts live only at `<target>.old`, and the caller's `acquireReleaseWith` finalizers
-      // delete the staging directory on the way out, so an interrupt landing in that window would leave no
-      // `<target>` at all -- and the next run's `removeStale` would then delete the backup. The masked region
-      // holds only bounded `rename(2)` calls, so it never becomes an unbounded uninterruptible region.
+      // user's existing fonts live only at `<target>.old`, and the caller's scoped `acquireRelease`
+      // finalizer deletes the staging directory once the work ends, so an interrupt landing in that window
+      // would leave no `<target>` at all -- and the next run's `removeStale` would then delete the backup.
+      // The masked region holds only bounded `rename(2)` calls, so it never becomes an unbounded
+      // uninterruptible region.
       // The trigger is not only SIGINT: a failing sibling family and the per-family deadline both
       // interrupt this fiber at exactly these checkpoints.
       _ <- ZIO.uninterruptible(moveAside(target, backup).flatMap(commit(staging, target, backup, _)))

@@ -56,6 +56,12 @@ enum PathError:
   /** No home directory could be determined: `$HOME` is unset or empty (a whitespace-only one is `Invalid`). */
   case NoHome
   case NoWorkingDirectory(cause: EnvironmentError)
+
+  /**
+   * A path the platform rejects, carrying the raw text. Besides a destination, it carries a rejected
+   * non-empty `$HOME` from `Environment.homeDirectory`, and then renders
+   * `invalid destination <$HOME value>: <cause>`.
+   */
   case Invalid(path: String, cause: String)
 
   /**

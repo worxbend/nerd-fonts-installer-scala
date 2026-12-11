@@ -58,7 +58,8 @@ private[install] object ArchiveDownload:
   // download failure, matching the `get` call's own oversize-`Content-Length` rejection. Any other failure
   // seen while writing the response — a transport reset mid-stream, or a local `IOException` — is a copy
   // failure, because headers were already accepted by the time it happened. The response `Scope` is the
-  // caller's, so a caller that puts a deadline on the download can open it outside `timeoutFail`.
+  // caller's, so a caller that puts a deadline on the download can open it outside the deadline race
+  // (`Deadline.awaited`).
   def fetchHashed(
       http: HttpClient,
       url: DownloadUrl,

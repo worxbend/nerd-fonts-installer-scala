@@ -10,10 +10,11 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `HttpClient.readString`, the unscoped form of `getString`, is now public: the caller owns the response
-  `Scope`, so a deadline can wrap the read without closing the connection on a raced fiber.
+  `Scope`, so a deadline can sit inside it.
 - `ConfigLocations.resolveExplicit`, which resolves a raw `--config` / `$NERD_FONTS_INSTALLER_CONFIG` path.
 - `ReleaseSelection.fromListing`, which picks a release from an already-fetched listing.
 - `HttpError.timedOut`, the shared constructor for a deadline-expiry transport error.
+- `ConfigError.configPath`, the config file an error is about (`None` only for `NoWorkingDirectory`).
 
 ### Changed
 
