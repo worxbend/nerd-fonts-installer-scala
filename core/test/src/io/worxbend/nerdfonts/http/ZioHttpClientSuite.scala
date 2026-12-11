@@ -288,18 +288,31 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           // The initial request plus the five redirects the cap allows.
           .map(result => assertTrue(result == Left(HttpError.Status(302)), exchanges.get() == 6))
     ,
-    test("a cross-origin redirect drops the Authorization, Proxy-Authorization and Cookie headers"):
-      val seenByTarget = AtomicReference(Map("not" -> "reached"))
+    test("a cross-origin redirect drops the credential headers and keeps Accept and User-Agent"):
+      val seenByTarget        = AtomicReference(Map("not" -> "reached"))
+      val keptByTarget        = AtomicReference(Map.empty[String, Option[String]])
+      val keptNames           = List("Accept", "User-Agent")
+      val octetStream: String = "application/octet-stream"
       ZIO.scoped:
         for
           target <- serving: exchange =>
                       seenByTarget.set(credentialsOf(exchange))
+                      keptByTarget.set(
+                        keptNames.map(name => name -> Option(exchange.getRequestHeaders.getFirst(name))).toMap,
+                      )
                       Served(200, "arrived")
           origin <- serving(_ => Served(302, "", location = Some(s"$target/landing")))
           client <- ZIO.service[HttpClient]
-          request = HttpRequest(Url(s"$origin/asset"), credentials)
+          request = HttpRequest(Url(s"$origin/asset"), credentials + ("Accept" -> octetStream))
           result <- client.getString(request, limit).either
-        yield assertTrue(result == Right("arrived"), seenByTarget.get().isEmpty)
+        yield assertTrue(
+          result == Right("arrived"),
+          seenByTarget.get().isEmpty,
+          keptByTarget.get() == Map(
+            "Accept"     -> Some(octetStream),
+            "User-Agent" -> Some(HttpRequest.userAgent),
+          ),
+        )
     ,
     test("a same-origin redirect keeps the Authorization, Proxy-Authorization and Cookie headers"):
       val seenAfterRedirect               = AtomicReference(Map.empty[String, String])

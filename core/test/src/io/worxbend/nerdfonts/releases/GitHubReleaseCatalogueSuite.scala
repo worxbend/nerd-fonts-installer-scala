@@ -119,6 +119,16 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         assertTrue(result.map(_.size) == Right(2), http.requests.size == 2)
       }
     ,
+    test("a page cap below one sends no request and is NoReleases"):
+      ZIO
+        .foreach(Vector(0, -1)) { maxPages =>
+          val http = InMemoryHttpClient(Map.empty)
+          catalogue(http, maxPages).releases().either.map(result => (result, http.requests))
+        }
+        .map { outcomes =>
+          assertTrue(outcomes.forall(_ == (Left(ReleaseError.NoReleases), Vector.empty[HttpRequest])))
+        }
+    ,
     test("a non-2xx page is an Http error rendered with the status line"):
       val http = InMemoryHttpClient(Map(page(1) -> Response.status(403, """{"message":"rate limited"}""")))
       catalogue(http, maxPages = 1).releases().either.map { result =>

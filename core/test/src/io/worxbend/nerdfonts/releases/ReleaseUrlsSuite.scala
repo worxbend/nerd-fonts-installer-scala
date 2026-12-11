@@ -58,6 +58,17 @@ object ReleaseUrlsSuite extends ZIOSpecDefault:
           Url("https://github.com/ryanoasis/nerd-fonts/releases/download/release%20candidate/SHA-256.txt"),
       )
     ,
+    // Characterization, not endorsement: PathEscape keeps `.` unreserved, so a dot-segment tag reaches the URL
+    // unchanged and the HTTP stack may normalise it. Pinned so any change to this output is deliberate.
+    test("a tag of exactly . or .. is kept verbatim (known limit)"):
+      val release = "https://github.com/ryanoasis/nerd-fonts/releases/download"
+      assertTrue(
+        ReleaseUrls.github.download(tagged(".."), family("Hack")).value == s"$release/../Hack.zip",
+        ReleaseUrls.github.checksums(tagged("..")) == Url(s"$release/../SHA-256.txt"),
+        ReleaseUrls.github.download(tagged("."), family("Hack")).value == s"$release/./Hack.zip",
+        ReleaseUrls.github.checksums(tagged(".")) == Url(s"$release/./SHA-256.txt"),
+      )
+    ,
     test("a custom base replaces the release page and a trailing slash is not doubled"):
       val urls = ReleaseUrls(Url("http://127.0.0.1:8080/"))
       assertTrue(

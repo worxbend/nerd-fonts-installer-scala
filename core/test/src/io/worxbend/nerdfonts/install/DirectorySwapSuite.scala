@@ -123,6 +123,32 @@ object DirectorySwapSuite extends ZIOSpecDefault:
           })
       },
     ) @@ skipAsRoot,
+    test("a backup that cannot be deleted after the commit leaves the swap successful and the .old in place")(
+      Workspace.use("directory-swap") { dir =>
+        val target  = dir / "Hack"
+        val backup  = dir / "Hack.old"
+        val staging = staged(dir, "new")
+        // Not `readOnly`: its release restores the pre-swap path, but the locked directory moves to `.old`.
+        val lock    = ZIO.attemptBlockingIO {
+          os.write(target / "locked" / "old.ttf", "old", createFolders = true)
+          os.perms.set(target / "locked", "r-xr-xr-x")
+        }
+        val unlock  = ZIO.attemptBlockingIO {
+          Seq(backup / "locked", target / "locked")
+            .filter(os.isDir(_, followLinks = false))
+            .foreach(os.perms.set(_, "rwxr-xr-x"))
+        }.orDie
+        ZIO.acquireReleaseWith(lock)(_ => unlock) { _ =>
+          DirectorySwap.replace(staging, target).either.map { result =>
+            assertTrue(
+              result == Right(()),
+              os.read(target / "new.ttf") == "new",
+              os.exists(backup / "locked" / "old.ttf"),
+            )
+          }
+        }
+      },
+    ) @@ skipAsRoot,
     test("a dangling symlink at the target is moved aside, not mistaken for an absent target"):
       Workspace.use("directory-swap") { dir =>
         val target = dir / "Hack"
