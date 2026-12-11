@@ -47,6 +47,20 @@ object HttpClientContractSuite extends ZIOSpecDefault:
       val response = Response.okDeclaring(contentLength = 9, bytes = Array.ofDim[Byte](2))
       collect(response).either.map(result => assertTrue(result == Left(HttpError.TooLarge(limit, Some(9L)))))
     ,
+    test("a Content-Length equal to the limit is delivered whole"):
+      collect(Response.okDeclaring(contentLength = 8, bytes = Array.ofDim[Byte](8))).map(length =>
+        assertTrue(length == 8),
+      )
+    ,
+    test("status 299, the last 2xx code, is delivered"):
+      collect(Response.status(299, "edge")).map(length => assertTrue(length == 4))
+    ,
+    test("statuses 199 and 300, just outside 2xx, are refused with their own code"):
+      for
+        below <- collect(Response.status(199, "info")).either
+        above <- collect(Response.status(300, "choices")).either
+      yield assertTrue(below == Left(HttpError.Status(199)), above == Left(HttpError.Status(300)))
+    ,
     test("a body of limit + 1 bytes without Content-Length is TooLarge even though it was fully read"):
       collect(Response.ok(Array.ofDim[Byte](9))).either.map(result =>
         assertTrue(result == Left(HttpError.TooLarge(limit, None))),
