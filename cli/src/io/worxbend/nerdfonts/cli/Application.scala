@@ -24,9 +24,9 @@ import zio.ZIO
  * names, then install. Sees only `CliOptions` and `AppDependencies`, never the argument array, so every path
  * is a test on the returned `Either` value.
  *
- * `--font-names` and the install path share the same explicit/env/discovered lookup but differ in what they
- * do when nothing is found (fall back to `latest` versus fail) and in whether `Using config` is announced,
- * which is why the lookup is split into steps rather than shared as one function.
+ * `--font-names` and the install path share one explicit/env/discovered lookup (`lookupConfig`) and differ
+ * only in how they use its result: what they do when nothing is found (fall back to `latest` versus fail)
+ * and whether a discovered file is announced with `Using config`.
  *
  * Interruption (SIGINT, §6.8) is turned into a typed `AppFailure.Interrupted` here, with the phase — tracked
  * in a `Ref` that flips to `Install` the instant the engine takes over — distinguishing `install fonts:
@@ -111,9 +111,10 @@ object Application:
   private def configuredSelector(
       options: CliOptions,
       deps: AppDependencies,
-  ): IO[AppFailure, ReleaseSelector] = explicitPath(options, deps.environment).flatMap:
-    case Some(raw) => loadExplicit(raw, deps).map(_.selector)
-    case None      => discover(deps).map(_.fold(ReleaseSelector.Latest)(_.config.selector))
+  ): IO[AppFailure, ReleaseSelector] = lookupConfig(options, deps).map:
+    case ConfigSource.Explicit(config)  => config.selector
+    case ConfigSource.Discovered(found) => found.config.selector
+    case ConfigSource.Absent            => ReleaseSelector.Latest
 
   // The one sanctioned raw upstream-text path (ARCHITECTURE invariant 18): SPEC §5 requires the stems verbatim.
   private def writeFontNames(release: Release, out: PrintWriter): Unit =
@@ -125,13 +126,18 @@ object Application:
       options: CliOptions,
       deps: AppDependencies,
       err: PrintWriter,
-  ): IO[AppFailure, InstallConfig] = explicitPath(options, deps.environment).flatMap:
-    case Some(raw) => loadExplicit(raw, deps)
-    case None      => discover(deps).flatMap:
-        case Some(found) => ZIO
-            .succeed(err.println(s"Using config ${TerminalSafe.sanitize(found.path.toString)}"))
-            .as(found.config)
-        case None        => deps.configCandidates().flatMap(c => ZIO.fail(AppFailure.NoConfig(c)))
+  ): IO[AppFailure, InstallConfig] = lookupConfig(options, deps).flatMap:
+    case ConfigSource.Explicit(config)  => ZIO.succeed(config)
+    case ConfigSource.Discovered(found) => ZIO
+        .succeed(err.println(s"Using config ${TerminalSafe.sanitize(found.path.toString)}"))
+        .as(found.config)
+    case ConfigSource.Absent            => deps.configCandidates().flatMap(c => ZIO.fail(AppFailure.NoConfig(c)))
+
+  // The single explicit-then-discovered lookup both modes share; an explicit path never falls back to discovery.
+  private def lookupConfig(options: CliOptions, deps: AppDependencies): IO[AppFailure, ConfigSource] =
+    explicitPath(options, deps.environment).flatMap:
+      case Some(raw) => loadExplicit(raw, deps).map(ConfigSource.Explicit(_))
+      case None      => discover(deps).map(_.fold(ConfigSource.Absent)(ConfigSource.Discovered(_)))
 
   // The flag wins over the variable; a blank variable falls through to discovery.
   private def explicitPath(options: CliOptions, env: Environment): UIO[Option[String]] =
@@ -166,6 +172,12 @@ object Application:
     yield dryRun match
       case DryRun.Enabled  => AppOutcome.DryRunPrinted
       case DryRun.Disabled => AppOutcome.Installed
+
+/** Where the run's config came from, as found by the one lookup both `--font-names` and install share. */
+private enum ConfigSource:
+  case Explicit(config: InstallConfig)
+  case Discovered(found: DiscoveredConfig)
+  case Absent
 
 /**
  * What one application run threads through its steps: the seams, both output streams, and the phase an
