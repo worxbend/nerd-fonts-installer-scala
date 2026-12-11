@@ -46,6 +46,13 @@ private[cli] object Fakes:
 
   val hackConfig: InstallConfig = config(ReleaseSelector.Latest, "/tmp/fonts", "Hack")
 
+  /** The install request `hackConfig` produces under `selector` and `dryRun`. */
+  def hackRequest(
+      selector: ReleaseSelector = ReleaseSelector.Latest,
+      dryRun: DryRun = DryRun.Disabled,
+  ): InstallRequest =
+    InstallRequest(selector, os.Path("/tmp/fonts"), Vector(family("Hack")), RefreshFontCache.Enabled, dryRun)
+
   def config(selector: ReleaseSelector, destination: String, families: String*): InstallConfig =
     InstallConfig(
       selector,

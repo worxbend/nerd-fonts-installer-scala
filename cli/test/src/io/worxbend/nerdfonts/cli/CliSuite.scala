@@ -9,11 +9,9 @@ import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
 import io.worxbend.nerdfonts.fonts.DryRun
-import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.install.InstallEvent
-import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.releases.ReleaseError
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
@@ -198,15 +196,7 @@ object CliSuite extends ZIOSpecDefault:
       runCli(d, "--config", "fonts.yaml", "--dry-run").map(result =>
         assertTrue(
           result.code == 0,
-          seen.get() == Some(
-            InstallRequest(
-              tagged("v3.4.0"),
-              os.Path("/tmp/fonts"),
-              Vector(family("Hack")),
-              RefreshFontCache.Enabled,
-              DryRun.Enabled,
-            ),
-          ),
+          seen.get() == Some(hackRequest(tagged("v3.4.0"), DryRun.Enabled)),
         ),
       )
     ,
@@ -277,7 +267,7 @@ object CliSuite extends ZIOSpecDefault:
         assertTrue(
           result.code == 0,
           result.err == "Using config /workspace/discovered.yaml\n",
-          seen.get().isDefined,
+          seen.get() == Some(hackRequest()),
         ),
       )
     ,
@@ -294,7 +284,11 @@ object CliSuite extends ZIOSpecDefault:
       )
       val (d, done)    = recordingInstall(base)
       runCli(d).map(result =>
-        assertTrue(result.code == 0, seen.get() == Some(os.Path("/env/fonts.yaml")), done.get().isDefined),
+        assertTrue(
+          result.code == 0,
+          seen.get() == Some(os.Path("/env/fonts.yaml")),
+          done.get() == Some(hackRequest()),
+        ),
       )
     ,
     test("--config wins over the environment override when both are set"):
@@ -354,15 +348,6 @@ object CliSuite extends ZIOSpecDefault:
       cliEffect(d, err, "--config", "fonts.yaml").exit.map(exit =>
         assert(exit)(dies(hasMessage(equalTo("boom")))) && assertTrue(err.toString == ""),
       )
-    ,
-    test("a typed failure beside a defect is reported as the typed failure, not the defect"):
-      // `failureOrCause` prefers the typed failure, so `Both(Fail(real), Die(defect))` keeps the real
-      // diagnostic as the user-facing line.
-      val failure = AppFailure.Install(interDownload404)
-      val cause   = Cause.Both(Cause.fail(failure), Cause.die(RuntimeException("boom")))
-      Application
-        .recover(cause, ZIO.succeed(InterruptPhase.Install))
-        .map(result => assertTrue(result == Left(failure)))
     ,
     test("a failing family whose name carries an escape character is reported with it neutralised"):
       val hostile = family("Hack\u001b[2J")

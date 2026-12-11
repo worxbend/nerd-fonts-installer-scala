@@ -11,6 +11,7 @@ import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
 
+import zio.Cause
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -135,5 +136,14 @@ object ApplicationSuite extends ZIOSpecDefault:
       val d = withConfig().copy(installFonts = (_, _) => ZIO.interrupt)
       application(explicit, d).map(result =>
         assertTrue(result == Left(AppFailure.Interrupted(InterruptPhase.Install))),
-      ),
+      )
+    ,
+    test("a typed failure beside a defect is reported as the typed failure, not the defect"):
+      // `failureOrCause` prefers the typed failure, so `Both(Fail(real), Die(defect))` keeps the real
+      // diagnostic as the user-facing line.
+      val failure = AppFailure.Install(interDownload404)
+      val cause   = Cause.Both(Cause.fail(failure), Cause.die(RuntimeException("boom")))
+      Application
+        .recover(cause, ZIO.succeed(InterruptPhase.Install))
+        .map(result => assertTrue(result == Left(failure))),
   )

@@ -34,8 +34,14 @@ object ChecksumManifestSuite extends ZIOSpecDefault:
     test("skips a stem that is not a valid family name"):
       assertTrue(parsed(s"$hackDigest  ../Hack.zip\n$hackDigest  .zip") == Map.empty)
     ,
-    test("skips a digest that is not 64 hex characters"):
+    test("skips a digest shorter than 64 characters"):
       assertTrue(parsed("abc123  Hack.zip") == Map.empty)
+    ,
+    test("skips a 64-character digest with a non-hex character"):
+      assertTrue(parsed(s"${"g" * 64}  Hack.zip") == Map.empty)
+    ,
+    test("skips a line with more than two columns"):
+      assertTrue(parsed(s"$hackDigest  Hack.zip  extra") == Map.empty)
     ,
     test("skips a last line cut by the read limit"):
       val manifest = s"$hackDigest  Hack.zip\n${jetBrainsDigest.take(40)}"

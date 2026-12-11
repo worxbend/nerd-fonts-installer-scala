@@ -81,7 +81,7 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
     emitted(colours, Vector(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause")))._2
 
   override def spec: Spec[TestEnvironment, Any] = suite("ConsoleEventRenderer")(
-    test("plain mode prints the wording with glyphs and routes plan lines to stdout"):
+    test("plain mode prints the wording with glyphs, plan lines on stdout and progress lines on stderr"):
       assertTrue(render(ColourMode.Plain) == (plainOut, plainErr))
     ,
     test("plain output contains no escape sequences"):
@@ -105,10 +105,6 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
         text.contains(s"$esc[38;5;39m$esc[4mhttps://"),
         text.contains(s"$esc[38;5;219m/fonts"),
       )
-    ,
-    test("plan lines never reach stderr and progress lines never reach stdout"):
-      val (out, err) = render(ColourMode.Ansi)
-      assertTrue(!stripAnsi(out).contains("Installing"), !stripAnsi(err).contains("Would install"))
     ,
     // `FamilyName.parse` allows control characters (only `/`, `\`, NUL and `.`/`..` are rejected), and a
     // release asset stem reaches this renderer before any further validation, so a spoofed release can carry a
