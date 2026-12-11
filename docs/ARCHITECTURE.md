@@ -55,6 +55,7 @@ the only thing that decides which host a run downloads from.
 | Manifest | `FontInstaller.fetchDigests` | `getString(urls.checksums(selector), limits.manifest, Overflow.Truncate)` under `.timeoutFail(30 s)`; any failure is the `ChecksumManifestUnavailable` warning and an empty map |
 | Fan-out | `FontInstaller.installAll` | `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`; a run-scoped `Semaphore.make(1)` guards every `sink.emit`. The first family to fail short-circuits `foreachPar`, which interrupts the in-flight fibers |
 | Family | `FontInstaller.installFamily` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip and staging dir are removed via `acquireReleaseWith`; `.timeoutFail(TimedOut)(familyDeadline)` wraps only the download-through-swap step, *inside* the temp zip's `acquireReleaseWith`, not the whole family body — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
+| Download | `ArchiveDownload` (`private[install]`) | `open(url, zip)` scopes a `READ`/`WRITE`/`TRUNCATE_EXISTING`/`NOFOLLOW_LINKS` `FileChannel` on the temp zip, held through extraction; `fetchHashed(http, url, limits.download, channel, zip)` streams the body through `copyHashing` (SHA-256 updated per chunk, `writeFully` until the buffer drains). `HttpError.TooLarge` while draining stays `FamilyInstallError.Download`; any other mid-body failure is `FamilyInstallError.Copy` |
 | Font cache | `FontInstaller.refreshCache` | `refresher.availability` decides between the `FontCacheUnavailable` warning and `RefreshingFontCache` → `refresh(root)` → `FontCacheRefreshed`; `FcCacheRefresher` runs `fc-cache -f <root>` with every stream inherited |
 | Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries; `AppDependencies.production` hands `apiPage` to `GitHubReleaseCatalogue` as its `pageLimit` |
 | Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `acquireReleaseWith` finalizers and after a swap's commit point, outside its uninterruptible region; swallows non-fatal exceptions only, so an interrupt still propagates |
@@ -344,9 +345,10 @@ one concern per function; scaladoc on public types explains why, not what.
   Root cause, confirmed with a standalone reproduction outside this codebase: `.timeoutFail` is built on
   `raceFibersWith`, which forks the guarded effect as a genuine child fiber and waits on it through a plain,
   non-cancellable `ZIO.async`. When the fiber running the *whole* `.timeoutFail(...)` expression is interrupted
-  externally while the raced effect is a `ZStream` pull (as `copyHashing`'s `body.runForeachChunk` is), that
-  fiber's own suspension in the `async` unwinds early — before the forked child fiber's stream-side
-  finalizers have finished — so the interrupter observes completion before cleanup actually lands. This does not
+  externally while the raced effect is a `ZStream` pull (as `ArchiveDownload.copyHashing`'s
+  `body.runForeachChunk` is), that fiber's own suspension in the `async` unwinds early — before the forked
+  child fiber's stream-side finalizers have finished — so the interrupter observes completion before cleanup
+  actually lands. This does not
   happen with a non-stream blocking effect (e.g. `ZIO.attemptBlockingInterrupt`) under the same interrupt, and
   does not happen without `.timeoutFail` in the mix; it needs both together. The fix moves `.timeoutFail` to wrap
   only `fetchAndStage` *inside* `withTempZip`'s `use`, so `withTempZip`'s `.ensuring` sits outside the timeout, on

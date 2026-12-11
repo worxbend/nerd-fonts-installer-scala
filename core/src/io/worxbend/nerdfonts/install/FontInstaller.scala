@@ -11,29 +11,20 @@ import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.HttpRequest
 import io.worxbend.nerdfonts.http.Overflow
 import io.worxbend.nerdfonts.releases.ChecksumManifest
-import io.worxbend.nerdfonts.releases.DownloadUrl
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 import io.worxbend.nerdfonts.releases.Sha256Digest
 
-import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
-import java.nio.file.LinkOption
-import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 
-import scala.annotation.tailrec
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
 import zio.Duration
 import zio.IO
-import zio.Scope
 import zio.Semaphore
 import zio.UIO
 import zio.ZIO
-import zio.stream.ZStream
 
 /**
  * The install engine: download, verify, extract and atomically install each family, up to four at a time.
@@ -43,9 +34,10 @@ import zio.stream.ZStream
  * caller's `InstallEventSink`; everything that can fail comes back as an `InstallError`. Per-family paths are
  * disjoint across distinct family names (`<root>/<Family>`, its own staging directory, its own `.old`), which
  * is what makes the fan-out safe. The one exception, a family literally named `<F>.old` colliding with
- * `<F>`'s backup, is documented in ARCHITECTURE invariant 13; upstream ships none. The concurrency semantics — first failure cancels in-flight siblings, finished families stay
- * installed — come straight from `ZIO.foreachPar`, whose own first-failure-interrupts-the-rest behaviour
- * needs no extra signal of our own (§6.5).
+ * `<F>`'s backup, is documented in ARCHITECTURE invariant 13; upstream ships none.
+ * The concurrency semantics — first failure cancels in-flight siblings, finished families stay installed —
+ * come straight from `ZIO.foreachPar`, whose own first-failure-interrupts-the-rest behaviour needs no extra
+ * signal of our own (§6.5).
  */
 final class FontInstaller(
     http: HttpClient,
@@ -156,8 +148,8 @@ final class FontInstaller(
     ZIO.scoped:
       val planned = job.planned
       for
-        channel <- openZipChannel(planned.url, zip)
-        actual  <- download(planned.url, channel, zip)
+        channel <- ArchiveDownload.open(planned.url, zip)
+        actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, channel, zip)
         _       <- verify(actual, job.expected)
         _       <- withStaging(job.root, planned.name)(staging =>
                      extractAndSwap(channel, zip, staging, planned.targetDir),
@@ -182,66 +174,6 @@ final class FontInstaller(
              .mapError(FamilyInstallError.Extraction(zip, staging, _))
       _ <- DirectorySwap.replace(staging, target).mapError(FamilyInstallError.Swap(_))
     yield ()
-
-  // Both size checks are the port's; only `HttpError.TooLarge` surfacing while the body is drained is still a
-  // download failure, matching the `get` call's own oversize-`Content-Length` rejection. Any other failure
-  // seen while writing the response — a transport reset mid-stream, or a local `IOException` — is a copy
-  // failure, because headers were already accepted by the time it happened.
-  private def download(
-      url: DownloadUrl,
-      channel: FileChannel,
-      zip: os.Path,
-  ): IO[FamilyInstallError, Sha256Digest] = ZIO.scoped:
-    http
-      .get(HttpRequest(url.url), limits.download)
-      .mapError(FamilyInstallError.Download(url, _))
-      .flatMap(response =>
-        copyHashing(response.body, channel).mapError:
-          case error: HttpError.TooLarge => FamilyInstallError.Download(url, error)
-          case error: HttpError          => FamilyInstallError.Copy(url, zip, error.render)
-          case error: IOException        => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)),
-      )
-
-  // Held open from the hashed write through extraction, then closed on the blocking pool. Inflation reads
-  // this descriptor, so a regular file swapped onto the path is not unpacked. `NOFOLLOW_LINKS` refuses a
-  // symlink planted before this open. A close failure is a defect, same as the other finalizers.
-  private def openZipChannel(url: DownloadUrl, zip: os.Path): ZIO[Scope, FamilyInstallError, FileChannel] =
-    ZIO
-      .acquireRelease(
-        ZIO.attemptBlockingIO(
-          FileChannel.open(
-            zip.toNIO,
-            StandardOpenOption.READ,
-            StandardOpenOption.WRITE,
-            StandardOpenOption.TRUNCATE_EXISTING,
-            LinkOption.NOFOLLOW_LINKS,
-          ),
-        ),
-      )(channel => ZIO.attemptBlockingIO(channel.close()).orDie)
-      .mapError(error => FamilyInstallError.Copy(url, zip, Diagnostics.describe(error)))
-
-  // Hashed while copied so the network body is read once and never held in memory.
-  private def copyHashing(
-      body: ZStream[Any, HttpError, Byte],
-      channel: FileChannel,
-  ): IO[HttpError | IOException, Sha256Digest] = ZIO
-    .succeed(MessageDigest.getInstance("SHA-256"))
-    .flatMap(digest =>
-      body
-        .runForeachChunk[Any, HttpError | IOException](chunk =>
-          ZIO.attemptBlockingIO:
-            val bytes = chunk.toArray
-            digest.update(bytes)
-            writeFully(channel, ByteBuffer.wrap(bytes)),
-        )
-        .as(Sha256Digest.fromBytes(digest.digest())),
-    )
-
-  @tailrec
-  private def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit = if buffer.hasRemaining then
-    val wrote = channel.write(buffer)
-    if wrote <= 0 then throw IOException("zip channel write made no progress")
-    writeFully(channel, buffer)
 
   private def verify(actual: Sha256Digest, expected: Option[Sha256Digest]): IO[FamilyInstallError, Unit] =
     expected match
