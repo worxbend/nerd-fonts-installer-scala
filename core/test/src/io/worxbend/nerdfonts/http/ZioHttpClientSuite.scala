@@ -29,6 +29,7 @@ import zio.http.ZClient
 import zio.http.netty.NettyConfig
 import zio.http.netty.client.NettyClientDriver
 import zio.test.Spec
+import zio.test.TestAspect
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
@@ -399,4 +400,4 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           !ZioHttpClient.sameOrigin(url("https://github.com:443/a"), url("https://github.com:8443/b")),
         ),
       ),
-  ).provideLayerShared(ZioHttpClient.live)
+  ).provideLayerShared(ZioHttpClient.live) @@ TestAspect.timeout(60.seconds)

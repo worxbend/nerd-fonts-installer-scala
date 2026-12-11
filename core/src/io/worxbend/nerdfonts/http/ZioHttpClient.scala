@@ -14,6 +14,7 @@ import zio.http.DnsResolver
 import zio.http.Header
 import zio.http.Headers
 import zio.http.Request
+import zio.http.Response
 import zio.http.Scheme
 import zio.http.URL
 import zio.http.ZClient
@@ -67,14 +68,15 @@ final class ZioHttpClient(client: Client) extends HttpClient:
                    )
     yield delivered
 
-  // `ZClient.streaming`, not the deprecated instance `request`/`batched`: `batched` materialises the whole
-  // body in memory before this method even returns, which a 768 MiB font archive must never do.
+  // The instance `apply` (what `ZClient.streaming` calls) streams the body; not the deprecated instance
+  // `request`/`batched`: `batched` materialises the whole body in memory before this method even returns,
+  // which a 768 MiB font archive must never do.
   // Each hop runs in a child of the caller's scope. A followed redirect closes its child before the next
   // request; the final response's child (or a failed hop's) is closed with the caller's scope.
-  private def followRedirects(request: Request, remaining: Int): ZIO[Scope, Throwable, zio.http.Response] =
+  private def followRedirects(request: Request, remaining: Int): ZIO[Scope, Throwable, Response] =
     for
       hop       <- ZIO.scopeWith(_.fork)
-      response  <- hop.extend[Any](ZClient.streaming(request).provideSomeLayer[Scope](ZLayer.succeed(client)))
+      response  <- hop.extend[Any](client(request))
       redirect  <- nextHop(request, response, remaining)
       delivered <- redirect match
                      case Some(next) => hop.close(Exit.unit) *> followRedirects(next, remaining - 1)
@@ -84,7 +86,7 @@ final class ZioHttpClient(client: Client) extends HttpClient:
   /** The request a redirect response sends us to, if it is one this client follows; a downgrade fails. */
   private def nextHop(
       request: Request,
-      response: zio.http.Response,
+      response: Response,
       remaining: Int,
   ): IO[Throwable, Option[Request]] =
     if !response.status.isRedirection || remaining <= 0 then ZIO.none
@@ -109,7 +111,7 @@ final class ZioHttpClient(client: Client) extends HttpClient:
     val merged   = defaults ++ request.headers
     Headers(merged.toSeq.map((name, value) => Header.Custom(name, value)))
 
-  private def contentLength(response: zio.http.Response): Option[Long] = response
+  private def contentLength(response: Response): Option[Long] = response
     .header(Header.ContentLength)
     .collect:
       case Header.ContentLength(length) => length
