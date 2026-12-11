@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.fonts
 
 import io.worxbend.nerdfonts.PosixPath
+
 import zio.test.Gen
 import zio.test.Spec
 import zio.test.TestEnvironment
