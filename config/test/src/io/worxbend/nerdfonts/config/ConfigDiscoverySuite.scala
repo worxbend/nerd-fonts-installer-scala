@@ -9,9 +9,9 @@ import zio.Ref
 import zio.ZIO
 import zio.test.SmartAssertionOps
 import zio.test.Spec
+import zio.test.TestEnvironment
 import zio.test.TestLensAnyOps
 import zio.test.TestLensEitherOps
-import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
