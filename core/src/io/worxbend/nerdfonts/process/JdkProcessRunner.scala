@@ -31,8 +31,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     else
       lookPath(spec.program).flatMap:
         case None           => ZIO.fail(ProcessError.NotFound(spec.program))
-        case Some(resolved) =>
-          ZIO.acquireReleaseWith(start(spec, resolved))(destroyAndReap)(await(_, spec.stdout))
+        case Some(resolved) => ZIO.acquireReleaseWith(start(spec, resolved))(destroyAndReap)(await(_, spec))
 
   def lookPath(name: String): UIO[Option[os.Path]] =
     if name.contains('/') then resolveDirect(name).flatMap(filterExecutable)
@@ -68,49 +67,44 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     case Stderr.Discard => Redirect.DISCARD
 
   // Stdout is drained before waiting so a chatty child can never fill the pipe and deadlock against us. The
-  // drain is a classic pipe read, which ignores fiber/thread interruption (a child blocked on its terminal
-  // is the case that matters): it runs on a forked fiber that is never
-  // joined if the caller is interrupted first, and interrupting the join (a pure ZIO await, always
-  // interruptible) destroys the process instead, which EOFs the pipe and lets the forked fiber finish on its
-  // own. `waitFor` itself is genuinely interruptible: unlike the pipe read, the JDK implements it so that
-  // `Thread.interrupt()` unblocks it with an `InterruptedException`, so `attemptBlockingInterrupt` (which
-  // calls that on fiber interruption, unlike plain `attemptBlockingIO`) is what makes this call return
-  // promptly instead of riding out the child's remaining lifetime. The interruption itself still completes
-  // once `destroyAndReap` below has run: `run` registers it through `acquireReleaseWith`, atomically with a
-  // successful start, so no interrupt can land between the child starting and its finalizer existing.
-  private def await(process: Process, stdout: Stdout): IO[ProcessError, ProcessResult] =
-    drain(process, stdout)
+  // drain is a classic pipe read, which ignores fiber/thread interruption (a child blocked on its terminal is
+  // the case that matters), so it runs on a forked fiber and only the join, a pure ZIO await, is interrupted.
+  // Interruption is handled entirely by `destroyAndReap`, the `acquireReleaseWith` release in `run`: it
+  // SIGKILLs and reaps the child, which EOFs the pipe and lets the forked drain fiber finish on its own. `run`
+  // registers that release atomically with a successful start, so no interrupt can land between the child
+  // starting and its finalizer existing. `waitFor` itself is genuinely interruptible: unlike the pipe read,
+  // the JDK implements it so that `Thread.interrupt()` unblocks it with an `InterruptedException`, so
+  // `attemptBlockingInterrupt` (which calls that on fiber interruption, unlike plain `attemptBlockingIO`) is
+  // what makes this call return promptly instead of riding out the child's remaining lifetime.
+  private def await(process: Process, spec: ProcessSpec): IO[ProcessError, ProcessResult] =
+    drain(process, spec)
       .flatMap(captured =>
         ZIO.attemptBlockingInterrupt(ExitStatus.of(process.waitFor())).orDie.map(ProcessResult(_, captured)),
       )
 
-  private def drain(process: Process, stdout: Stdout): UIO[String] = stdout match
-    case Stdout.Capture =>
-      for
-        fiber    <- ZIO
-                      .attemptBlockingIO(String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8))
-                      .orDie
-                      .fork
-        captured <- fiber.join.onInterrupt(ZIO.succeed(process.destroyForcibly()).unit)
-      yield captured
+  private def drain(process: Process, spec: ProcessSpec): IO[ProcessError, String] = spec.stdout match
+    case Stdout.Capture => ZIO
+        .attemptBlockingIO(String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8))
+        .mapError(error => ProcessError.Failed(spec.program, Diagnostics.describe(error)))
+        .fork
+        .flatMap(_.join)
     case Stdout.Inherit => ZIO.succeed("")
 
-  // SIGKILLs a still-running child (SIGTERM alone can be ignored) and waits, bounded and uninterruptibly, for
-  // it to exit before the interruption that triggered this completes. A bare `destroy()` returns immediately,
-  // so the caller (and the process it exits to) could otherwise observe "interrupted" while the child is
-  // still alive, sharing the terminal or racing a caller that inspects the destination right after `run`
-  // returns.
+  // SIGKILLs a still-running child (SIGTERM alone can be ignored) and waits, bounded, for it to exit before
+  // the interruption that triggered this completes. It runs as the `acquireReleaseWith` release, so it is
+  // already uninterruptible. A bare `destroy()` returns immediately, so the caller (and the process it exits
+  // to) could otherwise observe "interrupted" while the child is still alive, sharing the terminal or racing a
+  // caller that inspects the destination right after `run` returns.
   private def destroyAndReap(process: Process): UIO[Unit] = ZIO
-    .attemptBlockingIO(process.isAlive)
-    .orDie
+    .succeed(process.isAlive)
     .flatMap: alive =>
       if !alive then ZIO.unit
       else
-        (ZIO.succeed(process.destroyForcibly()) *>
+        ZIO.succeed(process.destroyForcibly()) *>
           ZIO
             .attemptBlockingIO(process.waitFor(JdkProcessRunner.destroyReapSeconds, TimeUnit.SECONDS))
             .orDie
-            .unit).uninterruptible
+            .unit
 
   // A `PATH` search must never resolve a binary relative to the current directory: the resolved binary
   // would then depend on the working directory and be trivially hijackable. An empty entry is exactly that
