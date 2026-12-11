@@ -21,8 +21,8 @@ import zio.ZIO
  *
  * `PATH` is read through the `Environment` port rather than `sys.env` so lookups are testable and so the
  * "not installed" case is decided before the JDK turns it into an opaque `IOException`. On interruption the
- * child is destroyed and reaped, with a bounded wait, before the interruption completes, so an
- * interrupted run never leaves a live subprocess behind.
+ * child and its descendants are destroyed and the child is reaped, with a bounded wait, before the
+ * interruption completes, so an interrupted run never leaves a live subprocess behind.
  */
 final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // The resolved path is used as argv[0] (`builder`) rather than the bare program name, so `ProcessBuilder`
@@ -70,7 +70,8 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // drain is a classic pipe read, which ignores fiber/thread interruption (a child blocked on its terminal is
   // the case that matters), so it runs on a forked fiber and only the join, a pure ZIO await, is interrupted.
   // Interruption is handled entirely by `destroyAndReap`, the `acquireReleaseWith` release in `run`: it
-  // SIGKILLs and reaps the child, which EOFs the pipe and lets the forked drain fiber finish on its own. `run`
+  // SIGKILLs the child and its descendants and reaps the child; once every holder of the pipe's write end is
+  // gone the pipe EOFs, letting the forked drain fiber finish on its own. `run`
   // registers that release atomically with a successful start, so no interrupt can land between the child
   // starting and its finalizer existing. `waitFor` itself is genuinely interruptible: unlike the pipe read,
   // the JDK implements it so that `Thread.interrupt()` unblocks it with an `InterruptedException`, so
@@ -90,19 +91,28 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
         .flatMap(_.join)
     case Stdout.Inherit => ZIO.succeed("")
 
-  // SIGKILLs a still-running child (SIGTERM alone can be ignored) and waits, bounded, for it to exit before
-  // the interruption that triggered this completes. It runs as the `acquireReleaseWith` release, so it is
-  // already uninterruptible. A bare `destroy()` returns immediately, so the caller (and the process it exits
-  // to) could otherwise observe "interrupted" while the child is still alive, sharing the terminal or racing a
-  // caller that inspects the destination right after `run` returns.
+  // SIGKILLs a still-running child and its descendants (SIGTERM alone can be ignored) and waits, bounded, for
+  // the child to exit before the interruption that triggered this completes. It runs as the
+  // `acquireReleaseWith` release, so it is already uninterruptible. Descendants matter because a grandchild
+  // (`sh -c 'sleep 60 & …'`) inherits the stdout pipe: left alive it would keep the drain blocked and outlive
+  // the interrupt. They are snapshotted before the child dies, since a dead child's children are reparented
+  // and vanish from `descendants()`. A bare `destroy()` returns immediately, so the caller (and the process it
+  // exits to) could otherwise observe "interrupted" while the child is still alive, sharing the terminal or
+  // racing a caller that inspects the destination right after `run` returns.
   private def destroyAndReap(process: Process): UIO[Unit] = ZIO
     .succeed(process.isAlive)
     .flatMap: alive =>
       if !alive then ZIO.unit
       else
-        ZIO.succeed(process.destroyForcibly()) *>
+        destroyDescendants(process) *>
+          ZIO.succeed(process.destroyForcibly()) *>
           // Best-effort reap: a failed wait must not turn an interrupted run into a defect.
           ZIO.attemptBlocking(process.waitFor(JdkProcessRunner.destroyReapSeconds, TimeUnit.SECONDS)).ignore
+
+  // Best effort: `descendants()` and `destroyForcibly()` may throw `SecurityException` or
+  // `UnsupportedOperationException`, and an unkillable descendant must not turn an interrupt into a defect.
+  private def destroyDescendants(process: Process): UIO[Unit] =
+    ZIO.attempt(process.descendants().iterator().asScala.toVector.foreach(_.destroyForcibly())).ignore
 
   // A `PATH` search must never resolve a binary relative to the current directory: the resolved binary
   // would then depend on the working directory and be trivially hijackable. An empty entry is exactly that

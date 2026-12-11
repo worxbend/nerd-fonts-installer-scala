@@ -176,10 +176,12 @@ developer's own config and installs from it.
    combinator. There is no throwing timeout to misuse.
 5. **Interrupts are never swallowed.** A fiber interrupt propagates out of every port and unwinds the
    response `Scope` and every `acquireReleaseWith` finalizer, so a half-written staging directory or
-   partial download is always removed. `JdkProcessRunner` forcibly destroys a still-running child and waits,
-   bounded, for it to be reaped before the interrupt propagates: a captured-stdout read is a classic pipe read
-   that ignores interruption, so its destroy-and-EOF cleanup runs as a finalizer, registered through
-   `acquireReleaseWith` atomically with a successful `start`.
+   partial download is always removed. `JdkProcessRunner` SIGKILLs a still-running child and its descendants
+   (snapshotted before the child dies, as a dead child's children are reparented) and waits, bounded, for the
+   child to be reaped before the interrupt propagates: a captured-stdout read is a classic pipe read that
+   ignores interruption and only EOFs once every holder of the pipe, a grandchild included, is gone, so its
+   destroy-and-EOF cleanup runs as a finalizer, registered through `acquireReleaseWith` atomically with a
+   successful `start`.
 6. **No shell, ever.** `ProcessSpec.command` is an argv vector handed to `ProcessBuilder`; `Inherit` streams map
    to `Redirect.INHERIT` so `fc-cache` shares the real terminal.
 7. **Nothing below the composition root reads `sys.env` / `sys.props`.** `Environment.System` is the only

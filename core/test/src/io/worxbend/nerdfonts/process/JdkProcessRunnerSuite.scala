@@ -11,13 +11,15 @@ import scala.jdk.OptionConverters.*
 
 import zio.UIO
 import zio.ZIO
+import zio.durationInt
 import zio.test.Spec
+import zio.test.TestAspect
 import zio.test.TestEnvironment
 import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
-/** Real subprocesses, but only POSIX-standard ones (`echo`, `cat`, `false`, `ls`) and never through a shell. */
+/** Real subprocesses, but only POSIX-standard ones (`echo`, `cat`, `false`, `sleep`, `sh`). */
 object JdkProcessRunnerSuite extends ZIOSpecDefault:
   private val systemPath =
     Environment.fixed(variables = Map("PATH" -> sys.env.getOrElse("PATH", "/usr/bin:/bin")))
@@ -168,8 +170,21 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           runner.run(ProcessSpec(Vector("sleep", "33"))).fork.flatMap(_.interrupt),
         )
         .zipRight(awaitCondition("sleep 33 to be reaped")(!hasDescendant("sleep 33")))
-        .as(assertTrue(!hasDescendant("sleep 33"))),
-  )
+        .as(assertTrue(!hasDescendant("sleep 33")))
+    ,
+    test("interrupting a captured read returns promptly and kills a grandchild that still holds the pipe"):
+      // The backgrounded `sleep 34` inherits the stdout pipe; killing only the direct child would leave it
+      // reparented and holding the pipe, so the drain (and the interrupt) would wait out its lifetime. Once
+      // reparented it is no longer our descendant, so its absence is checked across every process.
+      val grandchild = "sleep 34"
+      for
+        fiber <-
+          runner.run(ProcessSpec(Vector("sh", "-c", s"$grandchild & sleep 35"), stdout = Stdout.Capture)).fork
+        _     <- awaitCondition(s"$grandchild to start")(hasDescendantEndingWith(grandchild))
+        exit  <- fiber.interrupt.timeout(10.seconds)
+        _     <- awaitCondition(s"$grandchild to be killed")(!anyProcessEndingWith(grandchild))
+      yield assertTrue(exit.exists(_.isInterrupted)),
+  ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)
 
   // The fiber is interrupted (ZIO's fiber-level analogue of `Thread.interrupt()` on the raw thread the old
   // munit version used), and `Fiber#interrupt` itself only returns once the interruption has fully taken
@@ -187,3 +202,13 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
     .current()
     .descendants()
     .anyMatch(handle => handle.info().commandLine().toScala.exists(_.contains(commandHint)))
+
+  // Suffix matches, unlike `hasDescendant`, so the `sh -c '<cmd> & …'` parent never matches its own child.
+  private def hasDescendantEndingWith(commandLine: String): Boolean =
+    java.lang.ProcessHandle.current().descendants().anyMatch(endsWith(commandLine, _))
+
+  private def anyProcessEndingWith(commandLine: String): Boolean =
+    java.lang.ProcessHandle.allProcesses().anyMatch(endsWith(commandLine, _))
+
+  private def endsWith(commandLine: String, handle: java.lang.ProcessHandle): Boolean =
+    handle.info().commandLine().toScala.exists(_.endsWith(commandLine))
