@@ -4,13 +4,19 @@ import io.worxbend.nerdfonts.environment.Environment as Env
 import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.environment.PathError
 
+import java.nio.file.InvalidPathException
+
 import zio.IO
 import zio.UIO
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
+import zio.test.Assertion.anything
+import zio.test.Assertion.dies
+import zio.test.Assertion.isSubtype
 import zio.test.assertTrue
+import zio.test.assertZIO
 
 /** The ordered, de-duplicated candidate list (§4); five extensions in two shapes across two locations. */
 object ConfigLocationsSuite extends ZIOSpecDefault:
@@ -128,5 +134,10 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
       val gone = EnvironmentError.NoWorkingDirectory("getwd: no such file or directory")
       ConfigLocations
         .resolveExplicit("/etc/fonts.yaml", env(cwd = Left(gone)))
-        .map(path => assertTrue(path == os.Path("/etc/fonts.yaml"))),
+        .map(path => assertTrue(path == os.Path("/etc/fonts.yaml")))
+    ,
+    test("an unparsable explicit path is a defect inside the returned effect, not at construction"):
+      // A NUL byte makes `Path.of` throw on every platform; building the effect must not throw it.
+      val effect = ConfigLocations.resolveExplicit("a\u0000b", env())
+      assertZIO(effect.exit)(dies(isSubtype[InvalidPathException](anything))),
   )

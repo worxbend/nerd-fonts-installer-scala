@@ -49,11 +49,11 @@ object ConfigLocations:
    *
    * An absolute path needs no working directory, so its absence only fails a relative one. `Path.of` can still
    * throw `InvalidPathException`: under a non-UTF-8 `sun.jnu.encoding` (`LANG=C`) a non-ASCII argument decodes
-   * to unmappable text, and that surfaces as a defect today. An empty `raw` would resolve to the working
-   * directory itself, which must not be opened as a file: reporting `NotFound(cwd)` directly gives the expected
-   * `no such file or directory` instead of a different error shape (`Is a directory`).
+   * to unmappable text, and that surfaces as a defect in the returned effect. An empty `raw` would resolve to the
+   * working directory itself, which must not be opened as a file: reporting `NotFound(cwd)` directly gives the
+   * expected `no such file or directory` instead of a different error shape (`Is a directory`).
    */
-  def resolveExplicit(raw: String, env: Environment): IO[ConfigError, os.Path] =
+  def resolveExplicit(raw: String, env: Environment): IO[ConfigError, os.Path] = ZIO.suspendSucceed:
     val path = Path.of(raw)
     if path.isAbsolute then ZIO.succeed(os.Path(path.normalize()))
     else

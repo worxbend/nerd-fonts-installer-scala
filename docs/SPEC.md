@@ -241,7 +241,8 @@ the working directory cannot be determined, discovery fails with `locate current
 Discovery (`ConfigDiscovery.discover`) succeeds with `Some(DiscoveredConfig(path, config))` for the first
 candidate that exists, `None` if none exists, and fails with a `ConfigError` (fatal:
 `load discovered config <path>: <cause>`, exit 1)
-if an existing candidate fails to load — only a not-exists error skips to the next candidate.
+if an existing candidate fails to load — only a not-exists error skips to the next candidate (a candidate under a regular-file parent, ENOTDIR,
+counts as not existing; any other unreadable candidate, such as permission denied, stays fatal).
 `Application.resolveConfig` prints `Using config <path>` to stderr **only** in the discovered branch; explicit and
 env-var configs print nothing. `printFontNames` also falls back to a discovered config for `release` but never
 prints `Using config`.
