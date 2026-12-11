@@ -1,9 +1,5 @@
 package io.worxbend.nerdfonts.environment
 
-import io.worxbend.nerdfonts.Diagnostics
-
-import scala.util.Try
-
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -72,11 +68,14 @@ object EnvironmentSuite extends ZIOSpecDefault:
       assertTrue(Environment.homeFrom(Some("/home/nerd")) == Right(Some(os.Path("/home/nerd"))))
     ,
     test("a non-blank $HOME the platform rejects is Invalid rather than no home"):
-      val raw   = "relative-home"
-      val cause = Try(os.Path(raw)).fold(Diagnostics.describe, _ => "accepted")
+      val result = Environment.homeFrom(Some("relative-home"))
       assertTrue(
-        cause != "accepted",
-        Environment.homeFrom(Some(raw)) == Left(PathError.Invalid(raw, cause)),
+        result == Left(
+          PathError.Invalid("relative-home", "requirement failed: relative-home is not an absolute path"),
+        ),
+        result.left.map(_.render) == Left(
+          "invalid destination relative-home: requirement failed: relative-home is not an absolute path",
+        ),
       )
     ,
     test("an environment error renders its cause"):
