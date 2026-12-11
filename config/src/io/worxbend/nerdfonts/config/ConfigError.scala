@@ -11,6 +11,7 @@ import io.worxbend.nerdfonts.fonts.ConfigValidationError
  * `render` yields the step wording, including its own `open/read/parse <path>: ` step prefix, and the CLI adds
  * the outer `load config <path>: ` or `load discovered config <path>: ` prefix depending on how the path was
  * chosen, so one error type serves both routes.
+ *
  * `NotFound` is kept apart from `Unreadable` because discovery skips the former (and an `Unreadable` under a
  * regular-file parent, which cannot exist); a candidate that exists but cannot be read or parsed is fatal,
  * since it is almost certainly the file the user meant.
@@ -41,8 +42,9 @@ enum ConfigError:
   /**
    * The failure with its own step prefix (`open <path>: `, `read <path>: `, `parse <path>: `,
    * `locate current directory: `, or `<path>: ` for an unsupported extension; none for `Invalid`) but without
-   * the CLI's outer `load config <path>: ` or `load discovered config <path>: ` prefix. The whole line is `TerminalSafe`-sanitised: a path, an I/O cause
-   * or a `Parse` message can carry file bytes.
+   * the CLI's outer `load config <path>: ` or `load discovered config <path>: ` prefix.
+   * The whole line is `TerminalSafe`-sanitised: a path, an I/O cause or a `Parse` message can carry file
+   * bytes.
    */
   def render: String = TerminalSafe.sanitize(message)
 

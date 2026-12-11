@@ -79,14 +79,9 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // Stdout is drained before waiting so a chatty child can never fill the pipe and deadlock against us. The
   // drain is a classic pipe read, which ignores fiber/thread interruption (a child blocked on its terminal is
   // the case that matters), so it runs on a forked fiber and only the join, a pure ZIO await, is interrupted.
-  // Interruption is handled entirely by `destroyAndReap`, the `acquireReleaseWith` release in `run`: it
-  // SIGKILLs the child and its descendants and reaps the child; once every holder of the pipe's write end is
-  // gone the pipe EOFs, letting the forked drain fiber finish on its own. `run`
-  // registers that release atomically with a successful start, so no interrupt can land between the child
-  // starting and its finalizer existing. `waitFor` itself is genuinely interruptible: unlike the pipe read,
-  // the JDK implements it so that `Thread.interrupt()` unblocks it with an `InterruptedException`, so
-  // `attemptBlockingInterrupt` (which calls that on fiber interruption, unlike plain `attemptBlockingIO`) is
-  // what makes this call return promptly instead of riding out the child's remaining lifetime.
+  // `waitFor` does honour `Thread.interrupt()`, so `attemptBlockingInterrupt` (unlike plain
+  // `attemptBlockingIO`) makes it return promptly on fiber interruption. Cleaning up the child after an
+  // interrupt is `destroyAndReap`'s job, the `acquireReleaseWith` release in `run`.
   private def await(process: Process, spec: ProcessSpec): IO[ProcessError, ProcessResult] =
     drain(process, spec)
       .flatMap(captured =>
@@ -109,8 +104,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // and vanish from `descendants()`. A bare `destroy()` returns immediately, so the caller (and the process it
   // exits to) could otherwise observe "interrupted" while the child is still alive, sharing the terminal or
   // racing a caller that inspects the destination right after `run` returns. A child that already exited
-  // returns at once: a descendant it detached before exiting is no longer reachable, and with
-  // `Stdout.Capture` the drain (and the fiber that forked it) waits until that holder closes the pipe.
+  // returns at once; see the limit in the class doc.
   private def destroyAndReap(process: Process): UIO[Unit] = ZIO
     .succeed(process.isAlive)
     .flatMap: alive =>

@@ -11,9 +11,10 @@ import zio.config.magnolia.deriveConfig
  *
  * zio-config's magnolia derivation maps Scala field names to keys with no transform, so the snake_case key
  * `refresh_font_cache` is bound explicitly with `@name`; the other three keys are single words that already
- * match a Scala identifier. A global `.snakeCase` transform is deliberately avoided — it would rewrite the
- * three single-word keys too. The DTO is mapped to [[ConfigDocument]] so the defaulting, normalising and
- * validating sequence lives in exactly one place, independent of the file format that produced it.
+ * match a Scala identifier. An explicit `@name` is kept instead of a global `.snakeCase` transform so the
+ * one snake-case key is visible at its field; dropping the annotation would silently read nothing and fall
+ * back to the default. The DTO is mapped to [[ConfigDocument]] so the defaulting, normalising and validating
+ * sequence lives in exactly one place, independent of the file format that produced it.
  */
 final private[config] case class ConfigDto(
     release: Option[String],

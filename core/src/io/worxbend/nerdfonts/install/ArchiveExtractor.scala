@@ -269,10 +269,10 @@ object ExtractedCount:
     def value: Int = count
 
 /**
- * Why an archive could not be extracted. Every case except `Entry` carries the archive path even though the caller's
- * `extract <zip> to <staging>: ` prefix already repeats it; that doubling is intentional and is part of
- * the message this program emits. The `font file <entry>` wording of `EntryTooLarge` also covers a non-font
- * member, which is drained under the same caps.
+ * Why an archive could not be extracted. Every case except `Entry` carries the archive path even though the
+ * caller's `extract <zip> to <staging>: ` prefix already repeats it; that doubling is intentional and is part
+ * of the message this program emits. The `font file <entry>` wording of `EntryTooLarge` also covers a
+ * non-font member, which is drained under the same caps.
  */
 enum ArchiveError:
   case Open(zip: os.Path, cause: String)
@@ -282,9 +282,9 @@ enum ArchiveError:
   case Entry(entry: String, cause: ArchiveEntryError)
 
   /**
-   * The message after the caller's `extract <zip> to <staging>: ` prefix, sanitised with `TerminalSafe` here and on
-   * `Cli`'s final line: a raw entry name from the untrusted zip, or an I/O cause echoing it, may be printed directly
-   * by a library caller (ARCHITECTURE invariant 18, defence in depth).
+   * The message after the caller's `extract <zip> to <staging>: ` prefix, sanitised with `TerminalSafe` here
+   * and on `Cli`'s final line: a raw entry name from the untrusted zip, or an I/O cause echoing it, may be
+   * printed directly by a library caller (ARCHITECTURE invariant 18, defence in depth).
    */
   def render: String = TerminalSafe.sanitize(message)
 
@@ -310,9 +310,9 @@ enum ArchiveEntryError:
   case Finalize(target: os.Path, cause: String)
 
   /**
-   * The message after `ArchiveError.Entry`'s `extract <entry>: ` prefix, sanitised with `TerminalSafe` here and on
-   * `Cli`'s final line: the target ends in the raw entry base name, which `cause` repeats, and a library caller may
-   * print it directly (ARCHITECTURE invariant 18, defence in depth).
+   * The message after `ArchiveError.Entry`'s `extract <entry>: ` prefix, sanitised with `TerminalSafe` here
+   * and on `Cli`'s final line: the target ends in the raw entry base name, which `cause` repeats, and a
+   * library caller may print it directly (ARCHITECTURE invariant 18, defence in depth).
    */
   def render: String = TerminalSafe.sanitize(message)
 

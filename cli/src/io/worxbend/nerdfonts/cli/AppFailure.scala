@@ -37,7 +37,10 @@ enum AppFailure:
     case Interrupted(InterruptPhase.BeforeInstall) => "interrupted"
 
 object AppFailure:
-  /** The no-config message; the two no-config messages and their exit code hang off it. */
+  /**
+   * The fixed opening of both no-config messages (`renderNoConfig`). The exit code comes from the `NoConfig`
+   * case in `ExitCode.of`, not from this text.
+   */
   val noConfigFound: String = "no config found"
 
   /** Everything that fails inside the install step is reported under the `install fonts: ` prefix. */

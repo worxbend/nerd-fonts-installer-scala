@@ -22,9 +22,12 @@ object ExitCode:
   /** A user-correctable failure or a malformed command line. */
   val usage: Int = 2
 
-  // Every failure case is listed, so a new `AppFailure` or `ReleaseError` case is a non-exhaustive-match
-  // error under -Werror rather than a silent exit 1.
-  /** The exit status for an application result, by the classification rule above. */
+  /**
+   * The exit status for an application result, by the classification rule above.
+   *
+   * Every failure case is listed, so a new `AppFailure` or `ReleaseError` case is a non-exhaustive-match
+   * error under -Werror rather than a silent exit 1.
+   */
   def of(result: Either[AppFailure, AppOutcome]): Int = result match
     case Right(_)                                                                            => success
     case Left(AppFailure.NoConfig(_))                                                        => usage

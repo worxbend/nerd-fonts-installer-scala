@@ -90,10 +90,13 @@ object Cli:
         ExitCode.usage
 
   // Downloads honour a non-empty `$TMPDIR`, then the JDK's `java.io.tmpdir`, then `/tmp` as a last resort,
-  // all read through the `Environment` port (invariant 7), since this is the composition root. A relative value is resolved against the port's working directory, falling back to the JVM's own
+  // all read through the `Environment` port (invariant 7), since this is the composition root.
+  // A relative value is resolved against the port's working directory, falling back to the JVM's own
   // resolution if that cannot be read. The path is normalised before `os.Path` sees it: os-lib counts `..`
   // segments before normalising and throws on one that climbs past the root (`TMPDIR=/tmp/../..`), whereas
-  // lexical normalisation clamps it to `/` -- so the lookup has no failure mode of its own.
+  // lexical normalisation clamps it to `/` -- so `..` past the root has no failure mode of its own; as in
+  // `ConfigLocations.resolveExplicit`, `Path.of` can still throw on an unmappable value under a non-UTF-8
+  // locale, which surfaces as a defect.
   private[cli] def tempDir(env: Environment): UIO[os.Path] =
     for
       variable <- env.variable(tempDirVariable)

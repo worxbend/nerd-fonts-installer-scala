@@ -254,7 +254,7 @@ Config validation messages: `release is required`, `destination is required`,
 
 ## 5. Release catalogue
 
-`GitHubReleaseCatalogue` GETs `https://api.github.com/repos/ryanoasis/nerd-fonts/releases?per_page=100&page=N`
+`GitHubReleaseCatalogue` GETs `https://api.github.com/repos/ryanoasis/nerd-fonts/releases?page=N&per_page=100`
 for N = 1..maxPages (default 5), headers `Accept: application/vnd.github+json`, `User-Agent: nerd-fonts-installer`.
 Each page request has a **30 s overall deadline** covering connect, headers, body and decode
 (`.timeoutFail(...)( 30.seconds)` around the whole page fetch); a timeout
