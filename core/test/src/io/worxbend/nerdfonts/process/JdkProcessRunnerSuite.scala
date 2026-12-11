@@ -3,6 +3,7 @@ package io.worxbend.nerdfonts.process
 import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.environment.Environment
+import io.worxbend.nerdfonts.environment.EnvironmentError
 
 import java.nio.file.attribute.PosixFilePermission
 
@@ -12,11 +13,15 @@ import scala.jdk.OptionConverters.*
 import zio.UIO
 import zio.ZIO
 import zio.durationInt
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.TestResult
 import zio.test.ZIOSpecDefault
+import zio.test.assertCompletes
 import zio.test.assertTrue
 
 /** Real subprocesses, but only POSIX-standard ones (`echo`, `cat`, `false`, `sleep`, `sh`). */
@@ -130,6 +135,25 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           foundAbsent <- JdkProcessRunner(env).lookPath((dir / "absent").toString)
         yield assertTrue(foundDirect == Some(tool), foundAbsent == None)
     ,
+    test("lookPath resolves a relative name with a slash against the port's working directory"):
+      Workspace.use("process-runner"): dir =>
+        val tool  = dir / "bin" / "tool"
+        val noCwd = Left(EnvironmentError.NoWorkingDirectory("gone"))
+        for
+          _          <- ZIO.attemptBlocking(os.makeDir(dir / "bin")).orDie
+          _          <- writeExecutable(tool, "#!/bin/sh\n")
+          found      <- JdkProcessRunner(Environment.fixed(workingDirectory = Right(dir))).lookPath("bin/tool")
+          withoutCwd <- JdkProcessRunner(Environment.fixed(workingDirectory = noCwd)).lookPath("bin/tool")
+        yield assertTrue(found == Some(tool), withoutCwd == None)
+    ,
+    test("a child that cannot be started is Failed naming the program"):
+      // A missing stdin file makes `ProcessBuilder.start` throw; the platform text is not asserted.
+      Workspace.use("process-runner"): dir =>
+        runner
+          .run(ProcessSpec(Vector("cat"), stdin = Stdin.FromFile(dir / "absent")))
+          .either
+          .map(result => assertTrue(result.is(_.left.subtype[ProcessError.Failed]).command == "cat"))
+    ,
     test("lookPath without a PATH variable finds nothing"):
       JdkProcessRunner(Environment.fixed()).lookPath("echo").map(found => assertTrue(found == None))
     ,
@@ -169,8 +193,9 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         .foreachDiscard(1 to 10)(_ =>
           runner.run(ProcessSpec(Vector("sleep", "33"))).fork.flatMap(_.interrupt),
         )
+        // awaitCondition dies on timeout, so its returning is the assertion that every child was reaped.
         .zipRight(awaitCondition("sleep 33 to be reaped")(!hasDescendant("sleep 33")))
-        .as(assertTrue(!hasDescendant("sleep 33")))
+        .as(assertCompletes)
     ,
     test("interrupting a captured read returns promptly and kills a grandchild that still holds the pipe"):
       // The backgrounded `sleep 34` inherits the stdout pipe; killing only the direct child would leave it
