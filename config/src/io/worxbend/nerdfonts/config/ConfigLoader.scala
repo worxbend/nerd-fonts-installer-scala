@@ -85,9 +85,8 @@ object ConfigLoader:
   final private class ExpandsTooLarge extends RuntimeException("configuration expands too large")
 
   private def firstLine(message: String): String = Option(message)
-    .map(_.linesIterator)
-    .filter(_.hasNext)
-    .map(_.next().trim)
+    .flatMap(_.linesIterator.nextOption())
+    .map(_.trim)
     .filter(_.nonEmpty)
     .getOrElse("invalid configuration")
 
