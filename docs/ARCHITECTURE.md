@@ -48,8 +48,10 @@ tests do not depend on `core.test`; `cli` drives the engine through `AppDependen
 
 ### The install engine — `io.worxbend.nerdfonts.install`
 
-`FontInstaller(http, tempDir, refresher, limits, familyDeadline, manifestTimeout, urls)` is the only class with
-behaviour; everything else is a value, a port or a pure step. `urls` defaults to `ReleaseUrls.github` and is
+`FontInstaller(http, tempDir, refresher, limits, familyDeadline, manifestTimeout, urls)` orchestrates the run.
+`InstallPlan.of` is the only pure step; `ArchiveDownload`, `ArchiveExtractor`, `DirectorySwap` and `Cleanup` are
+the effectful steps it sequences, and `FcCacheRefresher` is the production adapter of the `FontCacheRefresher`
+port. `urls` defaults to `ReleaseUrls.github` and is
 the only thing that decides which host a run downloads from.
 
 | Step | Owner | Shape |
