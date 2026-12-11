@@ -334,7 +334,11 @@ one concern per function; scaladoc on public types explains why, not what.
 - **Nesting depth is bounded by the stack, and an overflow is a `Parse` error.** Neither snakeyaml-engine nor
   Typesafe Config caps nesting, and ZIO treats a `StackOverflowError` as fatal, so `ConfigLoader` catches
   exactly that error while building the provider (YAML, JSON and HOCON alike) and reports
-  `ConfigError.Parse(path, "configuration is nested too deeply")` instead of crashing.
+  `ConfigError.Parse(path, "configuration is nested too deeply")` instead of crashing. Expansion is bounded the
+  same way: neither provider caps it (HOCON resolves substitutions eagerly, YAML flattens aliases), so an
+  `OutOfMemoryError` from a small, exponentially expanding file is caught in the same place and reported as
+  `ConfigError.Parse(path, "configuration expands too large")`; the failed allocation is unreachable once the
+  provider thunk unwinds.
 - **Format is chosen by extension, and an unknown extension is fatal.** `.json` → JSON, `.yaml`/`.yml` → YAML,
   `.conf`/`.hocon` → HOCON (the last extension, case-insensitive); any other extension, or none, is
   `ConfigError.UnsupportedFormat`, which like every other `ConfigError` exits 1 (exit 2 is reserved for

@@ -165,7 +165,8 @@ format guess. Only a bare `~` or a leading `~/` in `destination` is expanded. A 
 parsed or validated is an error, never silently skipped in favour of the next candidate. HOCON/JSON includes
 and environment-variable substitution are not supported, so a config file found in an untrusted working
 directory cannot fetch another file or URL or read the environment. Nesting depth (YAML, JSON and HOCON) is
-bounded by the stack, and an overflow is a parse error rather than a crash.
+bounded by the stack, and an overflow is a parse error rather than a crash. Likewise, a file whose substitutions
+or aliases expand past available memory is a parse error (`configuration expands too large`), not a crash.
 
 ### Release artefacts
 

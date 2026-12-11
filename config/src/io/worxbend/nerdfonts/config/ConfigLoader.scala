@@ -49,9 +49,10 @@ object ConfigLoader:
       case error                  => ConfigError.Unreadable(path, Diagnostics.describe(error))
 
   // A malformed file fails one of two ways: the provider throws while parsing (YAML -> snakeyaml's
-  // `ParserException`, HOCON/JSON -> Typesafe `ConfigException.Parse`, deep nesting -> `NestedTooDeeply`),
-  // before `load` runs, so provider construction is wrapped in `ZIO.attempt`; or a value will not fit the
-  // schema, which `load` reports as a `Config.Error`. Both collapse to a single `Parse` line.
+  // `ParserException`, HOCON/JSON -> Typesafe `ConfigException.Parse`, deep nesting -> `NestedTooDeeply`,
+  // expansion -> `ExpandsTooLarge`), before `load` runs, so provider construction is wrapped in
+  // `ZIO.attempt`; or a value will not fit the schema, which `load` reports as a `Config.Error`. Both collapse
+  // to a single `Parse` line.
   private def decode(path: os.Path, format: ConfigFormat, text: String): IO[ConfigError, ConfigDocument] =
     provider(format, text)
       .mapError(throwable => ConfigError.Parse(path, firstLine(throwable.getMessage)))
@@ -59,7 +60,7 @@ object ConfigLoader:
       .map(_.toDocument)
 
   private def provider(format: ConfigFormat, text: String): IO[Throwable, ConfigProvider] = ZIO.attempt(
-    boundedByStack(
+    boundedByResources(
       format match
         case ConfigFormat.Yaml                      => YamlConfigProvider.fromYamlString(text)
         case ConfigFormat.Json | ConfigFormat.Hocon =>
@@ -67,14 +68,21 @@ object ConfigLoader:
     ),
   )
 
-  // Neither snakeyaml-engine nor Typesafe Config limits nesting depth: both recurse once per level. ZIO treats a
-  // `StackOverflowError` as fatal, so a discovered file of nested brackets from an untrusted working directory
-  // would crash the process. Only that error is translated; everything else propagates unchanged.
-  private def boundedByStack(build: => ConfigProvider): ConfigProvider =
+  // Neither snakeyaml-engine nor Typesafe Config bounds nesting depth (both recurse once per level) or
+  // expansion size (HOCON resolves every substitution eagerly, YAML flattens every alias). ZIO treats
+  // `StackOverflowError` and `OutOfMemoryError` as fatal, so a small hostile file discovered in an untrusted
+  // working directory would crash the process. The failing allocation belongs to this thunk and is
+  // unreachable once it unwinds, so translating either error here is safe; everything else propagates
+  // unchanged.
+  private[config] def boundedByResources(build: => ConfigProvider): ConfigProvider =
     try build
-    catch case _: StackOverflowError => throw NestedTooDeeply()
+    catch
+      case _: StackOverflowError => throw NestedTooDeeply()
+      case _: OutOfMemoryError   => throw ExpandsTooLarge()
 
   final private class NestedTooDeeply extends RuntimeException("configuration is nested too deeply")
+
+  final private class ExpandsTooLarge extends RuntimeException("configuration expands too large")
 
   private def firstLine(message: String): String = Option(message)
     .map(_.linesIterator)
@@ -85,14 +93,14 @@ object ConfigLoader:
 
   // A raw `Config.Error.toString` embeds a ZIO fiber stack trace, so the ADT is folded by hand into one line,
   // dropping the ` at '...'` suffix when the path is empty.
-  private def renderError(err: Config.Error): String =
+  private def renderError(error: Config.Error): String =
     def at(path: Chunk[String], message: String): String =
       if path.isEmpty then message else s"$message at '${path.mkString(".")}'"
-    def render(e: Config.Error): List[String]            = e match
-      case Config.Error.MissingData(p, m)          => List(at(p, m))
-      case Config.Error.InvalidData(p, m)          => List(at(p, m))
-      case Config.Error.SourceUnavailable(p, m, _) => List(at(p, m))
-      case Config.Error.Unsupported(p, m)          => List(at(p, m))
-      case Config.Error.And(l, r)                  => render(l) ++ render(r)
-      case Config.Error.Or(l, r)                   => render(l) ++ render(r)
-    render(err).distinct.mkString("; ")
+    def lines(error: Config.Error): List[String]         = error match
+      case Config.Error.MissingData(path, message)          => List(at(path, message))
+      case Config.Error.InvalidData(path, message)          => List(at(path, message))
+      case Config.Error.SourceUnavailable(path, message, _) => List(at(path, message))
+      case Config.Error.Unsupported(path, message)          => List(at(path, message))
+      case Config.Error.And(left, right)                    => lines(left) ++ lines(right)
+      case Config.Error.Or(left, right)                     => lines(left) ++ lines(right)
+    lines(error).distinct.mkString("; ")

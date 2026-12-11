@@ -1,14 +1,20 @@
 package io.worxbend.nerdfonts.config
 
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
+import io.worxbend.nerdfonts.fonts.FamilyNameError
 import io.worxbend.nerdfonts.fonts.InstallConfig
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 
 import zio.IO
+import zio.UIO
 import zio.ZIO
+import zio.test.SmartAssertionOps
 import zio.test.Spec
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.TestEnvironment
+import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -17,8 +23,19 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
   private def load(dir: os.Path, name: String, text: String): IO[ConfigError, InstallConfig] =
     ZIO.attemptBlockingIO(ConfigFiles.write(dir, name, text)).orDie.flatMap(ConfigLoader.load)
 
-  private def loaded(name: String, text: String): ZIO[Any, Nothing, Either[ConfigError, InstallConfig]] =
-    ZIO.scoped(TempDir.scoped("config-loader").flatMap(load(_, name, text).either))
+  // Writes `name` into a fresh directory (after `setup` has prepared it) and hands the load result to `check`.
+  private def loadedIn[A](name: String, text: os.Path => String, setup: os.Path => Unit = _ => ())(
+      check: (os.Path, Either[ConfigError, InstallConfig]) => A,
+  ): UIO[A] = ZIO.scoped(
+    TempDir
+      .scoped("config-loader")
+      .flatMap(dir =>
+        ZIO.attemptBlockingIO(setup(dir)).orDie *> load(dir, name, text(dir)).either.map(check(dir, _)),
+      ),
+  )
+
+  private def loaded(name: String, text: String): UIO[Either[ConfigError, InstallConfig]] =
+    loadedIn(name, _ => text)((_, result) => result)
 
   private def families(result: Either[ConfigError, InstallConfig]): Either[String, Vector[String]] =
     result.map(_.families.map(_.value)).left.map(_.render)
@@ -146,12 +163,12 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
       )
     ,
     test("rejects an unsafe family name with the family-name message"):
-      loaded("fonts.yaml", "families: ['Hack/Regular']\n").map(result =>
-        assertTrue(result.left.exists {
-          case ConfigError.Invalid(_, ConfigValidationError.InvalidFamily(_)) => true
-          case _                                                              => false
-        }),
-      )
+      loadedIn("fonts.yaml", _ => "families: ['Hack/Regular']\n"): (dir, result) =>
+        val unsafe = ConfigValidationError.InvalidFamily(FamilyNameError.Unsafe("Hack/Regular"))
+        assertTrue(
+          result == Left(ConfigError.Invalid(dir / "fonts.yaml", unsafe)),
+          result.left.map(_.render) == Left("unsafe font family name \"Hack/Regular\""),
+        )
     ,
     test("an empty file is a document with every key absent"):
       loaded("fonts.yaml", "").map(result =>
@@ -159,20 +176,14 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
       )
     ,
     test("a validation failure carries the path but renders only the message"):
-      ZIO.scoped(TempDir.scoped("config-loader").flatMap { dir =>
-        load(dir, "fonts.yaml", "families: []\n").either.map(result =>
-          assertTrue(
-            result.left.map(_.render) == Left("at least one font family is required"),
-            result.left.exists {
-              case ConfigError.Invalid(path, _) => path == dir / "fonts.yaml"
-              case _                            => false
-            },
-          ),
+      loadedIn("fonts.yaml", _ => "families: []\n"): (dir, result) =>
+        assertTrue(
+          result.left.map(_.render) == Left("at least one font family is required"),
+          result == Left(ConfigError.Invalid(dir / "fonts.yaml", ConfigValidationError.NoFamilies)),
         )
-      })
     ,
     test("a missing file is NotFound and renders the open error"):
-      ZIO.scoped(TempDir.scoped("config-loader").flatMap { dir =>
+      TempDir.use("config-loader") { dir =>
         val path = dir / "missing.yaml"
         ConfigLoader
           .load(path)
@@ -183,33 +194,24 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
               ConfigError.NotFound(path).render == s"open $path: no such file or directory",
             ),
           )
-      })
+      }
     ,
     test("a path that exists but cannot be read as a file is Unreadable, not NotFound"):
-      ZIO.scoped(TempDir.scoped("config-loader").flatMap { dir =>
+      TempDir.use("config-loader") { dir =>
         val directory = dir / "fonts.yaml"
         ZIO.attemptBlockingIO(os.makeDir(directory)).orDie *> ConfigLoader
           .load(directory)
           .either
-          .map(result =>
-            assertTrue(result.left.exists {
-              case ConfigError.Unreadable(path, _) => path == directory
-              case _                               => false
-            }),
-          )
-      })
+          .map(result => assertTrue(result.is(_.left.subtype[ConfigError.Unreadable]).path == directory))
+      }
     ,
     test("an unknown extension is a hard error, not a silent YAML guess"):
-      ZIO.scoped(TempDir.scoped("config-loader").flatMap { dir =>
-        load(dir, "fonts.txt", "families: [Hack]\n").either
-          .map(result => assertTrue(result == Left(ConfigError.UnsupportedFormat(dir / "fonts.txt", ".txt"))))
-      })
+      loadedIn("fonts.txt", _ => "families: [Hack]\n"): (dir, result) =>
+        assertTrue(result == Left(ConfigError.UnsupportedFormat(dir / "fonts.txt", ".txt")))
     ,
     test("a missing extension is a hard error"):
-      ZIO.scoped(TempDir.scoped("config-loader").flatMap { dir =>
-        load(dir, "fonts", "families: [Hack]\n").either
-          .map(result => assertTrue(result == Left(ConfigError.UnsupportedFormat(dir / "fonts", ""))))
-      })
+      loadedIn("fonts", _ => "families: [Hack]\n"): (dir, result) =>
+        assertTrue(result == Left(ConfigError.UnsupportedFormat(dir / "fonts", "")))
     ,
     test("the root path has no file name, so it is a missing-extension error rather than a defect"):
       ConfigLoader
@@ -253,6 +255,18 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     test("a deeply nested JSON file is a Parse error, not a fatal stack overflow"):
       tooDeep("fonts.json")
     ,
+    test("a stack overflow while building a provider becomes the nested-too-deeply failure"):
+      ZIO
+        .attempt(ConfigLoader.boundedByResources(throw StackOverflowError("synthetic")))
+        .flip
+        .map(error => assertTrue(error.getMessage == "configuration is nested too deeply"))
+    ,
+    test("running out of memory while building a provider is a failure, not a fatal error"):
+      ZIO
+        .attempt(ConfigLoader.boundedByResources(throw OutOfMemoryError("synthetic")))
+        .flip
+        .map(error => assertTrue(error.getMessage == "configuration expands too large"))
+    ,
     test("a value of the wrong type is a one-line Parse error naming the key"):
       wrongType("fonts.yaml", "refresh_font_cache: maybe\nfamilies: [Hack]\n")
     ,
@@ -283,55 +297,35 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
   )
 
   // A sibling `extra.conf` that would load cleanly on its own, so the only failure left is the include itself.
-  private def includeRejected(
-      name: String,
-      include: os.Path => String,
-  ): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
-    TempDir.scoped("config-loader").flatMap { dir =>
-      ZIO.attemptBlockingIO(ConfigFiles.write(dir, "extra.conf", "families = [Hack]\n")).orDie *>
-        load(dir, name, s"${include(dir)}\n").either.map(result =>
-          assertTrue(result.left.exists {
-            case ConfigError.Parse(path, message) =>
-              path == dir / name && message.contains("include is not supported") && !message.contains("\n")
-            case _                                => false
-          })
-            && assertTrue(result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: "))),
-        )
-    },
-  )
+  private def includeRejected(name: String, include: os.Path => String): UIO[TestResult] = loadedIn(
+    name,
+    dir => s"${include(dir)}\n",
+    setup = dir => ConfigFiles.write(dir, "extra.conf", "families = [Hack]\n"): Unit,
+  ): (dir, result) =>
+    assertTrue(
+      result.is(_.left.subtype[ConfigError.Parse]).path == dir / name,
+      result.is(_.left.subtype[ConfigError.Parse]).message.contains("include is not supported"),
+      !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
+      result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: ")),
+    )
 
   // Deep enough to overflow the parser's recursion on a default JVM stack, small enough to stay fast.
   private val NestingDepth = 200000
 
-  private def tooDeep(name: String): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
-    TempDir.scoped("config-loader").flatMap { dir =>
-      load(dir, name, "[" * NestingDepth).either.map(result =>
-        assertTrue(result == Left(ConfigError.Parse(dir / name, "configuration is nested too deeply"))),
-      )
-    },
-  )
+  private def tooDeep(name: String): UIO[TestResult] = loadedIn(name, _ => "[" * NestingDepth):
+    (dir, result) =>
+      assertTrue(result == Left(ConfigError.Parse(dir / name, "configuration is nested too deeply")))
 
   // zio-config's own wording, folded to one line with the offending key appended by `renderError`.
-  private def wrongType(name: String, text: String): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
-    TempDir.scoped("config-loader").flatMap { dir =>
-      load(dir, name, text).either.map(result =>
-        assertTrue(
-          result == Left(
-            ConfigError.Parse(dir / name, "Expected a boolean value, but found maybe at 'refresh_font_cache'"),
-          ),
-        ),
-      )
-    },
-  )
+  private def wrongType(name: String, text: String): UIO[TestResult] =
+    loadedIn(name, _ => text): (dir, result) =>
+      val message = "Expected a boolean value, but found maybe at 'refresh_font_cache'"
+      assertTrue(result == Left(ConfigError.Parse(dir / name, message)))
 
-  private def parseFailure(name: String, text: String): ZIO[Any, Nothing, zio.test.TestResult] = ZIO.scoped(
-    TempDir.scoped("config-loader").flatMap { dir =>
-      load(dir, name, text).either.map(result =>
-        assertTrue(result.left.exists {
-          case ConfigError.Parse(path, message) => path == dir / name && !message.contains("\n")
-          case _                                => false
-        })
-          && assertTrue(result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: "))),
+  private def parseFailure(name: String, text: String): UIO[TestResult] = loadedIn(name, _ => text):
+    (dir, result) =>
+      assertTrue(
+        result.is(_.left.subtype[ConfigError.Parse]).path == dir / name,
+        !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
+        result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: ")),
       )
-    },
-  )
