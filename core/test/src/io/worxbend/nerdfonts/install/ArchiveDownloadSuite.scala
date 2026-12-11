@@ -3,6 +3,8 @@ package io.worxbend.nerdfonts.install
 import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
+import io.worxbend.nerdfonts.http.ByteLimit
+import io.worxbend.nerdfonts.http.InMemoryHttpClient
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import zio.ZIO
@@ -33,5 +35,28 @@ object ArchiveDownloadSuite extends ZIOSpecDefault:
             os.isLink(zip),
           )
         }
+      }
+    ,
+    test("a body spanning several chunks is hashed and written whole, in order"):
+      // The in-memory client streams in 4096-byte chunks, so this body crosses three chunk boundaries and
+      // exercises the per-chunk digest update and write.
+      val bytes = Array.tabulate(3 * 4096 + 17)(_.toByte)
+      val http  = InMemoryHttpClient(Map(url.url -> InMemoryHttpClient.Response.ok(bytes)))
+      Workspace.use("archive-download") { dir =>
+        val zip = dir / "nerd-font-x.zip"
+        ZIO.attemptBlockingIO(os.write(zip, Array.emptyByteArray)) *>
+          ZIO
+            .scoped(
+              ArchiveDownload
+                .open(url, zip)
+                .flatMap(ArchiveDownload.fetchHashed(http, url, ByteLimit.bytes(bytes.length.toLong + 1), _)),
+            )
+            .either
+            .map(result =>
+              assertTrue(
+                result == Right(FontZips.digest(bytes)),
+                os.read.bytes(zip).toVector == bytes.toVector,
+              ),
+            )
       },
   )
