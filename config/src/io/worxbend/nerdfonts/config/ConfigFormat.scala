@@ -15,8 +15,9 @@ private[config] enum ConfigFormat:
   case Yaml, Json, Hocon
 
 private[config] object ConfigFormat:
+  // The root has no file name, so it takes the no-extension route instead of `path.last` throwing.
   def of(path: os.Path): Either[ConfigError, ConfigFormat] =
-    dottedExtension(path.last).toLowerCase(Locale.ROOT) match
+    dottedExtension(path.lastOpt.getOrElse("")).toLowerCase(Locale.ROOT) match
       case ".json"            => Right(Json)
       case ".yaml" | ".yml"   => Right(Yaml)
       case ".conf" | ".hocon" => Right(Hocon)

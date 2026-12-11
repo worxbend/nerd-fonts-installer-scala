@@ -211,6 +211,12 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
           .map(result => assertTrue(result == Left(ConfigError.UnsupportedFormat(dir / "fonts", ""))))
       })
     ,
+    test("the root path has no file name, so it is a missing-extension error rather than a defect"):
+      ConfigLoader
+        .load(os.root)
+        .either
+        .map(result => assertTrue(result == Left(ConfigError.UnsupportedFormat(os.root, ""))))
+    ,
     test("a malformed YAML file is a one-line Parse error"):
       parseFailure("fonts.yaml", "release: [\n")
     ,
