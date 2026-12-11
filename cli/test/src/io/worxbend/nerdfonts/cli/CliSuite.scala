@@ -252,6 +252,15 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("a rejected inline boolean is quoted with its quote and control characters escaped"):
+      runCli(withConfig(), "--config", "fonts.yaml", "--dry-run=a\"b\u001b[31m").map(result =>
+        assertTrue(
+          result.code == 2,
+          result.err == s"invalid boolean value \"a\\\"b\\x1b[31m\" for --dry-run\n${Cli.usageText}",
+          result.out == "",
+        ),
+      )
+    ,
     test("--dry-run=t enables dry run"):
       val (d, seen) = recordingInstall(withConfig())
       runCli(d, "--config", "fonts.yaml", "--dry-run=t").map(result =>
@@ -521,6 +530,11 @@ object CliSuite extends ZIOSpecDefault:
     test("the download temp directory falls back to the java.io.tmpdir property when $TMPDIR is blank"):
       val env = environment(Map("TMPDIR" -> ""), properties = Map("java.io.tmpdir" -> "/var/tmp"))
       Cli.tempDir(env).map(dir => assertTrue(dir == os.Path("/var/tmp")))
+    ,
+    test("a relative $TMPDIR is resolved to an absolute directory"):
+      Cli
+        .tempDir(environment(Map("TMPDIR" -> "rel/tmp")))
+        .map(dir => assertTrue(dir.toNIO.isAbsolute, dir.toNIO.endsWith(java.nio.file.Path.of("rel", "tmp"))))
     ,
     test("the download temp directory falls back to /tmp when neither is set"):
       Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp"))),
