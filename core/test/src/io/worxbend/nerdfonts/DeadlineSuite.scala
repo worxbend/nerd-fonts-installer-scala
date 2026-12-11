@@ -6,6 +6,7 @@ import zio.Promise
 import zio.Ref
 import zio.UIO
 import zio.ZIO
+import zio.test.Live
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestClock
@@ -46,11 +47,20 @@ object DeadlineSuite extends ZIOSpecDefault:
         started     <- Promise.make[Nothing, Unit]
         gate        <- Promise.make[Nothing, Unit]
         step         = (started.succeed(()) *> gate.await *> appendTo(log)("step-done")).uninterruptible
-        fiber       <- ZIO.scoped(Deadline.awaited(limit, "late")(step)).fork
+        fiber       <-
+          ZIO
+            .scoped(ZIO.addFinalizer(appendTo(log)("scope-closed")) *> Deadline.awaited(limit, "late")(step))
+            .fork
         _           <- started.await
-        interruptor <- fiber.interrupt.fork
+        interruptor <- (fiber.interrupt *> appendTo(log)("interrupt-returned")).fork
+        _           <- Live.live(ZIO.sleep(zio.Duration.fromMillis(100)))
+        early       <- log.get
         _           <- gate.succeed(())
         _           <- interruptor.join
         entries     <- log.get
-      yield assertTrue(entries == Vector("step-done")),
+      // The caller's Scope closes as part of the fiber's interruption, so before `interrupt` returns.
+      yield assertTrue(
+        early == Vector.empty,
+        entries == Vector("step-done", "scope-closed", "interrupt-returned"),
+      ),
   ) @@ TestAspect.timeout(zio.Duration.fromSeconds(60))
