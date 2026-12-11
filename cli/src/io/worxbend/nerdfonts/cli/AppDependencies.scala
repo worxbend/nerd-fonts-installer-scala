@@ -60,8 +60,10 @@ object AppDependencies:
 
   /**
    * The composition root: the one place the adapters are built and handed to the engine, the catalogue and the
-   * config loader. The `Scope` bounds the TLS-hardened zio-http client's lifetime (it is released when the run
-   * ends). `tempDir` is where `nerd-font-*.zip` downloads are staged.
+   * config loader. The `Scope` owns the TLS-hardened zio-http client: a caller that closes it (tests, library use)
+   * releases the client. Under `app.Main` it is the application scope, which `Main`'s `exit` does not wait for,
+   * so the process ends with the client open and skips Netty's graceful-shutdown quiet period. `tempDir` is
+   * where `nerd-font-*.zip` downloads are staged.
    */
   def production(env: Environment, tempDir: os.Path): ZIO[Scope, Throwable, AppDependencies] =
     for
@@ -70,15 +72,17 @@ object AppDependencies:
       colours  <- OutputStyle.detect(env, attached)
       urls     <- releaseUrls(env)
     yield
-      val processes = JdkProcessRunner(env)
-      val limits    = SizeLimits.default
-      val catalogue = GitHubReleaseCatalogue(http, pageLimit = limits.apiPage)
-      val installer = FontInstaller(http, tempDir, FcCacheRefresher(processes), limits = limits, urls = urls)
+      val processes                                       = JdkProcessRunner(env)
+      val limits                                          = SizeLimits.default
+      val catalogue                                       = GitHubReleaseCatalogue(http, pageLimit = limits.apiPage)
+      val installer                                       = FontInstaller(http, tempDir, FcCacheRefresher(processes), limits = limits, urls = urls)
+      // One loader for every config route (ARCHITECTURE invariant 9).
+      val load: os.Path => IO[ConfigError, InstallConfig] = ConfigLoader.load
       AppDependencies(
         environment = env,
         colours = colours,
-        loadConfig = ConfigLoader.load,
-        discoverConfig = () => ConfigDiscovery.discover(env, ConfigLoader.load),
+        loadConfig = load,
+        discoverConfig = () => ConfigDiscovery.discover(env, load),
         configCandidates = () => ConfigLocations.candidates(env).orElseSucceed(Vector.empty),
         listReleases = () => catalogue.releases(),
         installFonts = installer.install,

@@ -32,7 +32,8 @@ import zio.ZIOAppDefault
  * halts the process outright with 130, the one escape hatch for a hung finalizer (SPEC §6.8).
  *
  * The exit code is produced by calling `exit`, not by returning an `ExitCode` value: a returned value leaves
- * the process exiting 0.
+ * the process exiting 0. `exit` bypasses the application scope's finalizers, so nothing that must run may be
+ * attached to that `Scope`; cleanup that matters lives inside `Cli.run`'s own finalizers.
  */
 object Main extends ZIOAppDefault:
   /** The conventional 128 + SIGINT status, used only for the forced second-signal halt. */
