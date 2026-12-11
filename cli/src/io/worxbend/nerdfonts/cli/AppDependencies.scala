@@ -72,12 +72,13 @@ object AppDependencies:
       colours  <- OutputStyle.detect(env, attached)
       urls     <- releaseUrls(env)
     yield
-      val processes                                       = JdkProcessRunner(env)
-      val limits                                          = SizeLimits.default
-      val catalogue                                       = GitHubReleaseCatalogue(http, pageLimit = limits.apiPage)
-      val installer                                       = FontInstaller(http, tempDir, FcCacheRefresher(processes), limits = limits, urls = urls)
       // One loader for every config route (ARCHITECTURE invariant 9).
       val load: os.Path => IO[ConfigError, InstallConfig] = ConfigLoader.load
+
+      val processes = JdkProcessRunner(env)
+      val limits    = SizeLimits.default
+      val catalogue = GitHubReleaseCatalogue(http, pageLimit = limits.apiPage)
+      val installer = FontInstaller(http, tempDir, FcCacheRefresher(processes), limits = limits, urls = urls)
       AppDependencies(
         environment = env,
         colours = colours,
