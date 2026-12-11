@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.process
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.environment.Environment
 
 import java.lang.ProcessBuilder.Redirect
@@ -116,15 +117,14 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     .map(
       _.toVector
         .flatMap(_.split(java.io.File.pathSeparatorChar).toVector)
-        .filter(_.startsWith("/"))
-        .flatMap(entry => Try(os.Path(entry)).toOption),
+        .flatMap(PosixPath.absolute),
     )
 
   // A name containing a slash is used directly: no `PATH` search, so the relative-resolution guard above
   // does not apply, and a relative name resolves against the working directory because the caller named
   // that path explicitly rather than PATH resolving into it by surprise.
   private def resolveDirect(name: String): UIO[Option[os.Path]] =
-    if name.startsWith("/") then ZIO.succeed(Try(os.Path(name)).toOption)
+    if name.startsWith("/") then ZIO.succeed(PosixPath.absolute(name))
     else env.workingDirectory.option.map(_.flatMap(cwd => Try(os.Path(name, cwd)).toOption))
 
   private def isExecutableFile(path: os.Path): Boolean =

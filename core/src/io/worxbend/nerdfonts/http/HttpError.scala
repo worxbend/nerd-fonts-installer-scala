@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.http
 
+import io.worxbend.nerdfonts.Deadline
+
 import scala.concurrent.duration.FiniteDuration
 
 /**
@@ -21,8 +23,8 @@ enum HttpError:
     case TooLarge(limit, None)           => s"exceeds ${limit.render} byte limit"
 
 object HttpError:
-  /** A request that did not finish within `after`; the one wording every deadline uses. */
-  def timedOut(after: FiniteDuration): HttpError = Transport(s"timed out after $after")
+  /** A request that did not finish within `after`, worded by the shared `Deadline.timedOutAfter`. */
+  def timedOut(after: FiniteDuration): HttpError = Transport(Deadline.timedOutAfter(after))
 
   extension (status: Status)
     /**

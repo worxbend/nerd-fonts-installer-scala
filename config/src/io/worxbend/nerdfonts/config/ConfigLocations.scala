@@ -1,10 +1,9 @@
 package io.worxbend.nerdfonts.config
 
+import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.environment.Environment
 
 import java.nio.file.Path
-
-import scala.util.Try
 
 import zio.IO
 import zio.UIO
@@ -73,4 +72,4 @@ object ConfigLocations:
   // back to `~/.config` rather than being resolved against the working directory.
   private def absoluteXdgConfigHome(env: Environment): UIO[Option[os.Path]] = env
     .variable(xdgConfigHomeVariable)
-    .map(_.filter(_.startsWith("/")).flatMap(raw => Try(os.Path(raw)).toOption))
+    .map(_.flatMap(PosixPath.absolute))

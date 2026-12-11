@@ -4,8 +4,6 @@ import io.worxbend.nerdfonts.Diagnostics
 
 import java.nio.file.Path
 
-import scala.util.Try
-
 import zio.IO
 import zio.UIO
 import zio.ZIO
@@ -70,9 +68,7 @@ object Environment:
   private[environment] def homeFrom(home: Option[String]): Either[PathError, Option[os.Path]] =
     home.filter(_.nonEmpty) match
       case None      => Right(None)
-      case Some(raw) => Try(os.Path(raw)).toEither match
-          case Right(path) => Right(Some(path))
-          case Left(error) => Left(PathError.Invalid(raw, Diagnostics.describe(error)))
+      case Some(raw) => PathError.building(raw)(os.Path(raw)).map(Some(_))
 
   /**
    * A fixed environment, for tests and for any caller that needs expansion to be reproducible. Unless

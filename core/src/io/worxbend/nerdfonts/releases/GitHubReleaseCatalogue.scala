@@ -125,7 +125,7 @@ private[releases] object ReleasePageDecoder:
     Option.when(families.nonEmpty)(Release(if trimmed.isEmpty then tag.value else trimmed, tag, families))
 
   private def assetNames(fields: Json.Obj): Either[ReleaseError, Vector[String]] =
-    fields.get("assets").filterNot(_ == Json.Null) match
+    present(fields, "assets") match
       case None         => Right(Vector.empty)
       case Some(assets) => assets.asArray
           .toRight(malformed("field assets: expected an array"))
@@ -140,10 +140,13 @@ private[releases] object ReleasePageDecoder:
   private def optionalBool(fields: Json.Obj, key: String): Either[ReleaseError, Boolean] =
     optional(fields, key, false, "a boolean")(_.asBoolean)
 
-  // An absent or `null` field takes `default`; a present one must project to `A` or it is a decode error.
+  // A field that is absent or `null` is not present: callers then take their default.
+  private def present(fields: Json.Obj, key: String): Option[Json] = fields.get(key).filterNot(_ == Json.Null)
+
+  // A non-present field takes `default`; a present one must project to `A` or it is a decode error.
   private def optional[A](fields: Json.Obj, key: String, default: A, kind: String)(
       project: Json => Option[A],
-  ): Either[ReleaseError, A] = fields.get(key).filterNot(_ == Json.Null) match
+  ): Either[ReleaseError, A] = present(fields, key) match
     case None        => Right(default)
     case Some(value) => project(value).toRight(malformed(s"field $key: expected $kind"))
 

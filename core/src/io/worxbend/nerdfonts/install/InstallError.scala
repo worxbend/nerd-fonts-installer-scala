@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.Deadline
 import io.worxbend.nerdfonts.fonts.FamilyName
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.releases.DownloadUrl
@@ -47,4 +48,4 @@ enum FamilyInstallError:
     case Staging(root, cause)             => s"create temporary family destination in $root: $cause"
     case Extraction(zip, staging, cause)  => s"extract $zip to $staging: ${cause.render}"
     case Swap(cause)                      => cause.render
-    case TimedOut(limit)                  => s"timed out after $limit"
+    case TimedOut(limit)                  => Deadline.timedOutAfter(limit)
