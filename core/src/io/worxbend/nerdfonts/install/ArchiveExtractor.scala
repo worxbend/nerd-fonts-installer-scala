@@ -200,7 +200,7 @@ object ArchiveExtractor:
             val _ = Try(channel.close())
 
   private def targetOf(into: os.Path, base: String): Either[String, os.Path] =
-    catching[IllegalArgumentException](into / base).left.map(Diagnostics.describe)
+    PosixPath.building(into / base).left.map(Diagnostics.describe)
 
   // `NOFOLLOW_LINKS` refuses a symlink planted at `<into>/<base>` (ELOOP), so a font byte never lands
   // outside `into`; a regular file left there by a duplicate entry is still truncated and overwritten.

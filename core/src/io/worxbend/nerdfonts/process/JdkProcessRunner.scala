@@ -10,7 +10,6 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 import scala.jdk.CollectionConverters.*
-import scala.util.Try
 
 import zio.IO
 import zio.UIO
@@ -42,7 +41,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // names no file, so it yields no candidate rather than an `InvalidPathException` defect.
   private def candidates(name: String): UIO[Vector[os.Path]] =
     if name.contains('/') then resolveDirect(name).map(_.toVector)
-    else searchPath.map(_.flatMap(dir => Try(dir / os.RelPath(name)).toOption))
+    else searchPath.map(_.flatMap(dir => PosixPath.building(dir / os.RelPath(name)).toOption))
 
   private def start(spec: ProcessSpec, resolved: os.Path): IO[ProcessError, Process] = ZIO
     .attemptBlockingIO(builder(spec, resolved).start())
@@ -132,7 +131,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // that path explicitly rather than PATH resolving into it by surprise.
   private def resolveDirect(name: String): UIO[Option[os.Path]] =
     if name.startsWith("/") then ZIO.succeed(PosixPath.absolute(name))
-    else env.workingDirectory.option.map(_.flatMap(cwd => Try(os.Path(name, cwd)).toOption))
+    else env.workingDirectory.option.map(_.flatMap(cwd => PosixPath.building(os.Path(name, cwd)).toOption))
 
   private def isExecutableFile(path: os.Path): Boolean =
     Files.isRegularFile(path.toNIO) && Files.isExecutable(path.toNIO)

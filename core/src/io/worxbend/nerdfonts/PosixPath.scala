@@ -2,8 +2,6 @@ package io.worxbend.nerdfonts
 
 import java.util.Locale
 
-import scala.util.Try
-
 /**
  * POSIX path-element semantics for untrusted names (a family name, a zip entry name): only `/` separates
  * path elements, and a backslash is an ordinary character.
@@ -26,4 +24,12 @@ private[nerdfonts] object PosixPath:
    * hijacked through) the current directory.
    */
   def absolute(raw: String): Option[os.Path] =
-    if raw.startsWith("/") then Try(os.Path(raw)).toOption else None
+    if raw.startsWith("/") then building(os.Path(raw)).toOption else None
+
+  /**
+   * Builds a path value: os-lib and `java.nio` report an unbuildable path as `IllegalArgumentException`, so only
+   * that is caught; anything else is a bug and stays a defect.
+   */
+  def building[A](build: => A): Either[IllegalArgumentException, A] =
+    try Right(build)
+    catch case error: IllegalArgumentException => Left(error)

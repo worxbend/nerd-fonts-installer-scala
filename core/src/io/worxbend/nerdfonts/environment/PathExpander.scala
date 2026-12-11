@@ -1,12 +1,11 @@
 package io.worxbend.nerdfonts.environment
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.fonts.DestinationPath
 
 import java.nio.file.Path
-
-import scala.util.Try
 
 import zio.IO
 import zio.ZIO
@@ -69,4 +68,4 @@ enum PathError:
 object PathError:
   /** Builds a path, mapping a platform rejection to `PathError.Invalid` carrying the raw text. */
   private[environment] def building(raw: String)(build: => os.Path): Either[PathError, os.Path] =
-    Try(build).toEither.left.map(error => PathError.Invalid(raw, Diagnostics.describe(error)))
+    PosixPath.building(build).left.map(error => PathError.Invalid(raw, Diagnostics.describe(error)))
