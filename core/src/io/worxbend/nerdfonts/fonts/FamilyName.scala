@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.Quoting
 
 /**
@@ -28,9 +29,7 @@ object FamilyName:
   private def isUnsafe(raw: String): Boolean = raw == "." || raw == ".." ||
     raw.exists(c => c == '/' || c == '\\' || c == '\u0000') ||
     raw.startsWith("/") ||
-    baseName(raw) != raw
-
-  private def baseName(raw: String): String = raw.split('/').lastOption.getOrElse("")
+    PosixPath.baseName(raw) != raw
 
   given Ordering[FamilyName] = Ordering.String
 

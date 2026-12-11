@@ -13,9 +13,9 @@ object Sha256Digest:
   private val digestBytes = 32
 
   /** Accepts 64 hex characters of either case (trimmed) and normalises them to lowercase. */
-  def parse(raw: String): Option[Sha256Digest] = Option(raw.trim.toLowerCase(Locale.ROOT)).filter(text =>
-    text.length == hexLength && text.forall(isHexDigit),
-  )
+  def parse(raw: String): Option[Sha256Digest] =
+    val text = raw.trim.toLowerCase(Locale.ROOT)
+    Option.when(text.length == hexLength && text.forall(isHexDigit))(text)
 
   /** The digest of a finished `MessageDigest.digest()`; anything but 32 bytes is a programming error. */
   def fromBytes(bytes: Array[Byte]): Sha256Digest =

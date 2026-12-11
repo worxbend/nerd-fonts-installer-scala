@@ -104,7 +104,7 @@ private[releases] object ReleasePageDecoder:
   private def parse(body: String): Either[ReleaseError, Json] = body
     .fromJson[Json]
     .left
-    .map(message => malformed(Option(message).filter(_.nonEmpty).getOrElse("invalid JSON")))
+    .map(message => malformed(Some(message).filter(_.nonEmpty).getOrElse("invalid JSON")))
 
   private def decodeRelease(item: Json): Either[ReleaseError, Option[Release]] =
     for
@@ -116,10 +116,9 @@ private[releases] object ReleasePageDecoder:
     yield if draft then None else ReleaseTag.parse(tag).flatMap(usableRelease(_, name, assets))
 
   private def usableRelease(tag: ReleaseTag, name: String, assets: Vector[String]): Option[Release] =
-    Option(familiesFromAssets(assets))
-      .filter(_.nonEmpty)
-      .map: families =>
-        Release(Option(name.trim).filter(_.nonEmpty).getOrElse(tag.value), tag, families)
+    val families = familiesFromAssets(assets)
+    val trimmed  = name.trim
+    Option.when(families.nonEmpty)(Release(if trimmed.isEmpty then tag.value else trimmed, tag, families))
 
   private def assetNames(fields: Json.Obj): Either[ReleaseError, Vector[String]] =
     fields.get("assets").filterNot(_ == Json.Null) match

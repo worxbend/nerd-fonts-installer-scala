@@ -37,24 +37,22 @@ object PathExpander:
     if raw == "~" then home(env)
     else if raw.startsWith(tildePrefix) then
       home(env).flatMap(h => ZIO.fromEither(joined(h, raw.drop(tildePrefix.length), raw)))
-    else if raw.startsWith("/") then ZIO.fromEither(absolute(raw))
+    else if raw.startsWith("/") then ZIO.fromEither(pathOf(raw)(os.Path(raw)))
     else
       env.workingDirectory
         .mapError(PathError.NoWorkingDirectory(_))
-        .flatMap(cwd => ZIO.fromEither(resolved(raw, cwd)))
+        .flatMap(cwd => ZIO.fromEither(pathOf(raw)(os.Path(raw, cwd))))
 
   private def home(env: Environment): IO[PathError, os.Path] = env.homeDirectory.someOrFail(PathError.NoHome)
 
   // `Path.of(home, rest)` joins and normalises, collapsing `..` segments and doubled separators, so `~//x`
   // and `~/a/../b` resolve to the same places as their already-normalised spellings.
   private def joined(home: os.Path, rest: String, raw: String): Either[PathError, os.Path] =
-    Try(os.Path(Path.of(home.toString, rest))).toEither.left.map(invalid(raw, _))
+    pathOf(raw)(os.Path(Path.of(home.toString, rest)))
 
-  private def absolute(raw: String): Either[PathError, os.Path] =
-    Try(os.Path(raw)).toEither.left.map(invalid(raw, _))
-
-  private def resolved(raw: String, cwd: os.Path): Either[PathError, os.Path] =
-    Try(os.Path(raw, cwd)).toEither.left.map(invalid(raw, _))
+  /** Builds a path, mapping a platform rejection to `PathError.Invalid` carrying the raw text. */
+  private def pathOf(raw: String)(build: => os.Path): Either[PathError, os.Path] =
+    Try(build).toEither.left.map(invalid(raw, _))
 
   private def invalid(raw: String, error: Throwable): PathError =
     PathError.Invalid(raw, Diagnostics.describe(error))

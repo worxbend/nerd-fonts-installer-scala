@@ -14,7 +14,9 @@ object DestinationPath:
   val default: DestinationPath = "~/.local/share/fonts/NerdFonts"
 
   /** Trims the input and rejects a blank result. */
-  def parse(raw: String): Option[DestinationPath] = Option(raw.trim).filter(_.nonEmpty)
+  def parse(raw: String): Option[DestinationPath] =
+    val trimmed = raw.trim
+    Option.when(trimmed.nonEmpty)(trimmed)
 
   extension (path: DestinationPath)
     /** The unexpanded text as configured. */

@@ -10,7 +10,9 @@ opaque type ReleaseTag = String
 
 object ReleaseTag:
   /** Trims the input and rejects a blank result; a tag is never normalised beyond that. */
-  def parse(raw: String): Option[ReleaseTag] = Option(raw.trim).filter(_.nonEmpty)
+  def parse(raw: String): Option[ReleaseTag] =
+    val trimmed = raw.trim
+    Option.when(trimmed.nonEmpty)(trimmed)
 
   given Ordering[ReleaseTag] = Ordering.String
 

@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.http.BoundedInputStream
 import io.worxbend.nerdfonts.http.ByteLimit
@@ -105,7 +106,7 @@ object ArchiveExtractor:
       .map(error => ArchiveError.Open(session.zip, Diagnostics.describe(error)))
 
   private def handle(session: Session, entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
-    val base = baseName(entry.getName)
+    val base = PosixPath.baseName(entry.getName)
     if entry.isDirectory || !isFontFile(base) then skipCapped(session, entry, progress)
     else
       for
@@ -210,9 +211,7 @@ object ArchiveExtractor:
     catching[IOException](out.close()).left
       .map(error => ArchiveEntryError.Finalize(target, Diagnostics.describe(error)))
 
-  // POSIX base-name and extension semantics: only `/` separates path elements, a backslash is an ordinary
-  // character, and the extension is whatever follows the last dot of the last element.
-  private def baseName(name: String): String = name.split('/').lastOption.getOrElse("")
+  // The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`).
 
   private def isFontFile(base: String): Boolean = base.lastIndexOf('.') match
     case -1    => false
