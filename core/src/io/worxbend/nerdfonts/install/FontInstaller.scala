@@ -19,6 +19,7 @@ import scala.concurrent.duration.FiniteDuration
 
 import zio.Duration
 import zio.IO
+import zio.Scope
 import zio.Semaphore
 import zio.UIO
 import zio.ZIO
@@ -130,10 +131,11 @@ final class FontInstaller(
   private def parallelism(plan: InstallPlan): Int =
     math.max(1, math.min(FontInstaller.maxConcurrentInstalls, plan.families.size))
 
-  // `withTempZip` (an `acquireReleaseWith`) must stay outside `timeoutFail`. `timeoutFail` races the guarded
-  // effect on a forked child fiber, so an external interrupt from `foreachPar` can return before a stream-side
-  // finalizer inside the timeout has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and
-  // stream interruption.
+  // `withTempZip` (an `acquireReleaseWith`) and the `ZIO.scoped` holding the response and temp-zip channel
+  // `Scope` must stay outside `timeoutFail`. `timeoutFail` races the guarded effect on a forked child fiber, so
+  // an external interrupt from `foreachPar` can return before a finalizer inside the timeout has run. See the
+  // ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. Trade-off: the drained
+  // connection stays checked out through extraction and swap, at most `maxConcurrentInstalls` at once.
   private def installFamily(
       job: FontInstaller.FamilyJob,
       emit: FontInstaller.Emit,
@@ -142,22 +144,25 @@ final class FontInstaller(
     for
       _ <- emit(InstallEvent.Started(planned.name, planned.url))
       _ <- withTempZip(zip =>
-             fetchAndStage(job, zip)
-               .timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(Duration.fromScala(familyDeadline)),
+             ZIO.scoped(
+               fetchAndStage(job, zip)
+                 .timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(Duration.fromScala(familyDeadline)),
+             ),
            )
       _ <- emit(InstallEvent.Installed(planned.name, planned.targetDir))
     yield ()
 
-  private def fetchAndStage(job: FontInstaller.FamilyJob, zip: os.Path): IO[FamilyInstallError, Unit] =
-    ZIO.scoped:
-      val planned = job.planned
-      for
-        archive <- ArchiveDownload.open(planned.url, zip)
-        actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, archive)
-        _       <- verify(actual, job.expected)
-        _       <-
-          withStaging(job.root, planned.name)(staging => extractAndSwap(archive, staging, planned.targetDir))
-      yield ()
+  private def fetchAndStage(
+      job: FontInstaller.FamilyJob,
+      zip: os.Path,
+  ): ZIO[Scope, FamilyInstallError, Unit] =
+    val planned = job.planned
+    for
+      archive <- ArchiveDownload.open(planned.url, zip)
+      actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, archive)
+      _       <- verify(actual, job.expected)
+      _       <- withStaging(job.root, planned.name)(staging => extractAndSwap(archive, staging, planned.targetDir))
+    yield ()
 
   private def extractAndSwap(
       archive: TempArchive,

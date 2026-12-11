@@ -57,22 +57,22 @@ private[install] object ArchiveDownload:
   // Both size checks are the port's; only `HttpError.TooLarge` surfacing while the body is drained is still a
   // download failure, matching the `get` call's own oversize-`Content-Length` rejection. Any other failure
   // seen while writing the response — a transport reset mid-stream, or a local `IOException` — is a copy
-  // failure, because headers were already accepted by the time it happened.
+  // failure, because headers were already accepted by the time it happened. The response `Scope` is the
+  // caller's, so a caller that puts a deadline on the download can open it outside `timeoutFail`.
   def fetchHashed(
       http: HttpClient,
       url: DownloadUrl,
       limit: ByteLimit,
       archive: TempArchive,
-  ): IO[FamilyInstallError, Sha256Digest] = ZIO.scoped:
-    http
-      .get(HttpRequest(url.url), limit)
-      .mapError(FamilyInstallError.Download(url, _))
-      .flatMap(response =>
-        copyHashing(response.body, archive.channel).mapError:
-          case error: HttpError.TooLarge => FamilyInstallError.Download(url, error)
-          case error: HttpError          => FamilyInstallError.Copy(url, archive.path, error.render)
-          case error: IOException        => FamilyInstallError.Copy(url, archive.path, Diagnostics.describe(error)),
-      )
+  ): ZIO[Scope, FamilyInstallError, Sha256Digest] = http
+    .get(HttpRequest(url.url), limit)
+    .mapError(FamilyInstallError.Download(url, _))
+    .flatMap(response =>
+      copyHashing(response.body, archive.channel).mapError:
+        case error: HttpError.TooLarge => FamilyInstallError.Download(url, error)
+        case error: HttpError          => FamilyInstallError.Copy(url, archive.path, error.render)
+        case error: IOException        => FamilyInstallError.Copy(url, archive.path, Diagnostics.describe(error)),
+    )
 
   // Hashed while copied so the network body is read once and never held in memory.
   private def copyHashing(

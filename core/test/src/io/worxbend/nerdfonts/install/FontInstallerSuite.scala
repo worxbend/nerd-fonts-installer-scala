@@ -28,6 +28,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.duration.DurationInt
@@ -349,6 +350,42 @@ object FontInstallerSuite extends ZIOSpecDefault:
               tempZips(ws).isEmpty,
               stagingDirs(root).isEmpty,
               !os.exists(root / "Hack"),
+            )
+          }
+      }
+    ,
+    test("an interrupted family's response scope is closed by the time install returns"):
+      Workspace.use("font-installer") { ws =>
+        val root        = ws / "fonts"
+        val inter       = family("Inter")
+        val hackStarted = CountDownLatch(1)
+        val closed      = AtomicBoolean(false)
+        val canned      = InMemoryHttpClient(
+          Map(
+            manifestUrl          -> noManifest,
+            downloadUrl("Hack")  -> Response.Served(200, Map.empty, signallingThenBlocking(hackStarted)),
+            downloadUrl("Inter") -> Response.status(404),
+          ),
+        )
+        // Registers a finalizer in the response `Scope`, so the test sees when the connection would close.
+        val tracking    = new HttpClient:
+          def get(
+              request: HttpRequest,
+              limit: ByteLimit,
+              overflow: Overflow,
+          ): ZIO[Scope, HttpError, HttpResponse] =
+            if request.url == downloadUrl("Hack") then
+              ZIO.addFinalizer(ZIO.succeed(closed.set(true))) *> canned.get(request, limit, overflow)
+            else canned.get(request, limit, overflow)
+        val http        = GatedHttpClient(tracking, Map(downloadUrl("Inter") -> hackStarted))
+        installer(ws, http)
+          .install(request(root, Vector(hack, inter)), RecordingSink())
+          .either
+          .timeout(zio.Duration.fromScala(5.seconds))
+          .map { outcome =>
+            assertTrue(
+              outcome == Some(Left(download404(inter))),
+              closed.get(),
             )
           }
       }
