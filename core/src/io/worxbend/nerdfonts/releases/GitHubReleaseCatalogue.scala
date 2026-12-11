@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.releases
 
+import io.worxbend.nerdfonts.Deadline
 import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.ByteLimit
 import io.worxbend.nerdfonts.http.HttpClient
@@ -10,7 +11,6 @@ import io.worxbend.nerdfonts.http.Url
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
-import zio.Duration
 import zio.IO
 import zio.Scope
 import zio.ZIO
@@ -59,9 +59,10 @@ final class GitHubReleaseCatalogue private (
         if fetched.rawCount == 0 then ZIO.succeed(all) else collect(page + 1, all)
 
   private def fetchPage(page: Int): IO[ReleaseError, ReleasePage] =
-    ZIO.scoped(fetchPageNow(page).timeoutFail(timedOut)(Duration.fromScala(pageBudget.pageTimeout)))
+    ZIO.scoped(Deadline.awaited(pageBudget.pageTimeout, timedOut)(fetchPageNow(page)))
 
-  // The response `Scope` stays open until `fetchPage`'s `ZIO.scoped`, outside the deadline's raced child fiber.
+  // The response `Scope` stays open until `fetchPage`'s `ZIO.scoped`, outside the deadline race;
+  // `Deadline.awaited` awaits this read before that `Scope` closes.
   private def fetchPageNow(page: Int): ZIO[Scope, ReleaseError, ReleasePage] =
     for
       body    <- http.readString(request(page), pageBudget.pageLimit).mapError(ReleaseError.Http(_))

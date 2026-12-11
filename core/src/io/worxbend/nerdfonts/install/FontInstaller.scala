@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.install
 
+import io.worxbend.nerdfonts.Deadline
 import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.FamilyName
@@ -16,7 +17,6 @@ import io.worxbend.nerdfonts.releases.Sha256Digest
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
-import zio.Duration
 import zio.IO
 import zio.Scope
 import zio.Semaphore
@@ -98,7 +98,7 @@ final class FontInstaller(
   // only a digest that is present and differs is fatal. `Truncate` keeps only the first `limits.manifest`
   // bytes (1 MiB by default) of a body without a declared size; a declared `Content-Length` above the cap is
   // still refused, and so becomes the warning.
-  // The response `Scope` opens outside `timeoutFail`, so the connection never closes on the raced child fiber.
+  // The response `Scope` opens outside the deadline race, and `Deadline.awaited` awaits the read before it closes.
   private def fetchDigests(
       selector: ReleaseSelector,
       emit: FontInstaller.Emit,
@@ -106,9 +106,9 @@ final class FontInstaller(
     val request = HttpRequest(urls.checksums(selector))
     ZIO
       .scoped(
-        http
-          .readString(request, limits.manifest, Overflow.Truncate)
-          .timeoutFail(HttpError.timedOut(manifestTimeout))(Duration.fromScala(manifestTimeout)),
+        Deadline.awaited(manifestTimeout, HttpError.timedOut(manifestTimeout))(
+          http.readString(request, limits.manifest, Overflow.Truncate),
+        ),
       )
       .foldZIO(
         error => emit(InstallEvent.ChecksumManifestUnavailable(error.render)).as(Map.empty),
@@ -134,7 +134,7 @@ final class FontInstaller(
   // `withTempZip` (an `acquireReleaseWith`) and the `ZIO.scoped` holding the response, temp-zip channel and
   // staging-directory `Scope` must stay outside the deadline race. A race runs the guarded effect on a forked
   // child fiber, so an external interrupt from `foreachPar` can return before a finalizer inside the timeout
-  // has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. `withinDeadline`
+  // has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. `Deadline.awaited`
   // awaits the work fiber before any of those finalizers runs. The scope then runs them in reverse acquisition
   // order: staging directory, then response (registered in this `Scope` by `http.get`, after
   // `ArchiveDownload.open`), then channel; all before `withTempZip` removes the zip and before `Installed` is
@@ -147,27 +147,15 @@ final class FontInstaller(
     val planned = job.planned
     for
       _ <- emit(InstallEvent.Started(planned.name, planned.url))
-      _ <- withTempZip(zip => ZIO.scoped(withinDeadline(fetchAndStage(job, zip))))
+      _ <- withTempZip(zip =>
+             ZIO.scoped(
+               Deadline.awaited(familyDeadline, FamilyInstallError.TimedOut(familyDeadline))(
+                 fetchAndStage(job, zip),
+               ),
+             ),
+           )
       _ <- emit(InstallEvent.Installed(planned.name, planned.targetDir))
     yield ()
-
-  // Runs `work` on a fiber that inherits the caller's `Scope`, so its finalizers stay registered there, and
-  // bounds it by `familyDeadline`. Interrupting a parent only signals its children without awaiting them, so a
-  // bare `timeoutFail` would let the caller's `Scope` remove staging or close the channel while the work is
-  // still inside a masked swap or entry write. The fork and the `onExit` are registered under one mask, so no
-  // interrupt lands between them; `onExit` then runs uninterruptibly and `fiber.interrupt` waits for the work
-  // to finish, so the `Scope` closes only after it.
-  private def withinDeadline(
-      work: ZIO[Scope, FamilyInstallError, Unit],
-  ): ZIO[Scope, FamilyInstallError, Unit] = ZIO.uninterruptibleMask(restore =>
-    restore(work).fork.flatMap(fiber =>
-      restore(
-        fiber.join.timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(
-          Duration.fromScala(familyDeadline),
-        ),
-      ).onExit(_ => fiber.interrupt),
-    ),
-  )
 
   private def fetchAndStage(
       job: FontInstaller.FamilyJob,

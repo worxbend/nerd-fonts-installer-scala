@@ -2,17 +2,26 @@ package io.worxbend.nerdfonts.releases
 
 import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.http.ByteLimit
+import io.worxbend.nerdfonts.http.HttpClient
 import io.worxbend.nerdfonts.http.HttpError
+import io.worxbend.nerdfonts.http.HttpRequest
+import io.worxbend.nerdfonts.http.HttpResponse
 import io.worxbend.nerdfonts.http.InMemoryHttpClient
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
+import io.worxbend.nerdfonts.http.Overflow
 import io.worxbend.nerdfonts.http.Url
 
 import scala.concurrent.duration.DurationInt
 
 import zio.Chunk
+import zio.Promise
+import zio.Ref
+import zio.Scope
+import zio.ZIO
 import zio.json.*
 import zio.json.ast.Json
+import zio.stream.ZStream
 import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
@@ -48,6 +57,18 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
 
   private def catalogue(http: InMemoryHttpClient, maxPages: Int): GitHubReleaseCatalogue =
     GitHubReleaseCatalogue(http, baseUrl = base, maxPages = maxPages)
+
+  /**
+   * Logs `closed` when the response `Scope` closes; its body completes `started`, then blocks until
+   * interrupted and logs `read-ended` only after a short pause, so a `Scope` that closes before the read has
+   * ended logs `closed` first.
+   */
+  final private class StallingHttpClient(started: Promise[Nothing, Unit], log: Ref[Vector[String]])
+      extends HttpClient:
+    def get(request: HttpRequest, limit: ByteLimit, overflow: Overflow): ZIO[Scope, HttpError, HttpResponse] =
+      val readEnded = ZIO.sleep(zio.Duration.fromMillis(100)) *> log.update(_ :+ "read-ended")
+      val stall     = (started.succeed(()) *> ZIO.never).onInterrupt(readEnded)
+      ZIO.addFinalizer(log.update(_ :+ "closed")).as(HttpResponse(ZStream.fromZIO(stall)))
 
   override def spec: Spec[TestEnvironment, Any] = suite("GitHubReleaseCatalogue")(
     test(
@@ -185,6 +206,16 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
             result == Left(ReleaseError.Http(HttpError.Transport("timed out after 100 milliseconds"))),
           )
       }
+    ,
+    test("an interrupted page fetch ends its read before the response scope closes"):
+      for
+        started <- Promise.make[Nothing, Unit]
+        log     <- Ref.make(Vector.empty[String])
+        fiber   <- GitHubReleaseCatalogue(StallingHttpClient(started, log), base, maxPages = 1).releases().fork
+        _       <- started.await
+        _       <- fiber.interrupt
+        entries <- log.get
+      yield assertTrue(entries == Vector("read-ended", "closed"))
     ,
     test("a page budget keeps the page cap when the byte cap and the deadline are also set"):
       val full = json(release("v3.4.0", "v3.4.0", Vector("Hack.zip")))
