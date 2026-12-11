@@ -64,7 +64,7 @@ object ExitStatus:
     def code: Int = status
 
     /** Whether the child exited with `0`. */
-    def isSuccess: Boolean = status == 0
+    def isSuccess: Boolean = status == success
 
     /** The message form, `exit status N`. */
     def render: String = s"exit status $status"
@@ -74,6 +74,10 @@ enum ProcessError:
   case NotFound(command: String)
   case Failed(command: String, cause: String)
 
+  /**
+   * The message form, `<program>: <cause>`. The text is not sanitised: it is meant to be embedded in a wrapper
+   * that is, such as `FontCacheError` inside `InstallError`.
+   */
   def render: String = this match
     case NotFound("")           => "executable file not found in PATH"
     case NotFound(command)      => s"$command: executable file not found in PATH"

@@ -32,6 +32,7 @@ enum FontCacheError:
   case Launch(cause: ProcessError)
   case Exit(status: ExitStatus)
 
+  /** The message after the `run fc-cache for <root>: ` prefix, which the engine adds, not this method. */
   def render: String = this match
     case Launch(cause) => cause.render
     case Exit(status)  => status.render

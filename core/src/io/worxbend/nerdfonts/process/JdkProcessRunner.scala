@@ -5,6 +5,7 @@ import io.worxbend.nerdfonts.PosixPath
 import io.worxbend.nerdfonts.environment.Environment
 
 import java.io.File
+import java.io.IOException
 import java.lang.ProcessBuilder.Redirect
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -51,7 +52,11 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
 
   private def start(spec: ProcessSpec, resolved: os.Path): IO[ProcessError, Process] = ZIO
     .attemptBlockingIO(builder(spec, resolved).start())
-    .mapError(error => ProcessError.Failed(spec.program, Diagnostics.describe(error)))
+    .mapError(failed(spec))
+
+  // The one mapping of a launch or drain `IOException` to the typed error, so both report the same shape.
+  private def failed(spec: ProcessSpec)(error: IOException): ProcessError =
+    ProcessError.Failed(spec.program, Diagnostics.describe(error))
 
   private def builder(spec: ProcessSpec, resolved: os.Path): ProcessBuilder =
     ProcessBuilder((resolved.toString +: spec.command.tail).asJava)
@@ -91,7 +96,7 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   private def drain(process: Process, spec: ProcessSpec): IO[ProcessError, String] = spec.stdout match
     case Stdout.Capture => ZIO
         .attemptBlockingIO(String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8))
-        .mapError(error => ProcessError.Failed(spec.program, Diagnostics.describe(error)))
+        .mapError(failed(spec))
         .fork
         .flatMap(_.join)
     case Stdout.Inherit => ZIO.succeed("")
