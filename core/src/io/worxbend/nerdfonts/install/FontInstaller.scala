@@ -244,8 +244,9 @@ object FontInstaller:
   val maxConcurrentInstalls: Int = 4
 
   /**
-   * Bounds one family's download plus extraction; composes with sibling cancellation instead of a global clock.
-   * Extraction honours it between archive entries; a single entry's inflate, write and fsync is not cut.
+   * Bounds one family's download, verification, extraction and swap (SPEC §6.3 steps 2-5); composes with
+   * sibling cancellation instead of a global clock. Extraction honours it between archive entries; a single
+   * entry's inflate, write and fsync is not cut.
    */
   val defaultFamilyDeadline: FiniteDuration = 10.minutes
 

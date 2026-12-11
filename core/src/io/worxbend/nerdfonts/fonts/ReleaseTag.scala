@@ -14,6 +14,10 @@ object ReleaseTag:
     val trimmed = raw.trim
     Option.when(trimmed.nonEmpty)(trimmed)
 
+  /**
+   * Text (code-point) order of the tag, not version order: `v3.10.0` sorts before `v3.9.0`. To find the newest
+   * release use the catalogue's newest-first listing (`ReleaseSelection.select(_, ReleaseSelector.Latest)`).
+   */
   given Ordering[ReleaseTag] = Ordering.String
 
   extension (tag: ReleaseTag)
