@@ -343,12 +343,13 @@ Per family (`installFamily`, returning `IO[FamilyInstallError, Unit]`):
    staging into place (roll back on failure), then best-effort delete `.old` — a cleanup failure after the swap
    is **never** reported as an install failure.
 6. Emit `Installed(family, target)` → `✅ Installed <Family> into <target>`.
-7. The temp zip and staging dir are always removed by `ZIO.acquireReleaseWith` finalizers (`withTempZip`,
-   `withStaging`), including on interruption (§6.8).
+7. The temp zip and staging dir are always removed by finalizers registered atomically with their acquire
+   (`withTempZip`'s `ZIO.acquireReleaseWith`, the staging dir's scoped `ZIO.acquireRelease`), including on
+   interruption (§6.8).
 
 Each family has a 10-minute deadline: inside `withTempZip`, the download-through-swap work (steps 2–5) runs
 under `.timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(familyDeadline)`. The temp zip's
-`acquireReleaseWith`, and the `ZIO.scoped` holding the download's response and temp-zip channel `Scope`, deliberately
+`acquireReleaseWith`, and the `ZIO.scoped` holding the download's response, temp-zip channel and staging-dir `Scope`, deliberately
 sit outside the timeout, on the fiber `ZIO.foreachPar` interrupts and awaits, so their cleanup has completed before the failure is observed (see the decision-log entry "`.timeoutFail` must not
 wrap a resource's own cleanup when a `ZStream` is involved" in [ARCHITECTURE.md](ARCHITECTURE.md#decision-log)).
 The `TimedOut` failure then travels the ordinary path and, through `ZIO.foreachPar`, cancels the in-flight

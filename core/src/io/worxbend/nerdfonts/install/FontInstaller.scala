@@ -130,11 +130,13 @@ final class FontInstaller(
   private def parallelism(plan: InstallPlan): Int =
     math.max(1, math.min(FontInstaller.maxConcurrentInstalls, plan.families.size))
 
-  // `withTempZip` (an `acquireReleaseWith`) and the `ZIO.scoped` holding the response and temp-zip channel
-  // `Scope` must stay outside `timeoutFail`. `timeoutFail` races the guarded effect on a forked child fiber, so
-  // an external interrupt from `foreachPar` can return before a finalizer inside the timeout has run. See the
-  // ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. Trade-off: the drained
-  // connection stays checked out through extraction and swap, at most `maxConcurrentInstalls` at once.
+  // `withTempZip` (an `acquireReleaseWith`) and the `ZIO.scoped` holding the response, temp-zip channel and
+  // staging-directory `Scope` must stay outside `timeoutFail`. `timeoutFail` races the guarded effect on a
+  // forked child fiber, so an external interrupt from `foreachPar` can return before a finalizer inside the
+  // timeout has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. The
+  // scope runs its finalizers in reverse: staging directory, then channel, then response; all before
+  // `withTempZip` removes the zip and before `Installed` is emitted. Trade-off: the drained connection stays
+  // checked out through extraction and swap, at most `maxConcurrentInstalls` at once.
   private def installFamily(
       job: FontInstaller.FamilyJob,
       emit: FontInstaller.Emit,
@@ -160,7 +162,8 @@ final class FontInstaller(
       archive <- ArchiveDownload.open(planned.url, zip)
       actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, archive)
       _       <- verify(actual, job.expected)
-      _       <- withStaging(job.root, planned.name)(staging => extractAndSwap(archive, staging, planned.targetDir))
+      staging <- ZIO.acquireRelease(createStaging(job.root, planned.name))(Cleanup.removeTree)
+      _       <- extractAndSwap(archive, staging, planned.targetDir)
     yield ()
 
   private def extractAndSwap(
@@ -177,13 +180,13 @@ final class FontInstaller(
       case Some(wanted) if wanted != actual => ZIO.fail(FamilyInstallError.ChecksumMismatch(actual, wanted))
       case _                                => ZIO.unit
 
-  // The temp zip and the staging directory are removed once `use` completes, fails, or is interrupted, so a
-  // deadline (§6.8) or a failing sibling leaves nothing behind while an existing `<root>/<Family>` stays
-  // untouched until the swap. `acquireReleaseWith` (rather than `flatMap` + `ensuring`) is load-bearing: it
-  // makes the acquire uninterruptible and registers the finalizer atomically with its success. With
-  // `ensuring` the finalizer is only installed once the continuation is entered, so an interrupt delivered
-  // while the blocking `os.temp` call is in flight would leave the file or directory on disk with nothing
-  // registered to remove it.
+  // The temp zip is removed once `use` completes, fails, or is interrupted, and the staging directory when the
+  // scope inside `use` closes, so a deadline (§6.8) or a failing sibling leaves nothing behind while an
+  // existing `<root>/<Family>` stays untouched until the swap. `acquireReleaseWith` here, and `acquireRelease`
+  // for the staging directory (rather than `flatMap` + `ensuring`), is load-bearing: it makes the acquire
+  // uninterruptible and registers the finalizer atomically with its success. With `ensuring` the finalizer is
+  // only installed once the continuation is entered, so an interrupt delivered while the blocking `os.temp`
+  // call is in flight would leave the file or directory on disk with nothing registered to remove it.
   private def withTempZip(use: os.Path => IO[FamilyInstallError, Unit]): IO[FamilyInstallError, Unit] =
     ZIO.acquireReleaseWith(createTempZip())(Cleanup.removeFile)(use)
 
@@ -198,15 +201,11 @@ final class FontInstaller(
     )
     .mapError(error => FamilyInstallError.TempZip(Diagnostics.describe(error)))
 
-  private def withStaging(root: os.Path, family: FamilyName)(
-      use: os.Path => IO[FamilyInstallError, Unit],
-  ): IO[FamilyInstallError, Unit] =
-    ZIO.acquireReleaseWith(createStaging(root, family))(Cleanup.removeTree)(use)
-
   // Staged inside `root` so the final rename is a same-filesystem `rename(2)`; the dot prefix hides it from
   // font tooling that scans the directory while an install is in flight. The swap renames this directory to
   // `<root>/<Family>`, so its mode is the installed mode: an ordinary 0755 (before umask), not the owner-only
-  // mode `createTempDirectory` would pick.
+  // mode `createTempDirectory` would pick. The caller's `Scope` releases it; after a successful swap the path is
+  // gone, so that release is a no-op.
   private def createStaging(root: os.Path, family: FamilyName): IO[FamilyInstallError, os.Path] = ZIO
     .attemptBlockingIO(
       os.temp.dir(

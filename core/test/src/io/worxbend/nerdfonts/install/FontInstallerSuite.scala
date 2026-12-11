@@ -723,6 +723,25 @@ object FontInstallerSuite extends ZIOSpecDefault:
         }
       }
     ,
+    test("interrupting the install while the staging directory exists removes it and the temp zip"):
+      inWorkspace { (ws, root) =>
+        // Twenty thousand entries keep extraction busy for hundreds of milliseconds, so the 10 ms poll below
+        // sees the staging directory and the interrupt lands between entries, well before the swap.
+        val manyFonts = FontZips.stored((1 to 20000).map(i => s"F$i.ttf" -> "font")*)
+        val http      =
+          InMemoryHttpClient(Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.ok(manyFonts)))
+        for
+          fiber <- installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).fork
+          _     <- awaitCondition("the staging directory to exist")(stagingDirs(root).nonEmpty)
+          exit  <- fiber.interrupt
+        yield assertTrue(
+          exit.isInterrupted,
+          stagingDirs(root).isEmpty,
+          tempZips(ws).isEmpty,
+          !os.exists(root / "Hack"),
+        )
+      }
+    ,
     test("the per-family deadline yields TimedOut with the temp zip removed"):
       inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(

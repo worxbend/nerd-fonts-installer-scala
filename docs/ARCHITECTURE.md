@@ -395,9 +395,12 @@ one concern per function; scaladoc on public types explains why, not what.
   only `fetchAndStage` *inside* `withTempZip`'s `use`, so `withTempZip`'s `acquireReleaseWith` finalizer sits outside the timeout,
   on the same fiber `foreachPar` directly interrupts and awaits — the ordering `foreachPar` relies on then holds
   (the comment above `FontInstaller.withTempZip` explains why `acquireReleaseWith`, not `ensuring`, is used).
-  `withStaging` (one level deeper) was left as-is: `ArchiveExtractor.extract`/`DirectorySwap.replace` run through
-  plain `ZIO.attemptBlockingIO` steps (extraction takes one per archive entry, so an interrupt lands between
-  entries), never a `ZStream`, so it does not hit this failure mode. Lesson for future
+  The staging directory's finalizer now lives in that outer `Scope` too: `fetchAndStage` acquires it with
+  `ZIO.acquireRelease`, so its removal joins the `ZIO.scoped` outside `.timeoutFail` instead of running on the
+  raced child fiber. `ArchiveExtractor.extract`/`DirectorySwap.replace` use plain `ZIO.attemptBlockingIO` steps,
+  never a `ZStream`, so the old placement did not hit the failure mode above; moving it removes the hazard by
+  construction rather than by that argument. The scope closes staging, then the channel, then the response,
+  all before `withTempZip` removes the zip. Lesson for future
   work in this codebase: never let `.timeoutFail`/`.timeout`/`race*` wrap an effect that both (a) uses zio-streams
   internally and (b) has a resource-cleanup finalizer that must be observed by an external interrupter — put the
   finalizer outside the race instead. The release-page fetch (`GitHubReleaseCatalogue.fetchPage`) and the
