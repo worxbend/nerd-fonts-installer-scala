@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 import zio.IO
+import zio.Scope
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
@@ -37,6 +38,13 @@ object HttpClientContractSuite extends ZIOSpecDefault:
     InMemoryHttpClient.Body.Streamed: () =>
       opened.set(true)
       ByteArrayInputStream(bytes)
+
+  /** Serves `body` at `url` and records in `released` when the response's `Scope` closes. */
+  private def releasing(released: AtomicBoolean): HttpClient = new HttpClient:
+    private val served = client(Response.ok("body"))
+
+    def get(request: HttpRequest, limit: ByteLimit, overflow: Overflow): ZIO[Scope, HttpError, HttpResponse] =
+      ZIO.addFinalizer(ZIO.succeed(released.set(true))) *> served.get(request, limit, overflow)
 
   override def spec: Spec[TestEnvironment, Any] = suite("HttpClient contract")(
     test("a non-2xx status is rejected before the body is ever read"):
@@ -121,5 +129,18 @@ object HttpClientContractSuite extends ZIOSpecDefault:
       client(Response.Served(200, Map.empty, failingAfterAFewBytes))
         .getString(HttpRequest(url), limit)
         .either
-        .map(result => assertTrue(result == Left(HttpError.Transport("Connection reset")))),
+        .map(result => assertTrue(result == Left(HttpError.Transport("Connection reset"))))
+    ,
+    test("readString leaves the response open until the caller's scope closes"):
+      val released = AtomicBoolean(false)
+      for
+        inside <- ZIO.scoped(releasing(released).readString(HttpRequest(url), limit).map((_, released.get())))
+        after  <- ZIO.succeed(released.get())
+      yield assertTrue(inside == ("body", false), after)
+    ,
+    test("getString releases the response before it returns"):
+      val released = AtomicBoolean(false)
+      (releasing(released).getString(HttpRequest(url), limit) *> ZIO.succeed(released.get())).map(closed =>
+        assertTrue(closed),
+      ),
   )
