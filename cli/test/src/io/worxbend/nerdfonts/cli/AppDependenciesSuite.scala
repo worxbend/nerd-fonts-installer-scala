@@ -12,7 +12,9 @@ import io.worxbend.nerdfonts.install.InstallRequest
 import java.util.concurrent.atomic.AtomicReference
 
 import zio.ZIO
+import zio.durationInt
 import zio.test.Spec
+import zio.test.TestAspect
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
@@ -70,4 +72,4 @@ object AppDependenciesSuite extends ZIOSpecDefault:
           urls == Vector("https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Hack.zip"),
         ),
       ),
-  )
+  ) @@ TestAspect.timeout(60.seconds)
