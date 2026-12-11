@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.Quoting
+
 /**
  * A validated install configuration: what to install, where, and whether to refresh the font cache.
  *

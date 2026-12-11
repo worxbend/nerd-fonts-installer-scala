@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.Quoting
+
 /**
  * A Nerd Font family name that is safe to use as a single path component and as a URL path segment.
  *

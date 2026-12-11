@@ -1,6 +1,6 @@
 package io.worxbend.nerdfonts.releases
 
-import io.worxbend.nerdfonts.fonts.Quoting
+import io.worxbend.nerdfonts.Quoting
 import io.worxbend.nerdfonts.fonts.ReleaseTag
 import io.worxbend.nerdfonts.http.HttpError
 

@@ -2,7 +2,7 @@ package io.worxbend.nerdfonts.config
 
 import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
-import io.worxbend.nerdfonts.fonts.Quoting
+import io.worxbend.nerdfonts.Quoting
 
 /**
  * Why a configuration file could not become an `InstallConfig`.

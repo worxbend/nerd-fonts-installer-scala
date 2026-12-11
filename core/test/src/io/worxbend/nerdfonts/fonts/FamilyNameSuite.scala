@@ -1,5 +1,7 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.Quoting
+
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 

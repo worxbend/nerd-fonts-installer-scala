@@ -25,6 +25,7 @@ private[nerdfonts] object TerminalSafe:
 
   private def safeChar(ch: Char): Char = if isControl(ch) then placeholder else ch
 
-  private def isControl(ch: Char): Boolean =
+  /** True for every C0 control character, `DEL` and the C1 range: the characters [[sanitize]] replaces. */
+  private[nerdfonts] def isControl(ch: Char): Boolean =
     val code = ch.toInt
     code <= c0End || code == delete || (code >= c1Start && code <= c1End)
