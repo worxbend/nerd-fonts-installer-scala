@@ -21,7 +21,7 @@ optionally runs `fc-cache`.
 
 | Input | Trust | Why |
 | --- | --- | --- |
-| Command line, environment variables, config file | Trusted | They belong to the invoking user. A config can point `destination` anywhere the user can write; that is the feature, not a flaw. |
+| Command line, environment variables, config file | Trusted | They belong to the invoking user. A config can point `destination` anywhere the user can write; that is the feature, not a flaw. A discovered config may come from the working directory, which can be untrusted, so its loading is hardened: no includes, no environment substitution, bounded nesting and expansion. |
 | GitHub releases API response | Untrusted | Parsed strictly; asset stems are display data until validated. |
 | `SHA-256.txt` manifest | Untrusted | Parsed leniently, used only to verify archives. |
 | Font zip archives | Untrusted | Every entry name and size is treated as hostile. |
@@ -81,12 +81,14 @@ zero font files is an error.
 
 `FontInstaller.fetchDigests` / `FontInstaller.verify` in
 `core/src/io/worxbend/nerdfonts/install/FontInstaller.scala`. The release's `SHA-256.txt` is fetched once,
-under a 30 s deadline and the 1 MiB cap. If it cannot be fetched or parsed the run prints
+under a 30 s deadline and the 1 MiB cap. If it cannot be fetched the run prints
 `• Checksum manifest unavailable (<cause>); installing without integrity verification.` and continues, so
 GitHub's release page being flaky does not brick an install. If a digest for the family is present and
 differs from the SHA-256 of the downloaded bytes, the family fails with
 `checksum mismatch for <Family>: downloaded sha256 <got>, expected <want>`, the fan-out stops, in-flight
 siblings are cancelled, and the process exits 1. A family absent from the manifest installs unverified.
+A manifest that is fetched but yields no usable line (for example an HTML page served with 200) leaves every
+family unverified, and no warning is printed.
 This policy must not be weakened (AGENTS.md).
 
 ### Installs are staged, then renamed

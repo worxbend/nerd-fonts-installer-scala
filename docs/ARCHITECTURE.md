@@ -65,7 +65,7 @@ the only thing that decides which host a run downloads from.
 | Download | `ArchiveDownload` (`private[install]`) | `open(url, zip)` scopes a `READ`/`WRITE`/`TRUNCATE_EXISTING`/`NOFOLLOW_LINKS` `FileChannel` on the temp zip, held through extraction, as a `TempArchive(path, channel)`; `fetchHashed(http, url, limits.download, archive)` streams the body through `copyHashing` (SHA-256 updated per chunk, `writeFully` until the buffer drains). `HttpError.TooLarge` while draining stays `FamilyInstallError.Download`; any other mid-body failure is `FamilyInstallError.Copy` |
 | Font cache | `FontInstaller.refreshCache` | `refresher.availability` decides between the `FontCacheUnavailable` warning and `RefreshingFontCache` → `refresh(root)` → `FontCacheRefreshed`; `FcCacheRefresher` runs `fc-cache -f <root>` with every stream inherited |
 | Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries; `AppDependencies.production` hands `apiPage` to `GitHubReleaseCatalogue` as its `pageLimit` |
-| Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `acquireReleaseWith` finalizers and after a swap's commit point, outside its uninterruptible region; swallows non-fatal exceptions only, so an interrupt still propagates |
+| Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `acquireReleaseWith` finalizers and after a swap's commit point, outside its uninterruptible region; swallows only `IOException`; any other exception is a defect, and fiber interruption still propagates |
 
 Deadlines and concurrency constants live on the `FontInstaller` companion: `maxConcurrentInstalls = 4`,
 `defaultFamilyDeadline = 10 minutes`, `defaultManifestTimeout = 30 seconds`, temp zip name
@@ -158,8 +158,10 @@ developer's own config and installs from it.
 1. **The family-name trust boundary.** `FamilyName.parse` is the single path-traversal guard. It rejects the
    empty string, `.`, `..`, any `/` or `\`, NUL, absolute paths and anything whose base name differs from
    itself, with the documented messages verbatim. Every family name touches a path or a URL only as a `FamilyName`.
-   `Release.families` is deliberately `Vector[String]`: raw upstream asset stems are display data, and the
-   conversion happens exactly once, where a selection becomes an `InstallConfig`.
+   `Release.families` is deliberately `Vector[String]`: raw upstream asset stems are display data and are never
+   converted. Configured names cross the boundary in `InstallConfig.validated` (reached from
+   `ConfigDocument.validated`); checksum-manifest stems cross it in `ChecksumManifest.parse`, which skips any
+   stem that fails because it could never match a validated family.
 2. **Every body is capped.** `HttpClient.get` returns a scoped `HttpResponse` whose body is a
    `ZStream[Any, HttpError, Byte]`; bodies are never materialised by the port. `ResponseDelivery` is the one
    implementation of the response discipline (non-2xx and oversize `Content-Length` refused before the stream
@@ -408,7 +410,8 @@ one concern per function; scaladoc on public types explains why, not what.
 - **`ArchiveEntryError.InvalidName`** covers a base name the filesystem cannot represent (a NUL byte in a hostile
   archive); it is named so the message stays readable.
 - **`Cleanup` is best effort by design.** Removing the temp zip, the staging directory and a committed swap's
-  `.old` swallows non-fatal exceptions only, so an interrupt still propagates while a leftover can never mask
+  `.old` swallows only `IOException`; any other exception is a defect, and fiber interruption still propagates,
+  while a leftover can never mask
   the real error or fail a successful install.
 - **`--help` goes to stdout and exits 0.** `--help | less` is what people do, so usage goes to stdout with exit
   0; `-h`, `-help` and `--help` are all accepted, and there is no `-V`.
