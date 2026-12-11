@@ -399,7 +399,8 @@ staging directory, and it exits `1` with `install fonts: interrupted` (or `inter
 the install starts, SPEC §6.8). A **second** `Ctrl-C`
 while that cleanup is still in flight halts the process immediately with `130` — the intentional escape
 hatch for a cleanup that itself hangs. The next run removes a stale `<Family>.old` on its own; a leftover
-temp zip under `$TMPDIR` is safe to delete by hand.
+temp zip under `$TMPDIR` is safe to delete by hand. A leftover hidden staging directory
+`<destination>/.<Family>-<random>` is never reused or removed by a later run; it is safe to delete by hand.
 
 </details>
 
@@ -412,7 +413,7 @@ Report a vulnerability via [GitHub private advisories](https://github.com/worxbe
 never a public issue.
 
 - **`FamilyName.parse` is the single path-traversal guard.** Every family name touches a path or URL only
-  after passing it — rejects empty, `.`, `..`, any `/` or `\`, NUL, absolute paths, and anything whose base
+  after passing it — rejects empty, `.`, `..`, any `/` or `\`, NUL, any unpaired UTF-16 surrogate, absolute paths, and anything whose base
   name differs from itself. `Release.families` (raw upstream stems) stays untyped `String` on purpose:
   display data until it crosses this one boundary.
 - **Every network body is byte-capped**, enforced by the port itself so the test fake exercises the same

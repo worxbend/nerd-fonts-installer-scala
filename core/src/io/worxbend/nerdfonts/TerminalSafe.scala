@@ -4,10 +4,11 @@ package io.worxbend.nerdfonts
  * Neutralises terminal escape injection in upstream-controlled text — a release tag, a family stem from the
  * GitHub API, a zip entry name — before it reaches a real terminal.
  *
- * `FamilyName.parse` deliberately allows control characters (only `/`, `\`, NUL, `.`/`..` and an absolute path
- * are rejected, so a name can still round-trip through `%q`-style quoting in an error message), and a release
- * asset stem is untrusted GitHub API data. Without this, a spoofed release or a hostile zip entry can carry a
- * raw escape character (title-setting `OSC`, screen-clearing `CSI`, …) straight into a progress line.
+ * `FamilyName.parse` deliberately allows control characters (it refuses only path-shaping input, see
+ * `FamilyName.parse` and SPEC §4, so a name can still round-trip through `%q`-style quoting in an error
+ * message), and a release asset stem is untrusted GitHub API data. Without this, a spoofed release or a
+ * hostile zip entry can carry a raw escape character (title-setting `OSC`, screen-clearing `CSI`, …) straight
+ * into a progress line.
  *
  * Every C0 control character (code points 0–31, most importantly the escape character at 27), `DEL` (127) and
  * the C1 range (128–159, reachable once UTF-8 is decoded to `Char`) is replaced one-for-one with `?`.

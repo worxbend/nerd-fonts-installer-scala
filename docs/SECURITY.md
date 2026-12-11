@@ -39,18 +39,22 @@ of scope.
 `core/src/io/worxbend/nerdfonts/fonts/FamilyName.scala`. A family name is joined onto the destination
 directory (`<root>/<Family>`, `<root>/.<Family>-<random>`, `<root>/<Family>.old`) and onto the download URL,
 so every name passes `FamilyName.parse` first. It rejects the empty string, `.`, `..`, any `/` or `\`, NUL,
-a leading `/`, and anything whose base name differs from itself. The two places a raw string becomes a
+any unpaired UTF-16 surrogate, a leading `/`, and anything whose base name differs from itself. The two places a raw string becomes a
 `FamilyName` are the config loader (`InstallConfig.validated`) and the checksum-manifest parser (an unparseable
 stem is skipped, never used). `Release.families` stays `Vector[String]` on purpose: upstream asset stems are
 printed by `--font-names` but never touch a path or URL. URL segments are additionally percent-escaped
-(`ReleaseUrls`).
+(`ReleaseUrls`). A release tag is only trimmed, so a tag of exactly `.` or `..` (for example from an untrusted
+discovered config) is emitted as a URL dot-segment and resolves outside the `download/<tag>/` slot. The URL
+stays on the same repository host, so the effect is a 404 or `ChecksumManifestUnavailable`, never a
+cross-origin fetch.
 
 ### Every network body is byte-capped
 
 `core/src/io/worxbend/nerdfonts/install/SizeLimits.scala` holds the caps. `ResponseDelivery`
 (`core/src/io/worxbend/nerdfonts/http/`) enforces them for every `HttpClient` implementation, including the
 test fake, so the production cap logic is what the tests exercise; `ArchiveExtractor` enforces the per-entry
-and total extraction caps (through `BoundedInputStream`).
+cap (through `BoundedInputStream`, at `fontFile + 1`) and the whole-archive cap (a running total of bytes
+inflated).
 
 | Cap | Value | Applies to |
 | --- | --- | --- |
