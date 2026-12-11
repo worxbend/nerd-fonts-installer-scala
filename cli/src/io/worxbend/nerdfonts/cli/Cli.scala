@@ -94,7 +94,9 @@ object Cli:
   // last resort for a JVM that somehow has neither. Both are read through the `Environment` port (invariant
   // 7): nothing below the composition root reads `sys.env`/`sys.props`, and this is the composition root
   // itself. A relative value is resolved against the port's working directory, falling back to the JVM's own
-  // resolution if that cannot be read, so the lookup has no failure mode of its own.
+  // resolution if that cannot be read. The path is normalised before `os.Path` sees it: os-lib counts `..`
+  // segments before normalising and throws on one that climbs past the root (`TMPDIR=/tmp/../..`), whereas
+  // lexical normalisation clamps it to `/` -- so the lookup has no failure mode of its own.
   private[cli] def tempDir(env: Environment): UIO[os.Path] =
     for
       variable <- env.variable(tempDirVariable)
@@ -102,7 +104,7 @@ object Cli:
       // SPEC §6.3 says non-empty, not non-blank: unlike `EnvironmentValues.nonBlankVariable`, no trim here.
       raw       = variable.filter(_.nonEmpty).orElse(property).getOrElse("/tmp")
       absolute <- absolutise(Path.of(raw), env)
-    yield os.Path(absolute)
+    yield os.Path(absolute.normalize())
 
   private def absolutise(path: Path, env: Environment): UIO[Path] =
     if path.isAbsolute then ZIO.succeed(path)

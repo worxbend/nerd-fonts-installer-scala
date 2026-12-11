@@ -460,6 +460,12 @@ object CliSuite extends ZIOSpecDefault:
           .map(dir => assertTrue(dir == os.Path("/workspace") / "  "))
       ,
       test("the download temp directory falls back to /tmp when neither is set"):
-        Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp"))),
+        Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp")))
+      ,
+      test("a $TMPDIR climbing past the root is normalised to the root rather than dying"):
+        Cli.tempDir(environment(Map("TMPDIR" -> "/tmp/../.."))).map(dir => assertTrue(dir == os.root))
+      ,
+      test("a relative $TMPDIR climbing past the root from the working directory is normalised to the root"):
+        Cli.tempDir(environment(Map("TMPDIR" -> "../.."))).map(dir => assertTrue(dir == os.root)),
     ),
   ) @@ TestAspect.timeout(60.seconds)
