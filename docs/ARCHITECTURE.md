@@ -318,7 +318,9 @@ one concern per function; scaladoc on public types explains why, not what.
 - **Control characters and backslashes in a family name are quoted (`Quoting`)** so a name containing NUL or a
   backslash renders escaped and never reaches the terminal raw.
 - **JSON decoding is strict.** A `tag_name` that is not a string, or `assets` that is not an array, is a
-  `ReleaseError.Decode` rather than silently coercing.
+  `ReleaseError.Decode` rather than silently coercing. A page nested too deeply for the recursive zio-json
+  AST decoder is also a `ReleaseError.Decode` (exit 1), never a fatal `StackOverflowError`: zio-json 1.1.0
+  catches the overflow itself and reports `Unexpected structure`, which `GitHubReleaseCatalogueSuite` pins.
 - **Config decoding is delegated to zio-config 4.1.0.** The hand-rolled `ConfigNode`/`ConfigFieldDecoder` tree
   and its per-format adapters are gone. YAML is read by `zio-config-yaml`, JSON and HOCON by `zio-config-typesafe`
   (Typesafe Config, HOCON being a superset of JSON). zio-config does not read `ConfigDocument` directly: a

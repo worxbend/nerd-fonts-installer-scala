@@ -42,6 +42,10 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
 
   private val emptyPage = json()
 
+  // Well under the 8 MiB page cap, yet deep enough to overflow a recursive JSON decoder; zio-json
+  // catches that overflow itself and reports "Unexpected structure", which these tests pin.
+  private val tooDeep = "[" * 200000
+
   private def catalogue(http: InMemoryHttpClient, maxPages: Int): GitHubReleaseCatalogue =
     GitHubReleaseCatalogue(http, baseUrl = base, maxPages = maxPages)
 
@@ -122,6 +126,12 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val http = InMemoryHttpClient(Map(page(1) -> Response.ok("""{"message":"unexpected"}""")))
       catalogue(http, maxPages = 1).releases().either.map { result =>
         assertTrue(result == Left(ReleaseError.Decode("expected a JSON array of releases")))
+      }
+    ,
+    test("a page nested too deeply is a Decode error, not a fatal stack overflow"):
+      val http = InMemoryHttpClient(Map(page(1) -> Response.ok(tooDeep)))
+      catalogue(http, maxPages = 1).releases().either.map { result =>
+        assertTrue(result == Left(ReleaseError.Decode("Unexpected structure")))
       }
     ,
     test("a field of the wrong type is a Decode error under strict decoding"):
@@ -240,6 +250,9 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val decoded    = rows.map((label, body, _) => label -> ReleasePageDecoder.decode(body))
       val expected   = rows.map((label, _, outcome) => label -> outcome)
       assertTrue(decoded == expected)
+    ,
+    test("the decoder turns a body nested too deeply into a Decode error, not a fatal stack overflow"):
+      assertTrue(ReleasePageDecoder.decode(tooDeep) == Left(ReleaseError.Decode("Unexpected structure")))
     ,
     test("families are the sorted unique zip stems, case-insensitively on the extension"):
       val assets = Vector(

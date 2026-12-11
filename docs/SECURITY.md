@@ -22,7 +22,7 @@ optionally runs `fc-cache`.
 | Input | Trust | Why |
 | --- | --- | --- |
 | Command line, environment variables, config file | Trusted | They belong to the invoking user. A config can point `destination` anywhere the user can write; that is the feature, not a flaw. A discovered config may come from the working directory, which can be untrusted, so its loading is hardened: no includes, no environment substitution, bounded nesting and expansion. |
-| GitHub releases API response | Untrusted | Parsed strictly; asset stems are display data until validated. |
+| GitHub releases API response | Untrusted | Parsed strictly; asset stems are display data until validated. A page nested too deeply is a `ReleaseError.Decode` (exit 1), not a crash. |
 | `SHA-256.txt` manifest | Untrusted | Parsed leniently, used only to verify archives. |
 | Font zip archives | Untrusted | Every entry name and size is treated as hostile. |
 | `$TMPDIR`, `$PATH` | Trusted | They decide where downloads are staged and which `fc-cache` runs, as they do for any command-line tool. |
