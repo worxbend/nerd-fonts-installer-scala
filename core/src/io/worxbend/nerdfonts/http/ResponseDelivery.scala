@@ -9,7 +9,7 @@ import zio.stream.ZStream
 /**
  * The response discipline every `HttpClient` shares, kept in one place so the production adapter and the
  * test fake cannot disagree about it: a non-2xx status and a too-large `Content-Length` are refused before
- * a caller ever sees a body, and the body itself is capped by [[cappedBody]].
+ * a caller ever sees a body, and the body itself is capped by `cappedBody`.
  */
 object ResponseDelivery:
   /**

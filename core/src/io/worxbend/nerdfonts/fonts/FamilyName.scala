@@ -42,6 +42,7 @@ enum FamilyNameError:
   case Empty
   case Unsafe(name: String)
 
+  /** The message alone, with no prefix; not `TerminalSafe`-sanitised, but the name is `Quoting`-escaped. */
   def render: String = this match
     case Empty        => "font family names cannot be empty"
     case Unsafe(name) => s"unsafe font family name ${Quoting.quote(name)}"

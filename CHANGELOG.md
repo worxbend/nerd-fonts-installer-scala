@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Source-incompatible for library callers:** `Environment.homeDirectory` is now
+  `IO[PathError, Option[os.Path]]` (it was `UIO[Option[os.Path]]` in 1.0.1). The change is binary-compatible.
+  A non-empty `$HOME` that is not a valid absolute path, such as a whitespace-only one, now fails with
+  `PathError.Invalid` instead of reading as no home directory. A caller that wants the old type and
+  behaviour can use `env.homeDirectory.orElseSucceed(None)`.
+
 ## [1.0.1] - 2026-10-13
 
 ### Changed

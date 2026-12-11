@@ -31,7 +31,7 @@ import zio.http.netty.client.NettyClientDriver
  *   - Redirects that never leak credentials cross-host, and never silently downgrade the transport. zio-http
  *     has redirects off by default (every GitHub release download redirects at least once), and its built-in
  *     `ZClientAspect.followRedirects` forwards every request header, `Authorization` included, to whatever
- *     host the redirect points at. [[followRedirects]] is a small hand-rolled loop instead, so the credential
+ *     host the redirect points at. `followRedirects` is a small hand-rolled loop instead, so the credential
  *     headers `Authorization`, `Proxy-Authorization` and `Cookie` — none is sent today, but this is the
  *     invariant that must hold if one ever is — are dropped, whatever their case, the moment the redirect
  *     target's scheme, host or port differs from the original request's, and an `https` response may never

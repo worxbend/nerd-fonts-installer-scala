@@ -6,9 +6,9 @@ import io.worxbend.nerdfonts.fonts.FamilyName
  * Parses the `SHA-256.txt` a release publishes: one `<hex>  <file>` line per asset.
  *
  * Only `.zip` entries matter, and only those whose stem is a valid `FamilyName`: a stem that fails to parse
- * could never match a validated family, so skipping it loses nothing. Malformed lines, including a last
- * line cut by the 1 MiB read limit, are skipped the same way. A later line for the same family wins, the
- * last assignment into the map taking precedence.
+ * could never match a validated family, so skipping it loses nothing. Malformed lines, including a last line
+ * cut by the caller's read limit (`SizeLimits.manifest`, 1 MiB by default), are skipped the same way. A later
+ * line for the same family wins, the last assignment into the map taking precedence.
  */
 object ChecksumManifest:
   def parse(text: String): Map[FamilyName, Sha256Digest] = text.linesIterator.flatMap(entry).toMap

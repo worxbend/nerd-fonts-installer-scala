@@ -93,6 +93,7 @@ object Environment:
 enum EnvironmentError:
   case NoWorkingDirectory(cause: String)
 
+  /** The platform's message alone, with no prefix and not `TerminalSafe`-sanitised. */
   def render: String = this match
     case NoWorkingDirectory(cause) => cause
 

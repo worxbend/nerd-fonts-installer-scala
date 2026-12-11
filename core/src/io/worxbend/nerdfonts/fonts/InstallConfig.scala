@@ -61,6 +61,7 @@ enum ConfigValidationError:
   case InvalidFamily(cause: FamilyNameError)
   case DuplicateFamily(name: FamilyName)
 
+  /** The message alone, with no prefix; not `TerminalSafe`-sanitised, but a family is `Quoting`-escaped. */
   def render: String = this match
     case ReleaseRequired       => "release is required"
     case DestinationRequired   => "destination is required"

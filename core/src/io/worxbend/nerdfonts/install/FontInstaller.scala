@@ -95,8 +95,9 @@ final class FontInstaller(
     .mapError(error => InstallError.Destination(root, Diagnostics.describe(error)))
 
   // Verification is best-effort: an unavailable manifest is a warning and every family installs unverified;
-  // only a digest that is present and differs is fatal. `Truncate` keeps only the first MiB of a body without a
-  // declared size; a declared `Content-Length` above the cap is still refused, and so becomes the warning.
+  // only a digest that is present and differs is fatal. `Truncate` keeps only the first `limits.manifest`
+  // bytes (1 MiB by default) of a body without a declared size; a declared `Content-Length` above the cap is
+  // still refused, and so becomes the warning.
   // The response `Scope` opens outside `timeoutFail`, so the connection never closes on the raced child fiber.
   private def fetchDigests(
       selector: ReleaseSelector,

@@ -38,9 +38,10 @@ enum ConfigError:
     case Invalid(path, _)           => Some(path)
     case NoWorkingDirectory(_)      => None
 
-  // `ConfigError` is public and a library caller may print `render` directly; a path, an I/O cause or a
-  // `Parse` provider message can carry config-file bytes, so the whole line is sanitised here as well as on
-  // `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  /**
+   * The failure, without a prefix: the CLI adds `load discovered config <path>: ` for a discovered file. The
+   * whole line is `TerminalSafe`-sanitised: a path, an I/O cause or a `Parse` message can carry file bytes.
+   */
   def render: String = TerminalSafe.sanitize(message)
 
   /**

@@ -24,7 +24,7 @@ object DownloadUrl:
 
 /**
  * Builds the release asset URLs below one `releases` base. Both segments are percent-escaped with
- * path-segment semantics (see [[PathEscape]]) so tags and families containing spaces produce valid,
+ * path-segment semantics (see `PathEscape`) so tags and families containing spaces produce valid,
  * correctly encoded URLs.
  *
  * The base is a value rather than a constant so the composition root can point a whole run at a local stub
@@ -33,7 +33,7 @@ object DownloadUrl:
 final class ReleaseUrls private (base: Url):
   /**
    * `<base>/latest/download/<file>` (Latest) or `<base>/download/<escaped tag>/<file>` (Tagged); the family and
-   * tag segments are percent-escaped through [[PathEscape]].
+   * tag segments are percent-escaped through `PathEscape`.
    */
   def download(selector: ReleaseSelector, family: FamilyName): DownloadUrl =
     DownloadUrl(asset(selector, FamilyAsset.fileName(PathEscape.escape(family.value))))

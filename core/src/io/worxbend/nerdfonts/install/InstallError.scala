@@ -45,8 +45,10 @@ enum FamilyInstallError:
   case Swap(cause: SwapError)
   case TimedOut(limit: FiniteDuration)
 
-  // The family name, and the staging, swap and zip paths derived from it, may carry control characters;
-  // public, so sanitised here as well as on `Cli`'s final line (ARCHITECTURE invariant 18, defence in depth).
+  /**
+   * The step that failed, without a prefix: `InstallError.Family` adds `install Nerd Font family <name>: `.
+   * The whole message is `TerminalSafe`-sanitised: the family and its paths may carry control characters.
+   */
   def render(family: FamilyName): String = TerminalSafe.sanitize(message(family))
 
   private def message(family: FamilyName): String = this match

@@ -45,8 +45,9 @@ object PathExpander:
 
   private def home(env: Environment): IO[PathError, os.Path] = env.homeDirectory.someOrFail(PathError.NoHome)
 
-  // `Path.of(home, rest)` joins and normalises, collapsing `..` segments and doubled separators, so `~//x`
-  // and `~/a/../b` resolve to the same places as their already-normalised spellings.
+  // `Path.of(home, rest)` joins and collapses doubled separators; `os.Path` then normalises `..` segments,
+  // so `~//x` and `~/a/../b` resolve to the same places as their normalised spellings. A rest whose `..`
+  // segments would climb above the root is rejected by os-lib's outside-root check, as `PathError.Invalid`.
   private def joined(home: os.Path, rest: String, raw: String): Either[PathError, os.Path] =
     PathError.building(raw)(os.Path(Path.of(home.toString, rest)))
 
@@ -57,9 +58,10 @@ enum PathError:
   case NoWorkingDirectory(cause: EnvironmentError)
   case Invalid(path: String, cause: String)
 
-  // `Invalid` echoes the raw destination text, which may carry control characters. `PathError` is public and
-  // a library caller may print `render` directly, so it is sanitised here as well as on `Cli`'s final line
-  // (ARCHITECTURE invariant 18, defence in depth).
+  /**
+   * The failure, without a prefix: the CLI adds `install fonts: `. Only `Invalid`, which echoes the raw
+   * destination, is `TerminalSafe`-sanitised; the other cases carry no user input.
+   */
   def render: String = this match
     case NoHome                    => "$HOME is not defined"
     case NoWorkingDirectory(cause) => cause.renderAsStep
