@@ -13,6 +13,7 @@ import io.worxbend.nerdfonts.releases.ReleaseSelection
 
 import java.io.PrintWriter
 
+import zio.Cause
 import zio.IO
 import zio.Ref
 import zio.UIO
@@ -34,7 +35,7 @@ import zio.ZIO
  * interruptible step would re-interrupt and swallow both the typed failure and its stderr line. `run` therefore
  * absorbs the interrupt into a plain value while still uninterruptible (via a caller-supplied `restore`) and
  * hands that value back so the boundary can report it in the same uninterruptible region. A self-`ZIO.interrupt`
- * (the test fakes) never sets that sticky flag, so the simpler [[run]] overload that opens its own mask is
+ * (the test fakes) never sets that sticky flag, so the four-argument `run`, which opens its own mask, is
  * enough for the unit tests.
  */
 object Application:
@@ -61,25 +62,30 @@ object Application:
   ): UIO[Either[AppFailure, AppOutcome]] = Ref
     .make(InterruptPhase.BeforeInstall)
     .flatMap: phase =>
-      restore(program(options, RunContext(deps, out, err, phase))).foldCauseZIO(
-        cause =>
-          // A typed failure is preferred over the interrupt, and the order matters. `Cause#isInterrupted`
-          // is true if *any* node in the tree is an interrupt, and `ZIO.foreachPar` interrupts the
-          // surviving siblings as soon as one family fails, producing `Both(Fail(real), Interrupt(...))`.
-          // Checking the interrupt first therefore replaced the real diagnostic with "interrupted" for
-          // every multi-family install -- while a single-family install, which `foreachPar` runs inline
-          // without forking, reported correctly. `failureOrCause` reads the typed failure if there is one
-          // and only yields the raw cause when there is not, so a genuine interrupt still lands below.
-          // For the same reason a defect beside a sibling interrupt, `Both(Die(defect), Interrupt(...))`, must
-          // propagate as the defect: only a cause made of interrupts alone is reported as "interrupted".
-          cause.failureOrCause match
-            case Left(failure) => ZIO.succeed(Left(failure))
-            case Right(rest)   =>
-              if rest.isInterruptedOnly then phase.get.map(p => Left(AppFailure.Interrupted(p)))
-              else ZIO.failCause(rest)
-        ,
-        outcome => ZIO.succeed(Right(outcome)),
-      )
+      restore(program(options, RunContext(deps, out, err, phase)))
+        .foldCauseZIO(recover(_, phase.get), outcome => ZIO.succeed(Right(outcome)))
+
+  /**
+   * Turns a failed run's cause into its reported value: the typed failure if there is one, else
+   * `Interrupted(phase)` when the rest is made of interrupts alone, else the cause is rethrown unchanged.
+   *
+   * A typed failure is preferred over the interrupt, and the order matters. `Cause#isInterrupted` is true if
+   * *any* node in the tree is an interrupt, and `ZIO.foreachPar` interrupts the surviving siblings as soon as one
+   * family fails, producing `Both(Fail(real), Interrupt(...))`. Checking the interrupt first therefore replaced
+   * the real diagnostic with "interrupted" for every multi-family install -- while a single-family install,
+   * which `foreachPar` runs inline without forking, reported correctly. `failureOrCause` reads the typed failure
+   * if there is one and only yields the raw cause when there is not, so a genuine interrupt still lands below.
+   * For the same reason a defect beside a sibling interrupt, `Both(Die(defect), Interrupt(...))`, must propagate
+   * as the defect: only a cause made of interrupts alone is reported as "interrupted".
+   */
+  private[cli] def recover[E <: AppFailure](
+      cause: Cause[E],
+      phase: UIO[InterruptPhase],
+  ): UIO[Left[AppFailure, Nothing]] = cause.failureOrCause match
+    case Left(failure) => ZIO.succeed(Left(failure))
+    case Right(rest)   =>
+      if rest.isInterruptedOnly then phase.map(p => Left(AppFailure.Interrupted(p)))
+      else ZIO.failCause(rest)
 
   private def program(options: CliOptions, ctx: RunContext): IO[AppFailure, AppOutcome] = options.mode match
     case CliMode.FontNames => printFontNames(options, ctx.deps, ctx.out)

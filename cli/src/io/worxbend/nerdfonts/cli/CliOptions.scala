@@ -19,3 +19,6 @@ final case class CliOptions(
 /** Which of the tool's two jobs was requested; `--font-names` never needs a full config or a destination. */
 enum CliMode:
   case FontNames, Install
+
+object CliMode:
+  private[cli] def fromBoolean(fontNames: Boolean): CliMode = if fontNames then FontNames else Install

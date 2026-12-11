@@ -52,9 +52,7 @@ object Cli:
     restore(tempDir(Environment.System).flatMap(AppDependencies.production(Environment.System, _).orDie))
       .foldCauseZIO(
         cause =>
-          if cause.isInterruptedOnly then
-            ZIO.succeed(reportResult(Left(AppFailure.Interrupted(InterruptPhase.BeforeInstall)), err))
-          else ZIO.failCause(cause),
+          Application.recover(cause, ZIO.succeed(InterruptPhase.BeforeInstall)).map(reportResult(_, err)),
         deps => runApplication(options, deps, out, err, restore),
       )
 
@@ -95,14 +93,20 @@ object Cli:
   // is the same `/tmp` on Linux, so it is consulted next and the hard-coded `/tmp` is only a
   // last resort for a JVM that somehow has neither. Both are read through the `Environment` port (invariant
   // 7): nothing below the composition root reads `sys.env`/`sys.props`, and this is the composition root
-  // itself. The path is made absolute in case any of the three is relative.
+  // itself. A relative value is resolved against the port's working directory, falling back to the JVM's own
+  // resolution if that cannot be read, so the lookup has no failure mode of its own.
   private[cli] def tempDir(env: Environment): UIO[os.Path] =
     for
       variable <- env.variable(tempDirVariable)
       property <- env.property(tempDirProperty)
-    yield
-      val raw = variable.filter(_.nonEmpty).orElse(property).getOrElse("/tmp")
-      os.Path(Path.of(raw).toAbsolutePath)
+      // SPEC §6.3 says non-empty, not non-blank: unlike `EnvironmentValues.nonBlankVariable`, no trim here.
+      raw       = variable.filter(_.nonEmpty).orElse(property).getOrElse("/tmp")
+      absolute <- absolutise(Path.of(raw), env)
+    yield os.Path(absolute)
+
+  private def absolutise(path: Path, env: Environment): UIO[Path] =
+    if path.isAbsolute then ZIO.succeed(path)
+    else env.workingDirectory.fold(_ => path.toAbsolutePath, _.toNIO.resolve(path))
 
   private val tempDirVariable = "TMPDIR"
   private val tempDirProperty = "java.io.tmpdir"

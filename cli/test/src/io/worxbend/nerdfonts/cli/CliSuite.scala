@@ -527,14 +527,20 @@ object CliSuite extends ZIOSpecDefault:
         .tempDir(environment(Map("TMPDIR" -> "/scratch/downloads")))
         .map(dir => assertTrue(dir == os.Path("/scratch/downloads")))
     ,
-    test("the download temp directory falls back to the java.io.tmpdir property when $TMPDIR is blank"):
+    test("the download temp directory falls back to the java.io.tmpdir property when $TMPDIR is empty"):
       val env = environment(Map("TMPDIR" -> ""), properties = Map("java.io.tmpdir" -> "/var/tmp"))
       Cli.tempDir(env).map(dir => assertTrue(dir == os.Path("/var/tmp")))
     ,
-    test("a relative $TMPDIR is resolved to an absolute directory"):
+    test("a relative $TMPDIR is resolved against the working directory"):
       Cli
         .tempDir(environment(Map("TMPDIR" -> "rel/tmp")))
-        .map(dir => assertTrue(dir.toNIO.isAbsolute, dir.toNIO.endsWith(java.nio.file.Path.of("rel", "tmp"))))
+        .map(dir => assertTrue(dir == os.Path("/workspace/rel/tmp")))
+    ,
+    test("a whitespace-only $TMPDIR is not a fallback: it is non-empty, so it is used (SPEC §6.3)"):
+      val env = environment(Map("TMPDIR" -> "  "), properties = Map("java.io.tmpdir" -> "/var/tmp"))
+      Cli
+        .tempDir(env)
+        .map(dir => assertTrue(dir != os.Path("/var/tmp"), dir.startsWith(os.Path("/workspace"))))
     ,
     test("the download temp directory falls back to /tmp when neither is set"):
       Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp"))),

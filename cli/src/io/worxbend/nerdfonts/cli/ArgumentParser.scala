@@ -5,6 +5,17 @@ import io.worxbend.nerdfonts.fonts.DryRun
 
 import scala.annotation.tailrec
 
+/** The outcome of one parse: options for the application, or a terminal outcome that ends the run. */
+private[cli] enum ParseResult:
+  case Options(options: CliOptions)
+  case Terminal(outcome: TerminalOutcome)
+
+/** A parse that ends the run without the application: help, version, or a usage error. */
+private[cli] enum TerminalOutcome:
+  case ShowHelp
+  case ShowVersion
+  case Usage(message: String)
+
 /**
  * The hand-rolled command-line parser (SPEC §7), deliberately not a framework: no reflection (so native-image
  * needs no configuration) and no silent tolerance of a mistyped flag.
@@ -19,16 +30,6 @@ import scala.annotation.tailrec
  * last-wins, and the first positional argument stops option parsing and is ignored (the remaining arguments
  * are discarded).
  */
-private[cli] enum ParseResult:
-  case Options(options: CliOptions)
-  case Terminal(outcome: TerminalOutcome)
-
-/** A parse that ends the run without the application: help, version, or a usage error. */
-private[cli] enum TerminalOutcome:
-  case ShowHelp
-  case ShowVersion
-  case Usage(message: String)
-
 private[cli] object ArgumentParser:
   def parse(args: List[String]): ParseResult = fold(args, CliOptions(None, CliMode.Install, DryRun.Disabled))
 
@@ -53,12 +54,8 @@ private[cli] object ArgumentParser:
       case "--config"     => valued(name, inline, rest, value => options.copy(explicitConfig = Some(value)))
       case "--dry-run"    =>
         boolean(name, inline, rest, enabled => options.copy(dryRun = DryRun.fromBoolean(enabled)))
-      case "--font-names" => boolean(
-          name,
-          inline,
-          rest,
-          enabled => options.copy(mode = if enabled then CliMode.FontNames else CliMode.Install),
-        )
+      case "--font-names" =>
+        boolean(name, inline, rest, enabled => options.copy(mode = CliMode.fromBoolean(enabled)))
       case _              => stop(TerminalOutcome.Usage(notDefined(name)))
 
   // A valued flag takes `--flag=value` or `--flag value`. The value is taken verbatim, even one that looks like
