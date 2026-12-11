@@ -46,6 +46,13 @@ object PathExpanderSuite extends ZIOSpecDefault:
     test("a tilde-slash path is normalised: repeated slashes and `..` collapse"):
       expand("~//a/../b").either.map(result => assertTrue(result == Right(home / "b")))
     ,
+    test("a tilde-slash path whose `..` segments climb above the root is Invalid"):
+      val shallowHome =
+        Environment.fixed(homeDirectory = Some(os.Path("/home/u")), workingDirectory = Right(cwd))
+      expand("~/../../..", shallowHome).either.map(result =>
+        assertTrue(result.is(_.left.subtype[PathError.Invalid]).path == "~/../../.."),
+      )
+    ,
     test("a tilde followed by a user name is not expanded"):
       expand("~alice/fonts").either.map(result => assertTrue(result == Right(cwd / "~alice" / "fonts")))
     ,

@@ -28,9 +28,12 @@ import zio.http.URL
 import zio.http.ZClient
 import zio.http.netty.NettyConfig
 import zio.http.netty.client.NettyClientDriver
+import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
 import zio.test.TestEnvironment
+import zio.test.TestLensAnyOps
+import zio.test.TestLensEitherOps
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
@@ -152,10 +155,6 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       result <- client.getString(HttpRequest(Url(s"$origin/")), limit).either
     yield result
 
-  private def isTransport(result: Either[HttpError, String]): Boolean = result match
-    case Left(HttpError.Transport(_)) => true
-    case _                            => false
-
   private def url(raw: String): URL = URL.decode(raw).getOrElse(throw IllegalArgumentException(raw))
 
   override def spec: Spec[TestEnvironment, Any] = suite("ZioHttpClient")(
@@ -245,7 +244,7 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         client <- ZIO.service[HttpClient]
         result <- client.getString(HttpRequest(Url(s"http://127.0.0.1:$port/")), limit).either
       // Netty's text names the native transport and errno, so only the case is portable.
-      yield assertTrue(isTransport(result))
+      yield assertTrue(result.is(_.left.subtype[HttpError.Transport].anything))
     ,
     test("a malformed URL is a Transport error rather than an exception"):
       for
@@ -369,7 +368,7 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     // The TLS refusals below surface only zio-http's generic "Channel closed" text, so the case is all a test
     // can pin; the loopback control is what ties the wrong-host refusal to the hostname check.
     test("the hardened client refuses a certificate the JDK trust store does not vouch for"):
-      tlsGet(loopback).map(result => assertTrue(isTransport(result)))
+      tlsGet(loopback).map(result => assertTrue(result.is(_.left.subtype[HttpError.Transport].anything)))
     ,
     test("a trusted certificate naming the host it is reached on is accepted"):
       tlsGet(loopback).provideLayer(clientTrusting(loopback)).map(result => assertTrue(result == Right("")))
@@ -377,7 +376,9 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     // Hostname checking comes from Netty 4.2's default endpoint identification, not from this code or
     // zio-http: trusting the certificate must still not let it vouch for 127.0.0.1.
     test("a trusted certificate for another host is still refused"):
-      tlsGet(wrongHost).provideLayer(clientTrusting(wrongHost)).map(result => assertTrue(isTransport(result)))
+      tlsGet(wrongHost)
+        .provideLayer(clientTrusting(wrongHost))
+        .map(result => assertTrue(result.is(_.left.subtype[HttpError.Transport].anything)))
     ,
     test("the hardened client times only the connect attempt"):
       val config = ZioHttpClient.clientConfig
