@@ -24,6 +24,7 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -123,6 +124,18 @@ object FontInstallerSuite extends ZIOSpecDefault:
             ),
             http.requests == Vector.empty,
             !os.exists(root),
+          )
+        }
+      }
+    ,
+    test("an installed family directory is readable by other users, not owner-only"):
+      Workspace.use("font-installer") { ws =>
+        val root = ws / "fonts"
+        val http = InMemoryHttpClient(routes(noManifest, "Hack"))
+        installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+          assertTrue(
+            result == Right(()),
+            os.perms(root / "Hack").contains(PosixFilePermission.OTHERS_EXECUTE),
           )
         }
       }

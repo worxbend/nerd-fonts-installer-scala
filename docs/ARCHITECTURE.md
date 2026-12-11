@@ -491,6 +491,11 @@ one concern per function; scaladoc on public types explains why, not what.
   check, and `ArchiveExtractor` inflates that channel rather than opening the path again. Replacing the
   name with another regular file between verify and extract therefore cannot change the bytes that are
   installed; `NOFOLLOW_LINKS` on a later path open would not catch that replacement.
+- **The staging directory is created 0755 (before umask), not owner-only.** `DirectorySwap` renames the staging
+  directory to `<root>/<Family>`, so its mode becomes the installed family directory's mode. `createStaging`
+  passes `rwxr-xr-x` to `os.temp.dir` so it is created like an ordinary directory; `createTempDirectory`'s
+  default `rwx------` made a system-wide install unreadable by other users. The fonts are public data, so no
+  invariant weakens.
 - **`JdkProcessRunner.lookPath` never resolves a relative or empty `PATH` entry.** A leading/trailing `:` or a
   `.` on `PATH` would otherwise let a binary in the working directory shadow the real `fc-cache`.
   `builder` passes the resolved absolute path as `command(0)` so `ProcessBuilder`'s own PATH search — which does

@@ -200,9 +200,18 @@ final class FontInstaller(
     ZIO.acquireReleaseWith(createStaging(root, family))(Cleanup.removeTree)(use)
 
   // Staged inside `root` so the final rename is a same-filesystem `rename(2)`; the dot prefix hides it from
-  // font tooling that scans the directory while an install is in flight.
+  // font tooling that scans the directory while an install is in flight. The swap renames this directory to
+  // `<root>/<Family>`, so its mode is the installed mode: an ordinary 0755 (before umask), not the owner-only
+  // mode `createTempDirectory` would pick.
   private def createStaging(root: os.Path, family: FamilyName): IO[FamilyInstallError, os.Path] = ZIO
-    .attemptBlockingIO(os.temp.dir(dir = root, prefix = s".${family.value}-", deleteOnExit = false))
+    .attemptBlockingIO(
+      os.temp.dir(
+        dir = root,
+        prefix = s".${family.value}-",
+        deleteOnExit = false,
+        perms = FontInstaller.familyDirPerms,
+      ),
+    )
     .mapError(error => FamilyInstallError.Staging(root, Diagnostics.describe(error)))
 
   private def refreshCache(request: InstallRequest, emit: FontInstaller.Emit): IO[InstallError, Unit] =
@@ -237,6 +246,9 @@ object FontInstaller:
 
   /** A deliberately strict bound, acceptable because a manifest failure is only a warning. */
   val defaultManifestTimeout: FiniteDuration = 30.seconds
+
+  /** The installed family directory's mode before umask; the fonts in it are public data. */
+  private val familyDirPerms: os.PermSet = os.PermSet.fromString("rwxr-xr-x")
 
   val tempZipPrefix: String = "nerd-font-"
   val tempZipSuffix: String = ".zip"
