@@ -24,6 +24,10 @@ object TerminalSafeSuite extends ZIOSpecDefault:
       val c1 = (128 to 159).map(_.toChar)
       assertTrue(c1.map(c => TerminalSafe.sanitize(s"a${c}b")) == c1.map(_ => "a?b"))
     ,
+    test("the characters just outside each control range survive"):
+      val edges = Seq(32, 126, 160).map(_.toChar)
+      assertTrue(edges.map(c => TerminalSafe.sanitize(s"a${c}b")) == edges.map(c => s"a${c}b"))
+    ,
     test("printable Latin-1 and beyond survives untouched"):
       assertTrue(TerminalSafe.sanitize("Caf\u00e9 N\u00e9rd") == "Caf\u00e9 N\u00e9rd")
     ,

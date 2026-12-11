@@ -17,16 +17,12 @@ package io.worxbend.nerdfonts
  */
 private[nerdfonts] object TerminalSafe:
   private val placeholder = '?'
-  private val c0End       = 31 // NUL .. US, the escape character (27) among them
-  private val delete      = 127
-  private val c1Start     = 128
-  private val c1End       = 159
 
   def sanitize(value: String): String = value.map(safeChar)
 
   private def safeChar(ch: Char): Char = if isControl(ch) then placeholder else ch
 
-  /** True for every C0 control character, `DEL` and the C1 range: the characters [[sanitize]] replaces. */
-  private[nerdfonts] def isControl(ch: Char): Boolean =
-    val code = ch.toInt
-    code <= c0End || code == delete || (code >= c1Start && code <= c1End)
+  /**
+   * True for the JDK's ISO-control set (C0 0–31, `DEL` 127, C1 128–159): the characters [[sanitize]] replaces.
+   */
+  private[nerdfonts] def isControl(ch: Char): Boolean = Character.isISOControl(ch)
