@@ -66,7 +66,7 @@ the only thing that decides which host a run downloads from.
 | Root | `FontInstaller.createRoot` | `os.makeDir.all(root)`; failure is `InstallError.Destination` and nothing else runs |
 | Manifest | `FontInstaller.fetchDigests` | `ZIO.scoped(readString(urls.checksums(selector), limits.manifest, Overflow.Truncate).timeoutFail(30 s))` (the response `Scope` outside the deadline); any failure is the `ChecksumManifestUnavailable` warning and an empty map |
 | Fan-out | `FontInstaller.installAll` | `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`; a run-scoped `Semaphore.make(1)` guards every `sink.emit`. The first family to fail short-circuits `foreachPar`, which interrupts the in-flight fibers |
-| Family | `FontInstaller.installFamily` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip and staging dir are removed via `acquireReleaseWith`; `.timeoutFail(TimedOut)(familyDeadline)` wraps only the download-through-swap step, *inside* the temp zip's `acquireReleaseWith` and inside a `ZIO.scoped` that holds the download's response `Scope` and the temp-zip channel `Scope` (both outside the deadline, like `fetchPage` and `fetchDigests`), not the whole family body — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
+| Family | `FontInstaller.installFamily` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip is removed via `acquireReleaseWith` and the staging dir via a scoped `ZIO.acquireRelease`; `.timeoutFail(TimedOut)(familyDeadline)` (in `withinDeadline`) bounds only the download-through-swap step, *inside* the temp zip's `acquireReleaseWith` and inside a `ZIO.scoped` that holds the download's response `Scope`, the temp-zip channel `Scope` and the staging-dir `Scope` (all outside the deadline, like `fetchPage` and `fetchDigests`), not the whole family body. The work runs on a forked fiber that is interrupted and awaited before that `Scope` closes — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
 | Download | `ArchiveDownload` (`private[install]`) | `open(url, zip)` scopes a `READ`/`WRITE`/`TRUNCATE_EXISTING`/`NOFOLLOW_LINKS` `FileChannel` on the temp zip, held through extraction, as a `TempArchive(path, channel)`; `fetchHashed(http, url, limits.download, archive)` streams the body through `copyHashing` (SHA-256 updated per chunk, `writeFully` until the buffer drains). `HttpError.TooLarge` while draining stays `FamilyInstallError.Download`; any other mid-body failure is `FamilyInstallError.Copy` |
 | Font cache | `FontInstaller.refreshCache` | `refresher.availability` decides between the `FontCacheUnavailable` warning and `RefreshingFontCache` → `refresh(root)` → `FontCacheRefreshed`; `FcCacheRefresher` runs `fc-cache -f <root>` with every stream inherited |
 | Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries; `AppDependencies.production` hands `apiPage` to `GitHubReleaseCatalogue` as its `pageLimit` |
@@ -239,8 +239,8 @@ developer's own config and installs from it.
     their scratch files. Fiber interruption is never swallowed, so SIGINT unwinds every finalizer and exits
     through the CLI.
 16. **Deadlines are values.** Each family's download-through-swap step (SPEC §6.3 steps 2-5) runs under
-    `.timeoutFail(TimedOut)(familyDeadline)`, nested inside the temp zip's `acquireReleaseWith` and the
-    response/channel `ZIO.scoped` (see the install-engine table and the decision-log entry on `timeoutFail`);
+    `.timeoutFail(TimedOut)(familyDeadline)` (`withinDeadline`), nested inside the temp zip's `acquireReleaseWith`
+    and the response/channel/staging `ZIO.scoped` (see the install-engine table and the decision-log entry on `timeoutFail`);
     the manifest fetch under `.timeoutFail(…)(manifestTimeout)`. There is no throwing timeout, so a deadline can never
     masquerade as a defect.
 17. **Extraction trusts nothing in the archive.** Entries are chosen by extension (`.ttf`/`.otf`/`.ttc`,
@@ -407,15 +407,24 @@ one concern per function; scaladoc on public types explains why, not what.
   `ZIO.acquireRelease`, so its removal joins the `ZIO.scoped` outside `.timeoutFail` instead of running on the
   raced child fiber. `ArchiveExtractor.extract`/`DirectorySwap.replace` use plain `ZIO.attemptBlockingIO` steps,
   never a `ZStream`, so the old placement did not hit the failure mode above; moving it removes the hazard by
-  construction rather than by that argument. The scope closes staging, then the channel, then the response,
-  all before `withTempZip` removes the zip. Lesson for future
+  construction rather than by that argument. The scope closes staging, then the response, then the channel
+  (reverse acquisition), all before `withTempZip` removes the zip.
+  Moving the finalizers outside the race opened a second hazard: on an external interrupt (a failing sibling in
+  `foreachPar`, or SIGINT) the parent only signals the raced child and does not await it, so the outer `Scope`
+  could remove staging or close the channel and response while the child was still in `DirectorySwap.replace`'s
+  masked move-aside-and-commit or in one entry's uninterruptible inflate, write and fsync. `withinDeadline` fixes
+  it: the work runs on a forked fiber that inherits the outer `Scope` (so every finalizer stays registered
+  there), the deadline races only `fiber.join`, and an uninterruptible `onExit(_ => fiber.interrupt)` waits for
+  the work to finish before `ZIO.scoped` closes. Lesson for future
   work in this codebase: never let `.timeoutFail`/`.timeout`/`race*` wrap an effect that both (a) uses zio-streams
   internally and (b) has a resource-cleanup finalizer that must be observed by an external interrupter — put the
-  finalizer outside the race instead. The release-page fetch (`GitHubReleaseCatalogue.fetchPage`) and the
+  finalizer outside the race instead. When finalizers move outside a race, the raced work must also be awaited
+  before they run. The release-page fetch (`GitHubReleaseCatalogue.fetchPage`) and the
   checksum-manifest fetch (`FontInstaller.fetchDigests`) follow the same rule: each opens its response `Scope`
   with `ZIO.scoped` outside `.timeoutFail`, reading through `HttpClient.readString`. So does the family download:
   `installFamily` opens the response `Scope` (`ArchiveDownload.fetchHashed`) and the temp-zip channel `Scope`
-  (`ArchiveDownload.open`) with one `ZIO.scoped` outside `.timeoutFail`, so neither closes on the raced child
+  (`ArchiveDownload.open`), together with the staging-dir `Scope` (`ZIO.acquireRelease` in `fetchAndStage`), with
+  one `ZIO.scoped` outside `.timeoutFail`, so none closes on the raced child
   fiber. The cost is that the drained connection stays checked out through extraction and swap, at most
   `maxConcurrentInstalls` (4) at once.
 - **`ZipInputStream`, as the spec chose, with its two consequences accepted.** A file that is not a zip has no

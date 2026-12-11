@@ -350,7 +350,8 @@ Per family (`installFamily`, returning `IO[FamilyInstallError, Unit]`):
 Each family has a 10-minute deadline: inside `withTempZip`, the download-through-swap work (steps 2–5) runs
 under `.timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(familyDeadline)`. The temp zip's
 `acquireReleaseWith`, and the `ZIO.scoped` holding the download's response, temp-zip channel and staging-dir `Scope`, deliberately
-sit outside the timeout, on the fiber `ZIO.foreachPar` interrupts and awaits, so their cleanup has completed before the failure is observed (see the decision-log entry "`.timeoutFail` must not
+sit outside the timeout, on the fiber `ZIO.foreachPar` interrupts and awaits; the timed work runs on a forked
+fiber that is interrupted and awaited before that `Scope` closes, so their cleanup has completed before the failure is observed (see the decision-log entry "`.timeoutFail` must not
 wrap a resource's own cleanup when a `ZStream` is involved" in [ARCHITECTURE.md](ARCHITECTURE.md#decision-log)).
 The `TimedOut` failure then travels the ordinary path and, through `ZIO.foreachPar`, cancels the in-flight
 siblings.

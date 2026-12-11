@@ -132,12 +132,14 @@ final class FontInstaller(
     math.max(1, math.min(FontInstaller.maxConcurrentInstalls, plan.families.size))
 
   // `withTempZip` (an `acquireReleaseWith`) and the `ZIO.scoped` holding the response, temp-zip channel and
-  // staging-directory `Scope` must stay outside `timeoutFail`. `timeoutFail` races the guarded effect on a
-  // forked child fiber, so an external interrupt from `foreachPar` can return before a finalizer inside the
-  // timeout has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. The
-  // scope runs its finalizers in reverse: staging directory, then channel, then response; all before
-  // `withTempZip` removes the zip and before `Installed` is emitted. Trade-off: the drained connection stays
-  // checked out through extraction and swap, at most `maxConcurrentInstalls` at once.
+  // staging-directory `Scope` must stay outside the deadline race. A race runs the guarded effect on a forked
+  // child fiber, so an external interrupt from `foreachPar` can return before a finalizer inside the timeout
+  // has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. `withinDeadline`
+  // awaits the work fiber before any of those finalizers runs. The scope then runs them in reverse acquisition
+  // order: staging directory, then response (registered in this `Scope` by `http.get`, after
+  // `ArchiveDownload.open`), then channel; all before `withTempZip` removes the zip and before `Installed` is
+  // emitted. Trade-off: the drained connection stays checked out through extraction and swap, at most
+  // `maxConcurrentInstalls` at once.
   private def installFamily(
       job: FontInstaller.FamilyJob,
       emit: FontInstaller.Emit,
@@ -145,14 +147,27 @@ final class FontInstaller(
     val planned = job.planned
     for
       _ <- emit(InstallEvent.Started(planned.name, planned.url))
-      _ <- withTempZip(zip =>
-             ZIO.scoped(
-               fetchAndStage(job, zip)
-                 .timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(Duration.fromScala(familyDeadline)),
-             ),
-           )
+      _ <- withTempZip(zip => ZIO.scoped(withinDeadline(fetchAndStage(job, zip))))
       _ <- emit(InstallEvent.Installed(planned.name, planned.targetDir))
     yield ()
+
+  // Runs `work` on a fiber that inherits the caller's `Scope`, so its finalizers stay registered there, and
+  // bounds it by `familyDeadline`. Interrupting a parent only signals its children without awaiting them, so a
+  // bare `timeoutFail` would let the caller's `Scope` remove staging or close the channel while the work is
+  // still inside a masked swap or entry write. The fork and the `onExit` are registered under one mask, so no
+  // interrupt lands between them; `onExit` then runs uninterruptibly and `fiber.interrupt` waits for the work
+  // to finish, so the `Scope` closes only after it.
+  private def withinDeadline(
+      work: ZIO[Scope, FamilyInstallError, Unit],
+  ): ZIO[Scope, FamilyInstallError, Unit] = ZIO.uninterruptibleMask(restore =>
+    restore(work).fork.flatMap(fiber =>
+      restore(
+        fiber.join.timeoutFail(FamilyInstallError.TimedOut(familyDeadline))(
+          Duration.fromScala(familyDeadline),
+        ),
+      ).onExit(_ => fiber.interrupt),
+    ),
+  )
 
   private def fetchAndStage(
       job: FontInstaller.FamilyJob,

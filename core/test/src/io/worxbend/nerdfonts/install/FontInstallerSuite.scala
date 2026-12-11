@@ -26,12 +26,14 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.attribute.PosixFilePermission
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
+import scala.jdk.CollectionConverters.IterableHasAsScala
 
 import zio.Chunk
 import zio.Duration
@@ -390,6 +392,42 @@ object FontInstallerSuite extends ZIOSpecDefault:
             assertTrue(
               outcome == Some(Left(download404(inter))),
               closed.get(),
+            )
+          }
+      }
+    ,
+    test("an interrupted family's response scope closes only after its uninterruptible step has finished"):
+      inWorkspace { (ws, root) =>
+        val inter       = family("Inter")
+        val hackBlocked = CountDownLatch(1)
+        val stamps      = ConcurrentLinkedQueue[String]()
+        val canned      =
+          InMemoryHttpClient(routes(noManifest, "Hack") + (downloadUrl("Inter") -> Response.status(404)))
+        // Hack's body ends in a masked step that outlives the sibling failure; the response finalizer must not
+        // run until that step is done, or the outer scope would race in-flight work.
+        val blockedStep = (ZIO.succeed(hackBlocked.countDown()) *> ZIO.sleep(Duration.fromMillis(200)) *>
+          ZIO.succeed(stamps.add("blocked-step-done"))).uninterruptible
+        val tracking    = TappedHttpClient(canned): (request, answer) =>
+          if request.url == downloadUrl("Hack") then
+            ZIO.addFinalizer(ZIO.succeed(stamps.add("response-finalizer"))) *>
+              answer.map(response =>
+                response.copy(body =
+                  response.body ++ ZStream
+                    .fromZIO(blockedStep.as(Chunk.empty[Byte]))
+                    .flatMap(ZStream.fromChunk),
+                ),
+              )
+          else answer
+        val http        = GatedHttpClient(tracking, Map(downloadUrl("Inter") -> hackBlocked))
+        installer(ws, http)
+          .install(request(root, Vector(hack, inter)), RecordingSink())
+          .either
+          .map { result =>
+            assertTrue(
+              result == Left(download404(inter)),
+              stamps.asScala.toList == List("blocked-step-done", "response-finalizer"),
+              tempZips(ws).isEmpty,
+              stagingDirs(root).isEmpty,
             )
           }
       }
