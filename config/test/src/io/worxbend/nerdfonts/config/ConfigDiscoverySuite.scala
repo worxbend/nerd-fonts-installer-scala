@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.config
 
+import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.environment.Environment as Env
 import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
@@ -30,7 +31,7 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
 
   override def spec: Spec[TestEnvironment, Any] = suite("ConfigDiscovery")(
     test("loads the first candidate that exists and skips the ones that do not"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         for
           _     <- write(dir, "nerd-fonts-installer.yml", "families: [Hack]\n")
           _     <- write(dir, "nerd-fonts-installer.json", """{"families": ["JetBrainsMono"]}""")
@@ -42,13 +43,13 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
       }
     ,
     test("returns None when no candidate exists"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         discover(cwdOnly(dir)).either
           .map(result => assertTrue(result == Right(None)))
       }
     ,
     test("falls through to the config home when the working directory has nothing"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         val cwd  = dir / "cwd"
         val home = dir / "home"
         for
@@ -59,7 +60,7 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
       }
     ,
     test("a candidate under a regular file in place of its directory counts as not existing"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         val cwd  = dir / "cwd"
         val home = dir / "home"
         for
@@ -70,7 +71,7 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
       }
     ,
     test("an existing candidate that fails validation is fatal rather than skipped"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         for
           _      <- write(dir, "nerd-fonts-installer.yaml", "families: []\n")
           _      <- write(dir, "nerd-fonts-installer.yml", "families: [Hack]\n")
@@ -84,7 +85,7 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
       }
     ,
     test("an existing candidate that fails to parse is fatal"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         for
           _      <- write(dir, "nerd-fonts-installer.json", """{"families": [""")
           result <- discover(cwdOnly(dir)).either
@@ -95,7 +96,7 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
       }
     ,
     test("a candidate that exists but is not a readable file is fatal"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         for
           _      <- ZIO.attemptBlockingIO(os.makeDir(dir / "nerd-fonts-installer.yaml")).orDie
           result <- discover(cwdOnly(dir)).either
@@ -113,7 +114,7 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
         .map(result => assertTrue(result == Left(ConfigError.NoWorkingDirectory(gone))))
     ,
     test("uses the supplied loader for every candidate it tries"):
-      TempDir.use("config-discovery") { dir =>
+      Workspace.use("config-discovery") { dir =>
         val env = cwdOnly(dir)
         for
           tried    <- Ref.make(Vector.empty[os.Path])

@@ -40,6 +40,10 @@ object ArchiveExtractor:
   // syscall per refill. The bytes inflated are the same.
   private val readBufferSize: Int = 64 * 1024
 
+  // Bounds the total number of zip entries (classic ZIP-32 ceiling) so a tiny archive of 0-byte entries
+  // cannot exhaust filesystem inodes or fsync I/O.
+  private val maxEntries: Int = 65_535
+
   /**
    * Extracts on the blocking pool, one entry per blocking step. An interrupt (SIGINT, a failing sibling, the
    * family deadline) is honoured between entries; a single entry's inflate, write and fsync run to completion,
@@ -74,7 +78,12 @@ object ArchiveExtractor:
     val rewound = ZIO
       .attemptBlockingIO(archive.channel.position(0L))
       .mapError(error => ArchiveError.Open(archive.path, Diagnostics.describe(error)))
-    extractFrom(rewound.as(zipStream(Channels.newInputStream(archive.channel))), archive.path, into, limits)
+    extractFrom(
+      rewound *> ZIO.succeed(zipStream(Channels.newInputStream(archive.channel))),
+      archive.path,
+      into,
+      limits,
+    )
 
   private def extractFrom(
       acquire: IO[ArchiveError, ZipInputStream],
@@ -83,13 +92,7 @@ object ArchiveExtractor:
       limits: SizeLimits,
   ): IO[ArchiveError, ExtractedCount] = ZIO.acquireReleaseWith(acquire)(entries =>
     ZIO.attemptBlockingIO(entries.close()).orDie,
-  )(entries => extractEntries(Session(zip, into, limits, entries), Progress.start))
-
-  private def extractEntries(session: Session, progress: Progress): IO[ArchiveError, ExtractedCount] =
-    blockingStep(nextEntry(session)).flatMap:
-      case None        => ZIO.fromEither(finished(session.zip, progress))
-      case Some(entry) =>
-        blockingStep(extractEntry(session, entry, progress)).flatMap(extractEntries(session, _))
+  )(entries => Session(zip, into, limits, entries).extractEntries(Progress.start))
 
   /** One bounded synchronous step on the blocking pool; an escaping exception is a defect. */
   private def blockingStep[A](step: => Either[ArchiveError, A]): IO[ArchiveError, A] =
@@ -108,172 +111,152 @@ object ArchiveExtractor:
     ArchiveError.Open(zip, _),
   )(zipStream(Files.newInputStream(zip.toNIO, LinkOption.NOFOLLOW_LINKS)))
 
-  // A header that cannot be read is reported as an unopenable archive: a corrupt file is surfaced as a
-  // single "cannot open" failure rather than a mid-stream read error.
-  private def nextEntry(session: Session): Either[ArchiveError, Option[ZipEntry]] =
-    describingIO(ArchiveError.Open(session.zip, _))(Option(session.entries.getNextEntry))
-
-  private def extractEntry(
-      session: Session,
-      entry: ZipEntry,
-      progress: Progress,
-  ): Either[ArchiveError, Progress] =
-    val base = PosixPath.baseName(entry.getName)
-    if entry.isDirectory || !isFontFile(base) then skipCapped(session, entry, progress)
-    else capped(session, entry, progress)(writeFont(session, entry.getName, base, _))(_.addFont(_))
-
-  // The next `getNextEntry` inflates any unread tail via `closeEntry`, so a skipped member is drained
-  // under the same caps as a font.
-  private def skipCapped(
-      session: Session,
-      entry: ZipEntry,
-      progress: Progress,
-  ): Either[ArchiveError, Progress] =
-    capped(session, entry, progress)(drainCapped(session, entry.getName, _))(_.addBytes(_))
-
-  /**
-   * Refuses a declared size over the caps, runs `move` under the tighter of the per-entry and remaining-archive
-   * caps, and records its byte count.
-   */
-  private def capped(session: Session, entry: ZipEntry, progress: Progress)(
-      move: EntryCap => Either[ArchiveError, Long],
-  )(record: (Progress, Long) => Progress): Either[ArchiveError, Progress] =
-    for
-      _     <- refuseDeclared(session, entry, progress)
-      moved <- move(entryCap(session, progress))
-    yield record(progress, moved)
-
-  private def entryCap(session: Session, progress: Progress): EntryCap =
-    val remaining = session.limits.archive.value - progress.totalBytes
-    if remaining < session.limits.fontFile.value then
-      EntryCap(ByteLimit.bytes(remaining), archiveBound = true)
-    else EntryCap(session.limits.fontFile, archiveBound = false)
-
-  private def exceededError(session: Session, name: String, cap: EntryCap): ArchiveError =
-    if cap.archiveBound then ArchiveError.ArchiveTooLarge(session.zip, session.limits.archive)
-    else ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, session.limits.fontFile))
-
-  // A read failure on a member that is not being written (a header, or a skipped member's data) is reported
-  // as one `ArchiveError.Open`; only a failure while writing a font file is an entry-level `Copy` error.
-  private def drainCapped(session: Session, name: String, cap: EntryCap): Either[ArchiveError, Long] =
-    transferCapped(session, OutputStream.nullOutputStream(), cap.limit) match
-      case Left(error)                 => Left(ArchiveError.Open(session.zip, Diagnostics.describe(error)))
-      case Right(Transfer.Exceeded)    => Left(exceededError(session, name, cap))
-      case Right(Transfer.Moved(read)) => Right(read)
-
-  // Copies the current entry into `sink` capped at `limit + 1`, so an entry that runs past the cap is
-  // detected without buffering or writing past the remaining archive budget.
-  private def transferCapped(
-      session: Session,
-      sink: OutputStream,
-      limit: ByteLimit,
-  ): Either[IOException, Transfer] =
-    val capped = BoundedInputStream(session.entries, limit, Overflow.Reject)
-    catching[IOException](capped.transferTo(sink)).map: moved =>
-      if capped.exceeded then Transfer.Exceeded else Transfer.Moved(moved)
-
-  private def finished(zip: os.Path, progress: Progress): Either[ArchiveError, ExtractedCount] =
-    if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
-    else Right(ExtractedCount(progress.extracted))
-
-  // A streaming reader only knows the size when the local header carries it; `-1` means "in the trailing
-  // data descriptor", in which case the stream cap enforces both the per-entry and archive bounds.
-  private def declaredSize(entry: ZipEntry): Option[Long] =
-    val size = entry.getSize
-    Option.when(size >= 0)(size)
-
-  private def refuseDeclared(
-      session: Session,
-      entry: ZipEntry,
-      progress: Progress,
-  ): Either[ArchiveError, Unit] = declaredSize(entry) match
-    case Some(size) if session.limits.fontFile.exceededBy(size) =>
-      Left(ArchiveError.EntryTooLarge(session.zip, entry.getName, size, session.limits.fontFile))
-    case Some(size)                                             =>
-      val remaining = session.limits.archive.value - progress.totalBytes
-      if size > remaining then Left(ArchiveError.ArchiveTooLarge(session.zip, session.limits.archive))
-      else Right(())
-    case None                                                   => Right(())
-
-  // The safety-net close in `finally` covers the early exits; the explicit `close` above it is the one whose
-  // error matters.
-  private def writeFont(
-      session: Session,
-      name: String,
-      base: String,
-      cap: EntryCap,
-  ): Either[ArchiveError, Long] = targetOf(session.into, base).left
-    .map(cause => ArchiveError.Entry(name, ArchiveEntryError.InvalidName(name, cause)))
-    .flatMap: target =>
-      openOutput(target).left
-        .map(ArchiveError.Entry(name, _))
-        .flatMap: channel =>
-          try
-            for
-              written <- copyCapped(session, Channels.newOutputStream(channel), target, name, cap)
-              _       <- sync(channel, target).left.map(ArchiveError.Entry(name, _))
-              _       <- close(channel, target).left.map(ArchiveError.Entry(name, _))
-            yield written
-          finally
-            val _ = catching[IOException](channel.close())
-
-  private def targetOf(into: os.Path, base: String): Either[String, os.Path] =
-    PosixPath.building(into / base).left.map(Diagnostics.describe)
-
-  // `NOFOLLOW_LINKS` refuses a symlink planted at `<into>/<base>` (ELOOP), so a font byte never lands
-  // outside `into`; a regular file left there by a duplicate entry is still truncated and overwritten.
-  private def openOutput(target: os.Path): Either[ArchiveEntryError, FileChannel] = describingIO(
-    ArchiveEntryError.Create(target, _),
-  )(
-    FileChannel.open(
-      target.toNIO,
-      StandardOpenOption.WRITE,
-      StandardOpenOption.CREATE,
-      StandardOpenOption.TRUNCATE_EXISTING,
-      LinkOption.NOFOLLOW_LINKS,
-    ),
-  )
-
-  private def copyCapped(
-      session: Session,
-      out: OutputStream,
-      target: os.Path,
-      name: String,
-      cap: EntryCap,
-  ): Either[ArchiveError, Long] = transferCapped(session, out, cap.limit) match
-    case Left(error)                    =>
-      Left(ArchiveError.Entry(name, ArchiveEntryError.Copy(name, target, Diagnostics.describe(error))))
-    case Right(Transfer.Exceeded)       => Left(exceededError(session, name, cap))
-    case Right(Transfer.Moved(written)) => Right(written)
-
-  private def sync(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
-    describingIO(ArchiveEntryError.Flush(target, _))(channel.force(true))
-
-  private def close(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
-    describingIO(ArchiveEntryError.Finalize(target, _))(channel.close())
-
   /** The extension is whatever follows the last dot of the POSIX base name (see `PosixPath`). */
   private def isFontFile(base: String): Boolean = PosixPath.extension(base).exists(fontExtensions.contains)
 
-  /** How one capped transfer of the current entry ended. */
-  private enum Transfer:
-    case Moved(bytes: Long)
-    case Exceeded
-
   /** The byte cap for one entry: the tighter of `limits.fontFile` and the remaining archive budget. */
-  final private case class EntryCap(limit: ByteLimit, archiveBound: Boolean)
+  private enum EntryCap(val limit: ByteLimit):
+    case Archive(cap: ByteLimit)  extends EntryCap(cap)
+    case FontFile(cap: ByteLimit) extends EntryCap(cap)
 
   /** One extraction pass: the archive being read and where its fonts go. */
-  final private case class Session(zip: os.Path, into: os.Path, limits: SizeLimits, entries: ZipInputStream)
+  final private case class Session(zip: os.Path, into: os.Path, limits: SizeLimits, entries: ZipInputStream):
+    def extractEntries(progress: Progress): IO[ArchiveError, ExtractedCount] =
+      blockingStep(nextEntry()).flatMap:
+        case None        => ZIO.fromEither(finished(progress))
+        case Some(entry) => blockingStep(extractEntry(entry, progress)).flatMap(extractEntries)
+
+    // A header that cannot be read is reported as an unopenable archive: a corrupt file is surfaced as a
+    // single "cannot open" failure rather than a mid-stream read error.
+    private def nextEntry(): Either[ArchiveError, Option[ZipEntry]] =
+      describingIO(ArchiveError.Open(zip, _))(Option(entries.getNextEntry))
+
+    private def finished(progress: Progress): Either[ArchiveError, ExtractedCount] =
+      if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
+      else Right(ExtractedCount(progress.extracted))
+
+    private def extractEntry(entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
+      if progress.entriesSeen >= maxEntries then
+        Left(ArchiveError.Open(zip, s"archive exceeds $maxEntries entry limit"))
+      else
+        val base = PosixPath.baseName(entry.getName)
+        if entry.isDirectory || !isFontFile(base) then skipCapped(entry, progress)
+        else capped(entry, progress)(writeFont(entry.getName, base, _))(_.addFont(_))
+
+    // The next `getNextEntry` inflates any unread tail via `closeEntry`, so a skipped member is drained
+    // under the same caps as a font.
+    private def skipCapped(entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
+      capped(entry, progress)(drainCapped(entry.getName, _))(_.addBytes(_))
+
+    /**
+     * Refuses a declared size over the caps, runs `move` under the tighter of the per-entry and
+     * remaining-archive caps, and records its byte count.
+     */
+    private def capped(entry: ZipEntry, progress: Progress)(
+        move: EntryCap => Either[ArchiveError, Long],
+    )(record: (Progress, Long) => Progress): Either[ArchiveError, Progress] =
+      for
+        _     <- refuseDeclared(entry, progress)
+        moved <- move(entryCap(progress))
+      yield record(progress, moved)
+
+    private def refuseDeclared(entry: ZipEntry, progress: Progress): Either[ArchiveError, Unit] =
+      declaredSize(entry) match
+        case Some(size) if limits.fontFile.exceededBy(size)          =>
+          Left(ArchiveError.EntryTooLarge(zip, entry.getName, size, limits.fontFile))
+        case Some(size) if size > progress.remaining(limits.archive) =>
+          Left(ArchiveError.ArchiveTooLarge(zip, limits.archive))
+        case _                                                       => Right(())
+
+    // A streaming reader only knows the size when the local header carries it; `-1` means "in the trailing
+    // data descriptor", in which case the stream cap enforces both the per-entry and archive bounds.
+    private def declaredSize(entry: ZipEntry): Option[Long] =
+      val size = entry.getSize
+      Option.when(size >= 0)(size)
+
+    private def entryCap(progress: Progress): EntryCap =
+      val remaining = progress.remaining(limits.archive)
+      if remaining < limits.fontFile.value then EntryCap.Archive(ByteLimit.bytes(remaining))
+      else EntryCap.FontFile(limits.fontFile)
+
+    // A read failure on a member that is not being written (a header, or a skipped member's data) is reported
+    // as one `ArchiveError.Open`; only a failure while writing a font file is an entry-level `Copy` error.
+    private def drainCapped(name: String, cap: EntryCap): Either[ArchiveError, Long] =
+      transferCapped(OutputStream.nullOutputStream(), name, cap)(error =>
+        ArchiveError.Open(zip, Diagnostics.describe(error)),
+      )
+
+    // The safety-net close in `finally` covers the early exits; the explicit `close` above it is the one whose
+    // error matters.
+    private def writeFont(name: String, base: String, cap: EntryCap): Either[ArchiveError, Long] = targetOf(
+      base,
+    ).left
+      .map(cause => ArchiveError.Entry(name, ArchiveEntryError.InvalidName(name, cause)))
+      .flatMap: target =>
+        openOutput(target).left
+          .map(ArchiveError.Entry(name, _))
+          .flatMap: channel =>
+            try
+              for
+                written <- transferCapped(Channels.newOutputStream(channel), name, cap)(error =>
+                             ArchiveError.Entry(
+                               name,
+                               ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)),
+                             ),
+                           )
+                _       <- sync(channel, target).left.map(ArchiveError.Entry(name, _))
+                _       <- close(channel, target).left.map(ArchiveError.Entry(name, _))
+              yield written
+            finally
+              val _ = catching[IOException](channel.close())
+
+    // Copies the current entry into `sink` capped at `cap.limit + 1`, so an entry that runs past the cap is
+    // detected without buffering or writing past the remaining archive budget.
+    private def transferCapped(sink: OutputStream, name: String, cap: EntryCap)(
+        onIO: IOException => ArchiveError,
+    ): Either[ArchiveError, Long] =
+      val bounded = BoundedInputStream(entries, cap.limit, Overflow.Reject)
+      catching[IOException](bounded.transferTo(sink)).left
+        .map(onIO)
+        .flatMap(moved => if bounded.exceeded then Left(exceededError(name, cap)) else Right(moved))
+
+    private def exceededError(name: String, cap: EntryCap): ArchiveError = cap match
+      case EntryCap.Archive(_)  => ArchiveError.ArchiveTooLarge(zip, limits.archive)
+      case EntryCap.FontFile(_) => ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, limits.fontFile))
+
+    private def targetOf(base: String): Either[String, os.Path] =
+      PosixPath.building(into / base).left.map(Diagnostics.describe)
+
+    // `NOFOLLOW_LINKS` refuses a symlink planted at `<into>/<base>` (ELOOP), so a font byte never lands
+    // outside `into`; a regular file left there by a duplicate entry is still truncated and overwritten.
+    private def openOutput(target: os.Path): Either[ArchiveEntryError, FileChannel] = describingIO(
+      ArchiveEntryError.Create(target, _),
+    )(
+      FileChannel.open(
+        target.toNIO,
+        StandardOpenOption.WRITE,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.TRUNCATE_EXISTING,
+        LinkOption.NOFOLLOW_LINKS,
+      ),
+    )
+
+    private def sync(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
+      describingIO(ArchiveEntryError.Flush(target, _))(channel.force(true))
+
+    private def close(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
+      describingIO(ArchiveEntryError.Finalize(target, _))(channel.close())
 
   /** The immutable running state threaded through the entry loop. */
-  final private case class Progress(extracted: Int, totalBytes: Long):
-    def addFont(written: Long): Progress = Progress(extracted + 1, totalBytes + written)
+  final private case class Progress(extracted: Int, totalBytes: Long, entriesSeen: Int):
+    def remaining(archive: ByteLimit): Long = archive.value - totalBytes
 
-    def addBytes(bytes: Long): Progress = Progress(extracted, totalBytes + bytes)
+    def addFont(written: Long): Progress = Progress(extracted + 1, totalBytes + written, entriesSeen + 1)
+
+    def addBytes(bytes: Long): Progress = Progress(extracted, totalBytes + bytes, entriesSeen + 1)
 
   private object Progress:
-    val start: Progress = Progress(0, 0L)
+    val start: Progress = Progress(0, 0L, 0)
 
 /**
  * How many font entries an extraction wrote; distinct from a bare `Int` so it cannot be confused with a size.

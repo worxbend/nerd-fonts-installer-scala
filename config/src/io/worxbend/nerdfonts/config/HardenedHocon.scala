@@ -14,9 +14,11 @@ import com.typesafe.config.ConfigIncluderURL
 import com.typesafe.config.ConfigObject
 import com.typesafe.config.ConfigParseOptions
 import com.typesafe.config.ConfigResolveOptions
+import zio.ConfigProvider
+import zio.config.typesafe.TypesafeConfigProvider
 
 /**
- * The one place HOCON/JSON text becomes a Typesafe `Config`, and the owner of its hardening.
+ * The one place HOCON/JSON text becomes a Typesafe `ConfigProvider`, and the owner of its hardening.
  *
  * A discovered file may come from an untrusted working directory, so it must not reach beyond its own text:
  * every include form is rejected (an `include url(...)` would bypass the hardened HTTP client) and
@@ -24,10 +26,13 @@ import com.typesafe.config.ConfigResolveOptions
  */
 private[config] object HardenedHocon:
   /**
-   * Parses and resolves `text`. Throws Typesafe's `ConfigException` on malformed text, a rejected include or
-   * an unresolvable substitution; the caller maps that to `ConfigError.Parse`.
+   * Parses and resolves `text` into a zio-config `ConfigProvider`. Throws Typesafe's `ConfigException` on
+   * malformed text, a rejected include or an unresolvable substitution; the caller maps that to
+   * `ConfigError.Parse`.
    */
-  def parse(text: String): TypesafeConfig = ConfigFactory
+  def provider(text: String): ConfigProvider = TypesafeConfigProvider.fromTypesafeConfig(parse(text))
+
+  private def parse(text: String): TypesafeConfig = ConfigFactory
     .parseString(text, ConfigParseOptions.defaults().setIncluder(RejectingIncluder))
     .resolve(ConfigResolveOptions.defaults().setUseSystemEnvironment(false))
 

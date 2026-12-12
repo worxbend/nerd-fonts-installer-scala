@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.config
 
+import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.fonts.ConfigValidationError
 import io.worxbend.nerdfonts.fonts.FamilyNameError
 import io.worxbend.nerdfonts.fonts.InstallConfig
@@ -27,7 +28,7 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
   private def loadedIn[A](name: String, text: os.Path => String, setup: os.Path => Unit = _ => ())(
       check: (os.Path, Either[ConfigError, InstallConfig]) => A,
   ): UIO[A] = ZIO.scoped(
-    TempDir
+    Workspace
       .scoped("config-loader")
       .flatMap(dir =>
         ZIO.attemptBlockingIO(setup(dir)).orDie *> load(dir, name, text(dir)).either.map(check(dir, _)),
@@ -194,7 +195,7 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         )
     ,
     test("a missing file is NotFound and renders the open error"):
-      TempDir.use("config-loader") { dir =>
+      Workspace.use("config-loader") { dir =>
         val path = dir / "missing.yaml"
         ConfigLoader
           .load(path)
@@ -208,7 +209,7 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
       }
     ,
     test("a path that exists but cannot be read as a file is Unreadable, not NotFound"):
-      TempDir.use("config-loader") { dir =>
+      Workspace.use("config-loader") { dir =>
         val directory = dir / "fonts.yaml"
         ZIO.attemptBlockingIO(os.makeDir(directory)).orDie *> ConfigLoader
           .load(directory)
@@ -307,6 +308,12 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
             result.is(_.left.subtype[ConfigError.Parse]).path == dir / "fonts.yaml",
             !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
           )
+    ,
+    test("a config file larger than the byte cap is Unreadable rather than exhausting the heap"):
+      loadedIn("fonts.yaml", _ => "a" * (4 * 1024 * 1024 + 1)): (dir, result) =>
+        assertTrue(
+          result == Left(ConfigError.Unreadable(dir / "fonts.yaml", "exceeds 4194304 byte limit")),
+        )
     ,
     test("the shipped config.example.yaml loads with the values it documents"):
       val example = sys.props

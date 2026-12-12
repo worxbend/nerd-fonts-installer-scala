@@ -14,6 +14,7 @@ import java.util.regex.Pattern
  */
 object ChecksumManifest:
   private val whitespace: Pattern = Pattern.compile("\\s+")
+  private val maxSplitFields: Int = 3
 
   /**
    * Family to digest for every well-formed `.zip` line (rules above); empty when nothing parses, in which
@@ -22,11 +23,11 @@ object ChecksumManifest:
   def parse(text: String): Map[FamilyName, Sha256Digest] = text.linesIterator.flatMap(entry).toMap
 
   private def entry(line: String): Option[(FamilyName, Sha256Digest)] =
-    whitespace.split(line.trim, 3).toList match
-      case digest :: file :: Nil =>
-        for
-          stem   <- FamilyAsset.stem(file)
-          family <- FamilyName.parse(stem).toOption
-          sha    <- Sha256Digest.parse(digest)
-        yield family -> sha
-      case _                     => None
+    val parts = whitespace.split(line.trim, maxSplitFields)
+    if parts.length == 2 then
+      for
+        stem   <- FamilyAsset.stem(parts(1))
+        family <- FamilyName.parse(stem).toOption
+        sha    <- Sha256Digest.parse(parts(0))
+      yield family -> sha
+    else None

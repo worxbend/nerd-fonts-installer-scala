@@ -4,6 +4,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 
@@ -31,6 +32,7 @@ private[nerdfonts] object Diagnostics:
     case _: AccessDeniedException      => "permission denied"
     case _: NoSuchFileException        => "no such file or directory"
     case _: FileAlreadyExistsException => "file exists"
+    case _: FileSystemLoopException    => "too many levels of symbolic links"
     case _: NotDirectoryException      => "not a directory"
     case _: DirectoryNotEmptyException => "directory not empty"
     case other                         => message(other)

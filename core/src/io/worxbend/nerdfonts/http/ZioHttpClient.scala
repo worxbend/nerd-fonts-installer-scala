@@ -37,13 +37,15 @@ import zio.http.netty.client.NettyClientDriver
  *     target's scheme, host or port differs from the original request's, and an `https` response may never
  *     redirect to plain `http`; zio-http provides neither rule.
  *
- * At most five redirects are followed. A redirect past the fifth hop, or one whose `Location` is missing or
- * does not resolve, is not followed: the 3xx itself is delivered as `HttpError.Status(code)` (e.g. `302
- * Found`).
+ * At most five redirects are followed, and only for the RFC 9110 redirect codes `301`, `302`, `303`, `307`,
+ * and `308`. A redirect past the fifth hop, one whose `Location` is missing or does not resolve, or an `http`
+ * redirect targeting a non-HTTP(S) scheme is not followed: the 3xx itself is delivered as
+ * `HttpError.Status(code)` (e.g. `302 Found`).
  *
- * Each redirect hop's response lives in its own child scope, closed before the next hop is requested, so a
- * redirect chain holds at most one open connection; only the final response stays open until the caller's
- * scope closes.
+ * Each redirect hop's response lives in its own child scope, closed before the next hop is requested or
+ * immediately when a hop is rejected (non-2xx, oversized `Content-Length`, or downgraded redirect), so a
+ * redirect chain holds at most one open connection and only an accepted final response stays open until the
+ * caller's scope closes.
  *
  * TLS validation and timeouts come from the supplied `client`, not from this class: [[ZioHttpClient.live]]
  * (`hardenedClient >>> layer`) is the only wiring that meets the TLS invariant.
@@ -80,13 +82,13 @@ final class ZioHttpClient(client: Client) extends HttpClient:
       remaining: Int,
   ): ZIO[Scope, Throwable, (Scope.Closeable, Response)] =
     for
-      hop       <- ZIO.scopeWith(_.fork)
-      response  <- hop.extend[Any](client(request)).onError(cause => hop.close(Exit.failCause(cause)))
-      redirect  <- nextHop(request, response, remaining).onError(cause => hop.close(Exit.failCause(cause)))
-      delivered <- redirect match
-                     case Some(next) => hop.close(Exit.unit) *> followRedirects(next, remaining - 1)
-                     case None       => ZIO.succeed((hop, response))
-    yield delivered
+      hop      <- ZIO.scopeWith(_.fork)
+      response <- hop.extend[Any](client(request)).onError(cause => hop.close(Exit.failCause(cause)))
+      redirect <- nextHop(request, response, remaining).onError(cause => hop.close(Exit.failCause(cause)))
+      finalHop <- redirect match
+                    case Some(next) => hop.close(Exit.unit) *> followRedirects(next, remaining - 1)
+                    case None       => ZIO.succeed((hop, response))
+    yield finalHop
 
   /** The request a redirect response sends us to, if it is one this client follows; a downgrade fails. */
   private def nextHop(
@@ -124,17 +126,16 @@ final class ZioHttpClient(client: Client) extends HttpClient:
 object ZioHttpClient:
   private val maxRedirects: Int = 5
 
+  private val defaultConnectionTimeout = 30.seconds
+
   /** RFC 9110 redirect codes that carry a `Location` target; excludes 300, 304 and deprecated 305. */
   private val redirectStatuses: Set[Int] = Set(301, 302, 303, 307, 308)
 
-  /** An `https` response may never send us to plain `http`; zio-http offers no such rule, so it is enforced here. */
-  private[http] def downgrades(from: URL, to: URL): Boolean = isSecure(from) && !isSecure(to)
-
   /**
-   * Where a `Location` sends a request for `from`: `None` when it does not resolve or targets a non-HTTP(S)
-   * scheme (the redirect is then delivered as its own status), a [[DowngradedRedirect]] when it would leave
-   * `https` for plain `http`. Pure, so the downgrade refusal is tested directly rather than through a trusted
-   * TLS server that redirects.
+   * Where a `Location` sends a request for `from`: a [[DowngradedRedirect]] when an `https` request would leave
+   * `https` for any non-`https` scheme, `None` when `location` does not resolve or an `http` request targets a
+   * non-HTTP(S) scheme (the redirect is then delivered as its own status), else `Some(next)`. Pure, so the
+   * downgrade refusal is tested directly rather than through a trusted TLS server that redirects.
    */
   private[http] def redirectTarget(from: URL, location: URL): Either[DowngradedRedirect, Option[URL]] =
     from.resolve(location) match
@@ -142,6 +143,9 @@ object ZioHttpClient:
       case Right(next) if downgrades(from, next) => Left(DowngradedRedirect(from, next))
       case Right(next) if !isHttpScheme(next)    => Right(None)
       case Right(next)                           => Right(Some(next))
+
+  /** An `https` response may never leave `https` for any non-`https` scheme; zio-http offers no such rule. */
+  private[http] def downgrades(from: URL, to: URL): Boolean = isSecure(from) && !isSecure(to)
 
   /** Credentials travel only within one origin; a scheme or port change is a different origin than the host alone. */
   private[http] def sameOrigin(from: URL, to: URL): Boolean =
@@ -171,7 +175,7 @@ object ZioHttpClient:
 
   private[http] val clientConfig: ZClient.Config = ZClient.Config.default
     .ssl(ClientSSLConfig.FromJavaxNetSsl())
-    .connectionTimeout(30.seconds)
+    .connectionTimeout(defaultConnectionTimeout)
     .noIdleTimeout
 
   /**

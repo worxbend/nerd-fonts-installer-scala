@@ -4,6 +4,7 @@ import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.NoSuchFileException
 import java.nio.file.NotDirectoryException
 
@@ -39,6 +40,11 @@ object DiagnosticsSuite extends ZIOSpecDefault:
     ,
     test("FileAlreadyExistsException with no reason renders file exists"):
       assertTrue(Diagnostics.describe(FileAlreadyExistsException("/fonts/Hack")) == "file exists")
+    ,
+    test("FileSystemLoopException with no reason renders too many levels of symbolic links"):
+      assertTrue(
+        Diagnostics.describe(FileSystemLoopException("/fonts/Hack")) == "too many levels of symbolic links",
+      )
     ,
     test("NotDirectoryException with no reason renders not a directory"):
       assertTrue(Diagnostics.describe(NotDirectoryException("/fonts/Hack")) == "not a directory")

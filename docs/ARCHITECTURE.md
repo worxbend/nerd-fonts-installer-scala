@@ -88,16 +88,15 @@ Deadlines and concurrency constants live on the `FontInstaller` companion: `maxC
 | `ConfigDto` (`private[config]`) | The magnolia-derived shape zio-config actually reads: a case class of `Option`s carrying `Config[ConfigDto]`. zio-config does **not** read `ConfigDocument` directly; the decoded DTO is mapped onto `ConfigDocument`. Field names bind verbatim (magnolia applies no naming transform), so the one snake-case key carries `@name("refresh_font_cache")` (`zio.config.derivation.name`); the other three (`release`, `destination`, `families`) are single words and need no annotation. Dropping the annotation would silently read nothing and fall back to the default, so it must stay |
 | Decoding (zio-config 4.1.0) | Delegated to zio-config: YAML via `zio-config-yaml`, JSON and HOCON via Typesafe Config (`zio-config-typesafe`, HOCON being a superset of JSON), the `Config[ConfigDto]` derived by `zio-config-magnolia`. Whichever provider reads the file, one `ConfigDocument` results. **Unrecognised keys are ignored** (zio-config has no strict mode; emulating one costs a second parse), and a scalar where a list is expected is coerced, so `families: FiraCode` decodes as `Vector("FiraCode")`. A malformed file throws at provider construction (`ParserException` for YAML, `ConfigException$Parse` for HOCON/JSON) rather than yielding a `Config.Error`, so construction is wrapped in `ZIO.attempt` and mapped to `ConfigError.Parse`; a raw `Config.Error` (whose `toString` embeds a fiber trace) is never printed directly |
 | `ConfigFormat` (`private[config]`) | Chooses the provider from the path's extension (the last extension, compared case-insensitively): `.json` → JSON, `.yaml`/`.yml` → YAML, `.conf`/`.hocon` → HOCON. Each case owns its extensions, so it is the single extension table; `ConfigLocations.extensions` is derived from it in declaration (probe) order. Any other extension, or none, is `ConfigError.UnsupportedFormat` (§4) — **not** a silent YAML guess (a breaking change from the pre-ZIO port, where `.conf` and unknown extensions were decoded as YAML) |
-| `HardenedHocon` (`private[config]`) | The only HOCON/JSON parser and the owner of its hardening: every `include` form is rejected and substitutions resolve with `setUseSystemEnvironment(false)`. `ConfigLoader` hands its result to `TypesafeConfigProvider` |
+| `HardenedHocon` (`private[config]`) | The only HOCON/JSON provider and the owner of its hardening: every `include` form is rejected, substitutions resolve with `setUseSystemEnvironment(false)`, and `HardenedHocon.provider(text)` wraps the result in `TypesafeConfigProvider` (mirroring `HardenedYaml.provider`) |
 | `HardenedYaml` (`private[config]`) | The only YAML route and the owner of its hardening: a first snakeyaml-engine pass with an `EnvConfig` that throws, so a plain `${NAME}` scalar is a `Parse` error (`environment substitution is not supported`); only text that passes reaches `YamlConfigProvider.fromYamlString`, whose own loader would resolve `${NAME}` from the environment and cannot be reconfigured publicly. The two passes share resolver and constructors, so the second has nothing to substitute |
 | `ConfigLocations.candidates(env): IO[ConfigError, Vector[os.Path]]` | Ordered, de-duplicated candidate list (§4); also owns `appName` and `extensions`, which are public since 1.0.0 and used by discovery and the candidate list; `extensions` is in probe order, derived from `ConfigFormat`; and `configVariable` (`NERD_FONTS_INSTALLER_CONFIG`), the only one of the three shared with `cli` |
 | `ConfigLocations.resolveExplicit(raw, env): IO[ConfigError, os.Path]` | Resolves an explicit `--config`/`$NERD_FONTS_INSTALLER_CONFIG` path: absolute paths are normalised without needing a working directory, relative ones resolve against it (`NoWorkingDirectory` when it is unknown), and an empty raw path is `NotFound(cwd)` rather than the working directory opened as a file |
 | `ConfigDiscovery.discover(env, load): IO[ConfigError, Option[DiscoveredConfig]]` | First existing candidate; `DiscoveredConfig(path, config)` pairs a discovered path with its loaded config |
-| `ConfigError` | `NotFound`, `Unreadable`, `Parse`, `UnsupportedFormat`, `Invalid(ConfigValidationError)`, `NoWorkingDirectory`; `configPath` is the file the error is about (`None` only for `NoWorkingDirectory`); `render` is the detail only, the CLI adds `load config <path>: ` / `load discovered config <path>: `. `NotFound` stays distinct because discovery skips it; discovery also skips an `Unreadable` under a regular-file parent (ENOTDIR, invariant 10). Every other case, including `UnsupportedFormat` and a permission-denied `Unreadable`, is fatal and exits 1 |
+| `ConfigError` | `NotFound`, `Unreadable`, `Parse`, `UnsupportedFormat`, `Invalid(ConfigValidationError)`, `NoWorkingDirectory`; `configPath` is the file the error is about (`None` only for `NoWorkingDirectory`); `render` is the detail only, the CLI adds `load config <path>: ` / `load discovered config <path>: `. `NotFound` stays distinct because discovery skips it; discovery also skips an `Unreadable` under a non-directory parent (ENOTDIR, invariant 10). Every other case, including `UnsupportedFormat` and a permission-denied `Unreadable`, is fatal and exits 1 |
 
-Test-side helpers (package-private): `config.ConfigFiles.write(dir, name, text)` writes fixtures into a suite's temp
-directory, and `config.TempDir` (`scoped`, `use`) gives the file-based suites a scoped temporary directory, removed
-however the test ends, with the `TestResult` forced before cleanup through `core.test`'s `EagerAssertion.eagerly`.
+Test-side helper (package-private): `config.ConfigFiles.write(dir, name, text)` writes fixtures into a suite's temp
+directory; temp directories come from `core.test`'s `Workspace` (`scoped`, `use`).
 
 
 ### `cli` module — `io.worxbend.nerdfonts.cli`
@@ -145,9 +144,10 @@ Family and tag literals come from `core.test`'s `TestValues`.
 
 ### `app` module — `io.worxbend.nerdfonts.app`
 
-`Main` is a `ZIOAppDefault` and holds no behaviour: its `run` forks `Cli.run(args, out, err)`, installs a SIGINT
-handler that interrupts that fiber, awaits it, maps an interrupted exit to 1 itself (`Cli` has already printed
-the stderr line), flushes both writers and exits with the computed code. The
+`Main` is a `ZIOAppDefault` and holds no behaviour: its `run` installs a SIGINT handler (delivering the forked
+fiber through a `Promise` so startup has no signal race), forks `Cli.run(args, out, err)`, awaits it, maps an
+interrupted exit to 1 itself (`Cli` has already printed the stderr line), flushes both writers in an `ensuring`
+finalizer and exits with the computed code. The
 interrupt unwinds every finalizer (§6.8 of `SPEC.md`), so a half-downloaded `nerd-font-*.zip` or
 `<root>/.<Family>-*` staging directory is always removed; a second SIGINT halts the process with 130. The
 composition root is `cli.AppDependencies.production`, which `Cli.run` builds. The hand-rolled parser needs no
@@ -223,9 +223,10 @@ developer's own config and installs from it.
     `.json`/`.yaml`/`.yml`/`.conf`/`.hocon` map to their formats and any other extension is
     `ConfigError.UnsupportedFormat`, never a silent YAML guess.
 12. **Installs are staged, then renamed.** A family is extracted into `<root>/.<Family>-<random>` and becomes
-    live only through `DirectorySwap.replace`: remove a stale `<target>.old`, rename the existing target to
-    `.old`, rename the staging directory into place; the existence checks on the target and the backup never follow a
-    symlink. The second rename is the commit point: before it a
+    live only through `DirectorySwap.replace`: remove a stale `<target>.old` (whose existence check never
+    follows a symlink), rename the existing target to `.old` directly via a single atomic `rename(2)`
+    (avoiding a TOCTOU window, never following a symlink at `target`, and treating `NoSuchFileException` as
+    absent), rename the staging directory into place. The second rename is the commit point: before it a
     failure restores the previous fonts (a failed rollback is appended to the `MoveInto` cause), after it a
     cleanup failure is never reported. Only the two renames are masked from interruption; the `.old` delete
     runs after the mask, so an interrupt there leaves a `.old` that the next run removes. An existing
@@ -387,7 +388,7 @@ one concern per function; scaladoc on public types explains why, not what.
 - **`ConfigError` cases carry the path and decoders receive it.** One error ADT for read, decode, validate and
   discovery avoids a second decode-error type that would be remapped case by case in `ConfigLoader`. `NotFound`
   is kept deliberately distinct from the rest because discovery skips it; the only other skipped case is an
-  `Unreadable` under a regular-file parent (ENOTDIR, invariant 10). Every other case, including
+  `Unreadable` under a non-directory parent (ENOTDIR, invariant 10). Every other case, including
   `UnsupportedFormat` and a permission-denied `Unreadable`, is fatal.
 - **`Environment` is the only input to discovery.** `ConfigLocations` never reads `sys.env`; `$XDG_CONFIG_HOME` counts
   only when absolute; a missing home silently drops the config-home half, a missing working
@@ -443,8 +444,8 @@ one concern per function; scaladoc on public types explains why, not what.
   a member that is not being written (a header, or a skipped member's data) is one `ArchiveError.Open`; only a
   failure while writing a font file is an entry-level `ArchiveEntryError.Copy`. A
   streamed entry may not declare its size (`-1` when it lives in the data descriptor),
-  so the declared checks are skipped for it and the `fontFile + 1` cap plus the running total after the copy
-  are the guards; `zip`-built Nerd Fonts archives declare sizes, so production still fails fast.
+  so the declared checks are skipped for it and the stream cap enforces the tighter of `fontFile` and the
+  remaining `archive` budget during inflation; `zip`-built Nerd Fonts archives declare sizes, so production still fails fast.
 - **`FamilyInstallError.TempZip` is one case more than the spec lists.** Creating `nerd-font-*.zip` can fail
   before any URL or path is known; this case reports `create temporary zip file: <cause>`,
   instead of mis-filing the failure under `Copy`.

@@ -66,12 +66,15 @@ final class FontInstaller(
 
   private def describe(plan: InstallPlan, request: InstallRequest, sink: InstallEventSink): UIO[Unit] =
     ZIO.foreachDiscard(plan.families)(family =>
-      ZIO.succeed(sink.emit(InstallEvent.WouldInstall(family.name, family.url, family.targetDir))),
+      ZIO.blocking(
+        ZIO.succeed(sink.emit(InstallEvent.WouldInstall(family.name, family.url, family.targetDir))),
+      ),
     ) *> describeCacheRefresh(request, sink)
 
   private def describeCacheRefresh(request: InstallRequest, sink: InstallEventSink): UIO[Unit] =
     request.refreshFontCache match
-      case RefreshFontCache.Enabled  => ZIO.succeed(sink.emit(InstallEvent.WouldRefreshCache(request.root)))
+      case RefreshFontCache.Enabled  =>
+        ZIO.blocking(ZIO.succeed(sink.emit(InstallEvent.WouldRefreshCache(request.root))))
       case RefreshFontCache.Disabled => ZIO.unit
 
   // One semaphore per run serialises every `sink.emit`; the family fan-out is the only place several fibers
@@ -83,7 +86,7 @@ final class FontInstaller(
   ): IO[InstallError, Unit] =
     for
       semaphore <- Semaphore.make(1)
-      emit       = (event: InstallEvent) => semaphore.withPermit(ZIO.succeed(sink.emit(event)))
+      emit       = (event: InstallEvent) => semaphore.withPermit(ZIO.blocking(ZIO.succeed(sink.emit(event))))
       _         <- createRoot(request.root)
       digests   <- fetchDigests(request.selector, emit)
       _         <- installAll(plan, request.root, digests, emit)
@@ -149,14 +152,14 @@ final class FontInstaller(
       _ <- withTempZip(zip =>
              ZIO.scoped(
                Deadline.awaited(familyDeadline, FamilyInstallError.TimedOut(familyDeadline))(
-                 fetchAndStage(job, zip),
+                 installArchive(job, zip),
                ),
              ),
            )
       _ <- emit(InstallEvent.Installed(planned.name, planned.targetDir))
     yield ()
 
-  private def fetchAndStage(
+  private def installArchive(
       job: FontInstaller.FamilyJob,
       zip: os.Path,
   ): ZIO[Scope, FamilyInstallError, Unit] =

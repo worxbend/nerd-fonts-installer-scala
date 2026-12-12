@@ -160,11 +160,11 @@ fails the effect — never skipped), `ConfigError` ADT (`NotFound(path)`, `Unrea
 
 ### 3.4 `app` module — `io.worxbend.nerdfonts.app`
 
-`Main` only: the `ZIOAppDefault` entry point, holding no behaviour. `Main.run` forks `Cli.run(args, out, err)`,
-installs a SIGINT handler that interrupts that fiber, and awaits it. The interrupt unwinds every finalizer
-(§6.8), so a half-downloaded `nerd-font-*.zip` or `<root>/.<Family>-*` staging directory is always cleaned up;
-`Cli` has already printed its stderr line, and `Main` maps the interrupted exit to 1 itself. It then flushes
-both writers and exits with the computed code. A second SIGINT while the first is still unwinding halts the
+`Main` only: the `ZIOAppDefault` entry point, holding no behaviour. `Main.run` installs a SIGINT handler before
+forking `Cli.run(args, out, err)` (delivering the forked fiber through a `Promise`), awaits it, maps an
+interrupted exit to 1 itself (`Cli` has already printed its stderr line), flushes both writers in an `ensuring`
+finalizer and exits with the computed code. The interrupt unwinds every finalizer (§6.8), so a half-downloaded
+`nerd-font-*.zip` or `<root>/.<Family>-*` staging directory is always cleaned up. A second SIGINT while the first is still unwinding halts the
 process with 130. The composition root is `cli.AppDependencies.production`, which `Cli.run` builds. The native image is this module's `NativeImageModule`; two of its
 build flags are load-bearing and documented in `docs/ARCHITECTURE.md`: `--initialize-at-run-time=io.netty`
 keeps Netty out of the image heap, and `-H:+SharedArenaSupport` is mandatory — without it the binary links
@@ -243,7 +243,7 @@ the working directory cannot be determined, discovery fails with `locate current
 Discovery (`ConfigDiscovery.discover`) succeeds with `Some(DiscoveredConfig(path, config))` for the first
 candidate that exists, `None` if none exists, and fails with a `ConfigError` (fatal:
 `load discovered config <path>: <cause>`, exit 1)
-if an existing candidate fails to load — only a not-exists error skips to the next candidate (a candidate under a regular-file parent, ENOTDIR,
+if an existing candidate fails to load — only a not-exists error skips to the next candidate (a candidate under a non-directory parent, ENOTDIR,
 counts as not existing; any other unreadable candidate, such as permission denied, stays fatal).
 `Application.resolveConfig` prints `Using config <path>` to stderr **only** in the discovered branch; explicit and
 env-var configs print nothing. `printFontNames` also falls back to a discovered config for `release` but never
@@ -601,7 +601,7 @@ reasoning.
   private abort exception and no boundary `catch`.
 - **§6.3 `ZipInputStream` consequences:** a file that is not a zip has no entries and reports
   `no font files found`; an entry without a declared size skips the declared check and relies on the
-  `fontFile + 1` cap and the running total. `ArchiveEntryError.InvalidName` names a base name the filesystem
+  stream cap enforcing the tighter of `fontFile` and the remaining `archive` budget during inflation. `ArchiveEntryError.InvalidName` names a base name the filesystem
   cannot represent.
 - **§3.1 `GitHubReleaseCatalogue` owns its 8 MiB page cap default** rather than reading `SizeLimits.apiPage`,
   which lives in the later-built `install` package. `SizeLimits.apiPage` defaults to
@@ -624,5 +624,4 @@ reasoning.
 - **§6.8 second SIGINT** halts the process with 130.
 - **§9 CI smoke:** `scripts/ci/interrupt-smoke.sh` implements the `kill -INT` scenario against a local Python
   stub and is invoked by `.github/workflows/checks.yml`.
-- **§10** `README.md`, `SECURITY.md`, `CONTRIBUTING.md` and `CHANGELOG.md` are not yet written; `release.yml`
-  packages `README.md` only when it exists.
+- **§10** `release.yml` packages `README.md` when it exists.

@@ -17,6 +17,7 @@ import java.security.MessageDigest
 
 import scala.annotation.tailrec
 
+import zio.Chunk
 import zio.IO
 import zio.Scope
 import zio.ZIO
@@ -70,9 +71,10 @@ private[install] object ArchiveDownload:
     .mapError(FamilyInstallError.Download(url, _))
     .flatMap(response =>
       copyHashing(response.body, archive.channel).mapError:
-        case error: HttpError.TooLarge => FamilyInstallError.Download(url, error)
-        case error: HttpError          => FamilyInstallError.Copy(url, archive.path, error.render)
-        case error: IOException        => FamilyInstallError.Copy(url, archive.path, Diagnostics.describe(error)),
+        case error: HttpError.TooLarge                       => FamilyInstallError.Download(url, error)
+        case error: (HttpError.Transport | HttpError.Status) =>
+          FamilyInstallError.Copy(url, archive.path, error.render)
+        case error: IOException                              => FamilyInstallError.Copy(url, archive.path, Diagnostics.describe(error)),
     )
 
   // Hashed while copied so the network body is read once and never held in memory.
@@ -87,11 +89,16 @@ private[install] object ArchiveDownload:
           if chunk.isEmpty then ZIO.unit
           else
             ZIO.attemptBlockingIO:
-              val bytes = chunk.toArray
-              digest.update(bytes)
-              writeFully(channel, ByteBuffer.wrap(bytes)),
+              chunk match
+                case bytes: Chunk.ByteArray =>
+                  digest.update(bytes.array, bytes.offset, bytes.length)
+                  writeFully(channel, ByteBuffer.wrap(bytes.array, bytes.offset, bytes.length))
+                case other                  =>
+                  val bytes = other.toArray
+                  digest.update(bytes)
+                  writeFully(channel, ByteBuffer.wrap(bytes)),
         )
-        .map(_ => Sha256Digest.fromBytes(digest.digest())),
+        *> ZIO.succeed(Sha256Digest.fromBytes(digest.digest())),
     )
 
   @tailrec

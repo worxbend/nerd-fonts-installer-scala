@@ -7,9 +7,6 @@ import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
 
-import java.util.regex.Matcher
-import java.util.regex.Pattern
-
 /**
  * Why a run did not reach a successful outcome. Every case renders exactly one stderr line, and this is the
  * only place the top-level prefixes (`load config <path>: `, `load discovered config <path>: `,
@@ -36,7 +33,7 @@ enum AppFailure:
   def render: String = TerminalSafe.sanitize(message)
 
   private def message: String = this match
-    case Config(cause, path)                       => s"load config $path: ${AppFailure.renderAsTyped(cause, path)}"
+    case Config(cause, path)                       => s"load config $path: ${cause.renderUnsanitisedAs(path)}"
     case DiscoveredConfig(cause)                   => AppFailure.renderDiscovered(cause)
     case NoConfig(candidates)                      => AppFailure.renderNoConfig(candidates)
     case Release(cause)                            => cause.render
@@ -64,20 +61,6 @@ object AppFailure:
   private def renderDiscovered(cause: ConfigError): String = cause.configPath match
     case Some(path) => s"load discovered config $path: ${cause.render}"
     case None       => cause.render
-
-  // Serves only the explicit `--config`/`$NERD_FONTS_INSTALLER_CONFIG` case. `ConfigError` always spells
-  // the path as the absolute `os.Path` the loader had to read the file with; an explicit value is echoed as
-  // typed everywhere else in the message, so the same absolute spelling is substituted back to `raw` here (the
-  // loader absolutises the path, so the inner error would otherwise disagree with the raw spelling the outer
-  // wrap shows). It reads `renderUnsanitised` so a `Parse` message that echoes a path with control characters
-  // still matches; `render` sanitises the message after the substitution. `Invalid` carries no path in its
-  // message (only the validation error), so nothing is substituted there.
-  private def renderAsTyped(cause: ConfigError, raw: String): String = cause match
-    case ConfigError.Invalid(_, _) => cause.render
-    case _                         => cause.configPath.fold(cause.render): path =>
-        val rendered = cause.renderUnsanitised
-        if path == os.root then rendered.replaceFirst(Pattern.quote("/"), Matcher.quoteReplacement(raw))
-        else rendered.replace(path.toString, raw)
 
 /**
  * Where an interrupt landed. A SIGINT during the install is reported with the `install fonts: ` prefix, and

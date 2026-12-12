@@ -39,6 +39,10 @@ import zio.ZIO
  * enough for the unit tests.
  */
 object Application:
+  /**
+   * Runs the post-parse application inside its own uninterruptible mask and returns the outcome or failure as
+   * a value. Sufficient for tests and callers that do not need external-SIGINT reporting inside an outer mask.
+   */
   def run(
       options: CliOptions,
       deps: AppDependencies,
@@ -80,8 +84,8 @@ object Application:
    * failure, `Both(Fail(e), Die(t))`, is dropped in favour of the typed failure, because the user-facing line
    * must be the real diagnostic.
    */
-  private[cli] def recover[E <: AppFailure](
-      cause: Cause[E],
+  private[cli] def recover(
+      cause: Cause[AppFailure],
       phase: UIO[InterruptPhase],
   ): UIO[Left[AppFailure, Nothing]] = cause.failureOrCause match
     case Left(failure) => ZIO.succeed(Left(failure))
@@ -104,7 +108,7 @@ object Application:
       // An empty listing is `NoReleases` whatever the selector asked for; the rule lives in `ReleaseSelection`.
       release  <-
         ZIO.fromEither(ReleaseSelection.fromListing(releases, selector)).mapError(AppFailure.Release(_))
-      _        <- ZIO.succeed(writeFontNames(release, out))
+      _        <- ZIO.blocking(ZIO.succeed(writeFontNames(release, out)))
     yield AppOutcome.FontNamesPrinted
 
   // `--font-names` borrows a discovered config's release but never announces the file with `Using config`.
@@ -129,7 +133,7 @@ object Application:
   ): IO[AppFailure, InstallConfig] = lookupConfig(options, deps).flatMap:
     case ConfigSource.Explicit(config)  => ZIO.succeed(config)
     case ConfigSource.Discovered(found) => ZIO
-        .succeed(err.println(s"Using config ${TerminalSafe.sanitize(found.path.toString)}"))
+        .blocking(ZIO.succeed(err.println(s"Using config ${TerminalSafe.sanitize(found.path.toString)}")))
         .as(found.config)
     case ConfigSource.Absent            => deps.configCandidates().flatMap(c => ZIO.fail(AppFailure.NoConfig(c)))
 

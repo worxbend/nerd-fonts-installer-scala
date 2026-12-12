@@ -18,7 +18,7 @@ package io.worxbend.nerdfonts
 private[nerdfonts] object TerminalSafe:
   private val placeholder = '?'
 
-  def sanitize(value: String): String = value.map(safeChar)
+  def sanitize(value: String): String = if !value.exists(isControl) then value else value.map(safeChar)
 
   private def safeChar(ch: Char): Char = if isControl(ch) then placeholder else ch
 

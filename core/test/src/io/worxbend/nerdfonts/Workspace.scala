@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts
 
-import zio.Task
+import zio.IO
+import zio.Scope
 import zio.ZIO
 import zio.test.TestResult
 
@@ -11,6 +12,9 @@ import zio.test.TestResult
  * reads the directory back is evaluated before the directory is removed.
  */
 private[nerdfonts] object Workspace:
-  def use(prefix: String)(test: os.Path => Task[TestResult]): Task[TestResult] = ZIO.acquireReleaseWith(
-    ZIO.attemptBlockingIO(os.temp.dir(prefix = prefix)),
-  )(dir => ZIO.attemptBlockingIO(os.remove.all(dir)).orDie)(dir => test(dir).map(EagerAssertion.eagerly))
+  def scoped(prefix: String): ZIO[Scope, Nothing, os.Path] = ZIO.acquireRelease(
+    ZIO.attemptBlockingIO(os.temp.dir(prefix = prefix)).orDie,
+  )(dir => ZIO.attemptBlockingIO(os.remove.all(dir)).orDie)
+
+  def use[E](prefix: String)(test: os.Path => IO[E, TestResult]): IO[E, TestResult] =
+    ZIO.scoped(scoped(prefix).flatMap(test).map(EagerAssertion.eagerly))

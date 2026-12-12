@@ -52,9 +52,9 @@ object Main extends ZIOAppDefault:
       _       <- started.succeed(fiber)
       code    <- fiber.await
                    .flatMap(codeOf)
-                   .ensuring(ZIO.succeed:
+                   .ensuring(ZIO.blocking(ZIO.succeed:
                      out.flush()
-                     err.flush())
+                     err.flush()))
       _       <- exit(ExitCode(code))
     yield ()
 

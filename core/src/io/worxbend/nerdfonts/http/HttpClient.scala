@@ -40,15 +40,21 @@ object HttpClient:
   extension (client: HttpClient)
     /**
      * A GET whose whole body is collected into memory, within the cap. It opens its own `Scope`, so do not
-     * put a deadline around it; read through [[readString]] or [[HttpClient.get]] inside your own
-     * `ZIO.scoped` instead, with the deadline inside that `Scope`.
+     * put a deadline around it; read through [[readBytes]], [[readString]], or [[HttpClient.get]] inside your
+     * own `ZIO.scoped` instead, with the deadline inside that `Scope`.
      */
     def getBytes(
         request: HttpRequest,
         limit: ByteLimit,
         overflow: Overflow = Overflow.Reject,
-    ): IO[HttpError, Chunk[Byte]] =
-      ZIO.scoped(client.get(request, limit, overflow).flatMap(_.body.runCollect))
+    ): IO[HttpError, Chunk[Byte]] = ZIO.scoped(readBytes(request, limit, overflow))
+
+    /** [[getBytes]] without its own `ZIO.scoped`: the response `Scope` is the caller's. */
+    def readBytes(
+        request: HttpRequest,
+        limit: ByteLimit,
+        overflow: Overflow = Overflow.Reject,
+    ): ZIO[Scope, HttpError, Chunk[Byte]] = client.get(request, limit, overflow).flatMap(_.body.runCollect)
 
     /**
      * A GET whose whole body is small text (an API page, a checksum manifest), decoded as UTF-8. It opens
@@ -81,7 +87,6 @@ object HttpClient:
         request: HttpRequest,
         limit: ByteLimit,
         overflow: Overflow = Overflow.Reject,
-    ): ZIO[Scope, HttpError, String] =
-      client.get(request, limit, overflow).flatMap(_.body.runCollect).map(utf8)
+    ): ZIO[Scope, HttpError, String] = readBytes(request, limit, overflow).map(utf8)
 
   private def utf8(bytes: Chunk[Byte]): String = String(bytes.toArray, StandardCharsets.UTF_8)

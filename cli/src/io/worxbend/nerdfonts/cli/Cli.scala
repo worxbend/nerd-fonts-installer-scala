@@ -35,12 +35,11 @@ object Cli:
       ZIO.uninterruptibleMask(restore => runApplication(options, deps, out, err, restore)),
     )
 
-  // Only a parse that yields options reaches the application; help, version and usage errors end here.
   private def dispatch[R](args: Array[String], out: PrintWriter, err: PrintWriter)(
       onOptions: CliOptions => ZIO[R, Nothing, Int],
   ): ZIO[R, Nothing, Int] = ArgumentParser.parse(args.toList) match
     case ParseResult.Options(options)  => onOptions(options)
-    case ParseResult.Terminal(outcome) => ZIO.succeed(reportTerminal(outcome, out, err))
+    case ParseResult.Terminal(outcome) => ZIO.blocking(ZIO.succeed(reportTerminal(outcome, out, err)))
 
   // The mask opens before the production dependencies are built, so a SIGINT while the temp directory is read or
   // the HTTP client starts is absorbed and reported as `interrupted` with exit code 1 (SPEC §6.8) instead of
@@ -53,7 +52,9 @@ object Cli:
     restore(tempDir(Environment.System).flatMap(AppDependencies.production(Environment.System, _).orDie))
       .foldCauseZIO(
         cause =>
-          Application.recover(cause, ZIO.succeed(InterruptPhase.BeforeInstall)).flatMap(reportResult(_, err)),
+          Application
+            .recover(cause, ZIO.succeed(InterruptPhase.BeforeInstall))
+            .flatMap(reportOutcome(_, err)),
         deps => runApplication(options, deps, out, err, restore),
       )
 
@@ -61,22 +62,22 @@ object Cli:
   // SIGINT (real `Fiber.interrupt`) is sticky, so if reporting ran interruptibly the re-fired interrupt would
   // skip the `err.println` and the process would exit with no message. The caller opens the mask;
   // `Application.run` re-enables interruption only for the work via `restore`, absorbs the interrupt into a
-  // plain `Left`, and `reportResult` then prints and computes the code while still uninterruptible.
+  // plain `Left`, and `reportOutcome` then prints and computes the code while still uninterruptible.
   private def runApplication(
       options: CliOptions,
       deps: AppDependencies,
       out: PrintWriter,
       err: PrintWriter,
       restore: ZIO.InterruptibilityRestorer,
-  ): UIO[Int] = Application.run(options, deps, out, err, restore).flatMap(reportResult(_, err))
+  ): UIO[Int] = Application.run(options, deps, out, err, restore).flatMap(reportOutcome(_, err))
 
   // Every `AppFailure` renders one line; `TerminalSafe` keeps a hostile family name or path inert (invariant 18).
-  private def reportResult(result: Either[AppFailure, AppOutcome], err: PrintWriter): UIO[Int] = ZIO.succeed:
-    result.left.foreach(failure => err.println(TerminalSafe.sanitize(failure.render)))
-    ExitCode.of(result)
+  private def reportOutcome(outcome: Either[AppFailure, AppOutcome], err: PrintWriter): UIO[Int] =
+    ZIO.blocking:
+      ZIO.succeed:
+        outcome.left.foreach(failure => err.println(TerminalSafe.sanitize(failure.render)))
+        ExitCode.of(outcome)
 
-  // `--help`/`--version` go to stdout with exit 0; a usage error prints the message and the usage to stderr
-  // with exit 2.
   private def reportTerminal(outcome: TerminalOutcome, out: PrintWriter, err: PrintWriter): Int =
     outcome match
       case TerminalOutcome.ShowHelp       =>

@@ -114,22 +114,22 @@ final private[releases] case class ReleasePage(rawCount: Int, releases: Vector[R
 private[releases] object ReleasePageDecoder:
   def decode(body: String): Either[ReleaseError, ReleasePage] =
     for
-      json   <- parse(body)
-      items  <- json.asArray.map(_.toVector).toRight(malformed("expected a JSON array of releases"))
-      usable <- traverse(items)(decodeRelease).map(_.flatten)
-    yield ReleasePage(items.size, usable)
+      json    <- parse(body)
+      entries <- json.asArray.toRight(malformed("expected a JSON array of releases"))
+      usable  <- traverse(entries)(decodeRelease).map(_.flatten)
+    yield ReleasePage(entries.size, usable)
 
-  private[releases] def familiesFromAssets(assets: Vector[String]): Vector[String] =
+  def familiesFromAssets(assets: Vector[String]): Vector[String] =
     assets.flatMap(FamilyAsset.stem).distinct.sorted
 
   private def parse(body: String): Either[ReleaseError, Json] = body
     .fromJson[Json]
     .left
-    .map(message => malformed(if message.isEmpty then "invalid JSON" else message))
+    .map(message => malformed(Option(message).map(_.trim).filter(_.nonEmpty).getOrElse("invalid JSON")))
 
-  private def decodeRelease(item: Json): Either[ReleaseError, Option[Release]] =
+  private def decodeRelease(entry: Json): Either[ReleaseError, Option[Release]] =
     for
-      fields <- item.asObject.toRight(malformed("release entry is not an object"))
+      fields <- entry.asObject.toRight(malformed("release entry is not an object"))
       draft  <- optionalBool(fields, "draft")
       tag    <- optionalString(fields, "tag_name")
       name   <- optionalString(fields, "name")
@@ -146,7 +146,7 @@ private[releases] object ReleasePageDecoder:
       case None         => Right(Vector.empty)
       case Some(assets) => assets.asArray
           .toRight(malformed("field assets: expected an array"))
-          .flatMap(entries => traverse(entries.toVector)(assetName))
+          .flatMap(entries => traverse(entries)(assetName))
 
   private def assetName(asset: Json): Either[ReleaseError, String] =
     asset.asObject.toRight(malformed("asset entry is not an object")).flatMap(optionalString(_, "name"))
@@ -157,9 +157,6 @@ private[releases] object ReleasePageDecoder:
   private def optionalBool(fields: Json.Obj, key: String): Either[ReleaseError, Boolean] =
     optional(fields, key, false, "a boolean")(_.asBoolean)
 
-  // A field that is absent or `null` is not present: callers then take their default.
-  private def present(fields: Json.Obj, key: String): Option[Json] = fields.get(key).filterNot(_ == Json.Null)
-
   // A non-present field takes `default`; a present one must project to `A` or it is a decode error.
   private def optional[A](fields: Json.Obj, key: String, default: A, kind: String)(
       project: Json => Option[A],
@@ -167,8 +164,11 @@ private[releases] object ReleasePageDecoder:
     case None        => Right(default)
     case Some(value) => project(value).toRight(malformed(s"field $key: expected $kind"))
 
+  // A field that is absent or `null` is not present: callers then take their default.
+  private def present(fields: Json.Obj, key: String): Option[Json] = fields.get(key).filterNot(_ == Json.Null)
+
   /** Applies `f` in order, stopping at the first error. */
-  private def traverse[A, B](items: Vector[A])(
+  private def traverse[A, B](items: IndexedSeq[A])(
       f: A => Either[ReleaseError, B],
   ): Either[ReleaseError, Vector[B]] =
     val out                                               = Vector.newBuilder[B]

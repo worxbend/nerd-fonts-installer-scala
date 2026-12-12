@@ -14,21 +14,21 @@ import zio.ZIO
  *
  * Only "does not exist" moves on to the next candidate. A candidate that exists but fails to read, parse or
  * validate is returned as the error, never skipped: silently falling through to a later file would hide the
- * broken file the user most likely meant to use. A candidate whose parent chain hits a regular file (the read
- * fails with "Not a directory") cannot exist either, so it is skipped too; any other unreadable candidate,
- * such as one denied by permissions, stays fatal.
+ * broken file the user most likely meant to use. A candidate whose parent chain hits a non-directory entry
+ * (the read fails with "Not a directory") cannot exist either, so it is skipped too; any other unreadable
+ * candidate, such as one denied by permissions, stays fatal.
  */
 object ConfigDiscovery:
   /**
    * Loads the first candidate of [[ConfigLocations.candidates]] that exists.
    *
    * `load` must report a missing file as [[ConfigError.NotFound]]. That case, and an [[ConfigError.Unreadable]]
-   * under a regular-file parent (ENOTDIR), move on to the next candidate; any other error fails the effect. The
-   * result is `None` when no candidate exists. Production passes [[ConfigLoader.load]].
+   * under a non-directory parent (ENOTDIR), move on to the next candidate; any other error fails the effect.
+   * The result is `None` when no candidate exists. Defaults to [[ConfigLoader.load]].
    */
   def discover(
       env: Environment,
-      load: os.Path => IO[ConfigError, InstallConfig],
+      load: os.Path => IO[ConfigError, InstallConfig] = ConfigLoader.load,
   ): IO[ConfigError, Option[DiscoveredConfig]] =
     ConfigLocations.candidates(env).flatMap(firstExisting(_, load))
 

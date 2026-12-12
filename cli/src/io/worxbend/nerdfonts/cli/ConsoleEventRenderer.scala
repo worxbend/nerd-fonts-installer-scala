@@ -52,7 +52,7 @@ final class ConsoleEventRenderer(out: PrintWriter, err: PrintWriter, colours: Co
   private def linkText(url: DownloadUrl): String     = paint(url.value, link)
   private def pathText(value: os.Path): String       = paint(value.toString, path)
 
-  // `TerminalSafe` first: a family name (`FamilyName.parse` allows control characters) or a zip entry name
+  // `TerminalSafe` first: a family name (`FamilyName.parse` allows control characters) or a path/cause
   // from a hostile release can carry a raw escape character, and `Plain` mode — `NO_COLOR`, `TERM=dumb`, or
   // stdin/stdout not both terminals with no colour override (SPEC §3.3; a redirected stderr alone keeps
   // `Ansi`) — has no other defence between upstream data and a real terminal. `Sanitize`, not

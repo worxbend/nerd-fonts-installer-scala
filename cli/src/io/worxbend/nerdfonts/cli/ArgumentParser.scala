@@ -89,10 +89,9 @@ private[cli] object ArgumentParser:
     case -1    => (token, None)
     case index => (token.substring(0, index), Some(token.substring(index + 1)))
 
-  // A token that does not start with `-`, or the bare `-`, is a positional argument.
   private def isPositional(token: String): Boolean = !token.startsWith("-") || token == "-"
 
-  // The accepted set of boolean flag values.
+  // Matches Go's `strconv.ParseBool` spellings so inline `--flag=<bool>` stays compatible with CLI conventions.
   private def parseBoolean(raw: String): Option[Boolean] = raw match
     case "1" | "t" | "T" | "TRUE" | "true" | "True"    => Some(true)
     case "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false)
@@ -100,8 +99,8 @@ private[cli] object ArgumentParser:
 
   private def stop(outcome: TerminalOutcome): Step = Step.Done(ParseResult.Terminal(outcome))
 
-  private def notDefined(flag: String): String    =
-    s"flag provided but not defined: ${TerminalSafe.sanitize(flag)}"
+  private def notDefined(name: String): String    =
+    s"flag provided but not defined: ${TerminalSafe.sanitize(name)}"
   private def needsArgument(name: String): String = s"flag needs an argument: $name"
 
   private def invalidBoolean(name: String, raw: String): String =

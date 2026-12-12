@@ -92,12 +92,13 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
       )
 
   private def drain(process: Process, spec: ProcessSpec): IO[ProcessError, String] = spec.stdout match
-    case Stdout.Capture => ZIO
-        .attemptBlockingIO:
-          Using.resource(process.getInputStream)(in => String(in.readAllBytes(), StandardCharsets.UTF_8))
-        .mapError(failed(spec))
-        .fork
-        .flatMap(_.join)
+    case Stdout.Capture => ZIO.uninterruptibleMask: restore =>
+        ZIO
+          .attemptBlockingIO:
+            Using.resource(process.getInputStream)(in => String(in.readAllBytes(), StandardCharsets.UTF_8))
+          .mapError(failed(spec))
+          .fork
+          .flatMap(fiber => restore(fiber.join).onInterrupt(_ => fiber.interruptFork))
     case Stdout.Inherit => ZIO.succeed("")
 
   // SIGKILLs a still-running child and its descendants (SIGTERM alone can be ignored) and waits, bounded, for

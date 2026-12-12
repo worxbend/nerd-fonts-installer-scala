@@ -2,15 +2,21 @@ package io.worxbend.nerdfonts.config
 
 import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.fonts.InstallConfig
+import io.worxbend.nerdfonts.http.BoundedInputStream
+import io.worxbend.nerdfonts.http.ByteLimit
+import io.worxbend.nerdfonts.http.Overflow
 
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.nio.file.NoSuchFileException
+
+import scala.util.Using
 
 import zio.Chunk
 import zio.Config
 import zio.ConfigProvider
 import zio.IO
 import zio.ZIO
-import zio.config.typesafe.TypesafeConfigProvider
 
 /**
  * Turns a config file path into a validated `InstallConfig`: pick the format by extension, read the bytes,
@@ -21,6 +27,10 @@ import zio.config.typesafe.TypesafeConfigProvider
  * every other failure.
  */
 object ConfigLoader:
+  // Bounds an untrusted config file (or symlink to `/dev/zero`) before it can exhaust the heap; matches
+  // snakeyaml-engine's own 3 MiB code-point ceiling with headroom for UTF-8.
+  private val maxConfigBytes: ByteLimit = ByteLimit.mebibytes(4)
+
   /**
    * Loads and validates the config file at `path`. The steps run in order and the first failure wins:
    *   - `UnsupportedFormat` when the extension is not a supported one; checked before the file is opened,
@@ -31,7 +41,7 @@ object ConfigLoader:
    *   - `Invalid` when the decoded document breaks a validation rule (§4).
    *
    * Which of these discovery may skip is decided by `ConfigDiscovery` (`NotFound`, and an `Unreadable` under a
-   * regular-file parent); every case stays distinguishable so it can.
+   * non-directory parent); every case stays distinguishable so it can.
    */
   def load(path: os.Path): IO[ConfigError, InstallConfig] =
     for
@@ -42,10 +52,17 @@ object ConfigLoader:
     yield config
 
   private def read(path: os.Path): IO[ConfigError, String] = ZIO
-    .attemptBlockingIO(os.read(path))
+    .attemptBlockingIO:
+      Using.resource(BoundedInputStream(Files.newInputStream(path.toNIO), maxConfigBytes, Overflow.Reject)):
+        capped =>
+          val bytes = capped.readAllBytes()
+          if capped.exceeded then
+            Left(ConfigError.Unreadable(path, s"exceeds ${maxConfigBytes.render} byte limit"))
+          else Right(String(bytes, StandardCharsets.UTF_8))
     .mapError:
       case _: NoSuchFileException => ConfigError.NotFound(path)
       case error                  => ConfigError.Unreadable(path, Diagnostics.describe(error))
+    .absolve
 
   // A malformed file fails one of two ways: the provider throws while parsing (YAML -> snakeyaml's
   // `ParserException` or `HardenedYaml`'s environment rejection, HOCON/JSON -> Typesafe
@@ -62,8 +79,7 @@ object ConfigLoader:
     boundedByResources(
       format match
         case ConfigFormat.Yaml                      => HardenedYaml.provider(text)
-        case ConfigFormat.Json | ConfigFormat.Hocon =>
-          TypesafeConfigProvider.fromTypesafeConfig(HardenedHocon.parse(text)),
+        case ConfigFormat.Json | ConfigFormat.Hocon => HardenedHocon.provider(text),
     ),
   )
 
@@ -93,7 +109,7 @@ object ConfigLoader:
     def at(path: Chunk[String], message: String): String =
       val detail = firstLine(message)
       if path.isEmpty then detail else s"$detail at '${path.mkString(".")}'"
-    def lines(error: Config.Error): List[String]         = error match
+    def lines(current: Config.Error): List[String]       = current match
       case Config.Error.MissingData(path, message)          => List(at(path, message))
       case Config.Error.InvalidData(path, message)          => List(at(path, message))
       case Config.Error.SourceUnavailable(path, message, _) => List(at(path, message))
