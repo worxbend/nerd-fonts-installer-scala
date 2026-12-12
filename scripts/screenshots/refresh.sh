@@ -54,14 +54,22 @@ render "${work}/help.txt" "${out}/cli-help.svg" --title "nerd-fonts-installer --
 # --- cli-dry-run ------------------------------------------------------------------------------------------
 {
   prompt "nerd-fonts-installer --config config.example.yaml --dry-run"
-  (cd "${repo}" && env HOME=/home/dev FORCE_COLOR=1 "${binary}" --config config.example.yaml --dry-run 2>&1)
+  (
+    cd "${repo}" || exit 1
+    unset NO_COLOR CLICOLOR_FORCE NERD_FONTS_INSTALLER_BASE_URL NERD_FONTS_INSTALLER_CONFIG XDG_CONFIG_HOME
+    env HOME=/home/dev TERM=xterm-256color FORCE_COLOR=1 "${binary}" --config config.example.yaml --dry-run 2>&1
+  )
 } > "${work}/dry-run.txt"
 render "${work}/dry-run.txt" "${out}/cli-dry-run.svg" --title "nerd-fonts-installer --dry-run"
 
 # --- cli-font-names ---------------------------------------------------------------------------------------
 # The whole listing is captured to a file first so `head` never closes the pipe under the binary; a
 # successful run also refreshes the fixture that offline runs fall back to.
-if (cd "${work}/cwd" && env HOME="${work}/home" "${binary}" --font-names > "${work}/font-names.full" 2> "${work}/font-names.err"); then
+if (
+  cd "${work}/cwd" || exit 1
+  unset NO_COLOR CLICOLOR_FORCE NERD_FONTS_INSTALLER_BASE_URL NERD_FONTS_INSTALLER_CONFIG XDG_CONFIG_HOME
+  env HOME="${work}/home" "${binary}" --font-names > "${work}/font-names.full" 2> "${work}/font-names.err"
+); then
   head -20 "${work}/font-names.full" > "${fixtures}/font-names.txt"
   echo "font names: live run (fixture refreshed)"
 else

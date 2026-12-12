@@ -59,10 +59,21 @@ final class FontInstaller(
    * (§6.3, §6.8). `sink.emit` calls are serialised, so the sink sees one call at a time, in order.
    */
   def install(request: InstallRequest, sink: InstallEventSink): IO[InstallError, Unit] =
+    install(request, sink, ZIO.unit)
+
+  /**
+   * Test seam running `onStaging` immediately after the staging directory is created and registered for
+   * cleanup, before extraction starts, so tests can coordinate inside the staging window deterministically.
+   */
+  private[install] def install(
+      request: InstallRequest,
+      sink: InstallEventSink,
+      onStaging: UIO[Unit],
+  ): IO[InstallError, Unit] =
     val planned = plan(request)
     request.dryRun match
       case DryRun.Enabled  => describe(planned, request, sink)
-      case DryRun.Disabled => execute(planned, request, sink)
+      case DryRun.Disabled => execute(planned, request, sink, onStaging)
 
   private def describe(plan: InstallPlan, request: InstallRequest, sink: InstallEventSink): UIO[Unit] =
     ZIO.foreachDiscard(plan.families)(family =>
@@ -83,13 +94,14 @@ final class FontInstaller(
       plan: InstallPlan,
       request: InstallRequest,
       sink: InstallEventSink,
+      onStaging: UIO[Unit],
   ): IO[InstallError, Unit] =
     for
       semaphore <- Semaphore.make(1)
       emit       = (event: InstallEvent) => semaphore.withPermit(ZIO.blocking(ZIO.succeed(sink.emit(event))))
       _         <- createRoot(request.root)
       digests   <- fetchDigests(request.selector, emit)
-      _         <- installAll(plan, request.root, digests, emit)
+      _         <- installAll(plan, request.root, digests, emit, onStaging)
       _         <- refreshCache(request, emit)
     yield ()
 
@@ -123,9 +135,10 @@ final class FontInstaller(
       root: os.Path,
       digests: Map[FamilyName, Sha256Digest],
       emit: FontInstaller.Emit,
+      onStaging: UIO[Unit],
   ): IO[InstallError, Unit] = ZIO
     .foreachParDiscard(plan.families)(family =>
-      installFamily(FontInstaller.FamilyJob(family, root, digests.get(family.name)), emit)
+      installFamily(FontInstaller.FamilyJob(family, root, digests.get(family.name)), emit, onStaging)
         .mapError(InstallError.Family(family.name, _)),
     )
     .withParallelism(parallelism(plan))
@@ -145,6 +158,7 @@ final class FontInstaller(
   private def installFamily(
       job: FontInstaller.FamilyJob,
       emit: FontInstaller.Emit,
+      onStaging: UIO[Unit],
   ): IO[FamilyInstallError, Unit] =
     val planned = job.planned
     for
@@ -152,7 +166,7 @@ final class FontInstaller(
       _ <- withTempZip(zip =>
              ZIO.scoped(
                Deadline.awaited(familyDeadline, FamilyInstallError.TimedOut(familyDeadline))(
-                 installArchive(job, zip),
+                 installArchive(job, zip, onStaging),
                ),
              ),
            )
@@ -162,6 +176,7 @@ final class FontInstaller(
   private def installArchive(
       job: FontInstaller.FamilyJob,
       zip: os.Path,
+      onStaging: UIO[Unit],
   ): ZIO[Scope, FamilyInstallError, Unit] =
     val planned = job.planned
     for
@@ -169,6 +184,7 @@ final class FontInstaller(
       actual  <- ArchiveDownload.fetchHashed(http, planned.url, limits.download, archive)
       _       <- verify(actual, job.expected)
       staging <- ZIO.acquireRelease(createStaging(job.root, planned.name))(Cleanup.removeTree)
+      _       <- onStaging
       _       <- extractAndSwap(archive, staging, planned.targetDir)
     yield ()
 

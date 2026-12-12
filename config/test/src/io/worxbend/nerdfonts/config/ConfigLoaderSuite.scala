@@ -128,9 +128,34 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         assertTrue(families(config) == Right(Vector("Hack"))),
       )
     ,
+    test("decodes a leading-dot .yaml filename as YAML"):
+      loaded(".yaml", "families: [Hack]\n").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
+    test("decodes a leading-dot .json filename as JSON"):
+      loaded(".json", """{"families":["Hack"]}""").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
     test("coerces a bare scalar where a family list is expected into a one-element list"):
       loaded("fonts.yaml", "families: FiraCode\n").map(config =>
         assertTrue(families(config) == Right(Vector("FiraCode"))),
+      )
+    ,
+    test("coerces a bare HOCON scalar where a family list is expected into a one-element list"):
+      loaded("fonts.conf", "families = FiraCode\n").map(config =>
+        assertTrue(families(config) == Right(Vector("FiraCode"))),
+      )
+    ,
+    test("coerces a bare JSON scalar where a family list is expected into a one-element list"):
+      loaded("fonts.json", """{"families":"FiraCode"}""").map(config =>
+        assertTrue(families(config) == Right(Vector("FiraCode"))),
+      )
+    ,
+    test("coerces a numeric family entry to a string"):
+      loaded("fonts.yaml", "families: [3270]\n").map(config =>
+        assertTrue(families(config) == Right(Vector("3270"))),
       )
     ,
     test("accepts an unknown key rather than rejecting it"):
@@ -197,6 +222,14 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
       )
     ,
+    test("a null release field leaves the release selector at its default"):
+      loaded("fonts.yaml", "release: null\nfamilies: [Hack]\n").map(config =>
+        assertTrue(
+          config.map(_.selector) == Right(ReleaseSelector.Latest),
+          families(config) == Right(Vector("Hack")),
+        ),
+      )
+    ,
     test("an empty JSON object leaves every key absent"):
       loaded("fonts.json", "{}").map(result =>
         assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
@@ -239,6 +272,20 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
             assertTrue(
               result == Left(ConfigError.NotFound(path)),
               result.left.map(_.render) == Left(s"open $path: no such file or directory"),
+            ),
+          )
+      }
+    ,
+    test("a missing file with an unsupported extension is UnsupportedFormat rather than NotFound"):
+      Workspace.use("config-loader") { dir =>
+        val path = dir / "missing.toml"
+        ConfigLoader
+          .load(path)
+          .either
+          .map(result =>
+            assertTrue(
+              result == Left(ConfigError.UnsupportedFormat(path, ".toml")),
+              result.left.map(_.render) == Left(s"$path: unsupported config extension \".toml\""),
             ),
           )
       }
@@ -330,6 +377,9 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     ,
     test("a HOCON value of the wrong type is a one-line Parse error naming the key"):
       wrongType("fonts.conf", "refresh_font_cache = maybe\nfamilies = [Hack]\n")
+    ,
+    test("a JSON value of the wrong type is a one-line Parse error naming the key"):
+      wrongType("fonts.json", """{"refresh_font_cache":"maybe","families":["Hack"]}""")
     ,
     test("a HOCON substitution of a key in the same file still resolves"):
       loaded("fonts.conf", "base = Hack\nfamilies = [${base}]\n").map(config =>

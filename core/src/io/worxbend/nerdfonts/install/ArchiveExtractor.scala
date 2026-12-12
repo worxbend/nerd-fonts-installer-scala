@@ -96,7 +96,7 @@ object ArchiveExtractor:
       limits: SizeLimits,
   ): IO[ArchiveError, ExtractedCount] = ZIO.acquireReleaseWith(acquire)(entries =>
     ZIO.attemptBlockingIO(entries.close()).orDie,
-  )(entries => ZIO.blocking(Session(zip, into, limits, entries).extractEntries(Progress.start)))
+  )(entries => ZIO.blocking(Session(zip, limits, entries, FontOutput(into)).extractEntries(Progress.start)))
 
   /** Runs `block`, turning an `IOException` into the typed error `wrap` builds from its description. */
   private def describingIO[E, A](wrap: String => E)(block: => A): Either[E, A] =
@@ -119,8 +119,13 @@ object ArchiveExtractor:
     case Archive(cap: ByteLimit)  extends EntryCap(cap)
     case FontFile(cap: ByteLimit) extends EntryCap(cap)
 
-  /** One extraction pass: the archive being read, where its fonts go, and its reused scratch buffer. */
-  final private case class Session(zip: os.Path, into: os.Path, limits: SizeLimits, entries: ZipInputStream):
+  /** One extraction pass: entry iteration and byte/entry-cap accounting over `entries`. */
+  final private case class Session(
+      zip: os.Path,
+      limits: SizeLimits,
+      entries: ZipInputStream,
+      output: FontOutput,
+  ):
     private val buffer: Array[Byte]    = new Array[Byte](readBufferSize)
     private val byteBuffer: ByteBuffer = ByteBuffer.wrap(buffer)
 
@@ -195,36 +200,10 @@ object ArchiveExtractor:
     private def drainCapped(name: String, cap: EntryCap): Either[ArchiveError, Long] =
       transferCapped(name, cap)(error => ArchiveError.Open(zip, Diagnostics.describe(error)))(_ => ())
 
-    // The safety-net close in `finally` covers the early exits; the explicit `close` above it is the one whose
-    // error matters.
     private def writeFont(name: String, base: String, cap: EntryCap): Either[ArchiveError, Long] =
-      for
-        target  <- targetOf(base).left.map(cause =>
-                     ArchiveError.Entry(name, ArchiveEntryError.InvalidName(name, cause)),
-                   )
-        channel <- openOutput(target).left.map(ArchiveError.Entry(name, _))
-        written <- writeAndFinalize(channel, target, name, cap)
-      yield written
-
-    private def writeAndFinalize(
-        channel: FileChannel,
-        target: os.Path,
-        name: String,
-        cap: EntryCap,
-    ): Either[ArchiveError, Long] =
-      try
-        for
-          written <- transferCapped(name, cap)(error =>
-                       ArchiveError.Entry(
-                         name,
-                         ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)),
-                       ),
-                     )(read => ArchiveDownload.writeFully(channel, byteBuffer.clear().limit(read)))
-          _       <- sync(channel, target).left.map(ArchiveError.Entry(name, _))
-          _       <- close(channel, target).left.map(ArchiveError.Entry(name, _))
-        yield written
-      finally
-        val _ = catching[IOException](channel.close())
+      output.write(name, base)((writeChunk, onIO) =>
+        transferCapped(name, cap)(onIO)(read => writeChunk(byteBuffer.clear().limit(read))),
+      )
 
     // Reads the current entry capped at `cap.limit + 1`, failing immediately on overflow without passing the
     // excess chunk to `consume` or buffering past the remaining archive budget.
@@ -249,8 +228,62 @@ object ArchiveExtractor:
       case EntryCap.Archive(_)  => ArchiveError.ArchiveTooLarge(zip, limits.archive)
       case EntryCap.FontFile(_) => ArchiveError.Entry(name, ArchiveEntryError.Oversize(name, limits.fontFile))
 
-    private def targetOf(base: String): Either[String, os.Path] =
-      PosixPath.building(into / base).left.map(Diagnostics.describe)
+  /**
+   * Owns the per-entry font target lifecycle under `into`: path construction, symlink-safe creation,
+   * full-drain writes, fsync, explicit close, and wrapping entry-level failures in `ArchiveError.Entry`.
+   */
+  final private case class FontOutput(into: os.Path):
+    def write(name: String, base: String)(
+        transfer: (ByteBuffer => Unit, IOException => ArchiveError) => Either[ArchiveError, Long],
+    ): Either[ArchiveError, Long] =
+      val wrap = wrapEntry(name)
+      for
+        target  <- targetOf(name, base).left.map(wrap)
+        channel <- openOutput(target).left.map(wrap)
+        written <- writeAndFinalize(channel, target, name)(transfer)
+      yield written
+
+    // The normal path closes `channel` once via `close`; `closeOnFailure` acts as the safety net only when
+    // transfer or fsync returns `Left` or throws.
+    private def writeAndFinalize(
+        channel: FileChannel,
+        target: os.Path,
+        name: String,
+    )(
+        transfer: (ByteBuffer => Unit, IOException => ArchiveError) => Either[ArchiveError, Long],
+    ): Either[ArchiveError, Long] =
+      val wrap       = wrapEntry(name)
+      val writeChunk = (chunk: ByteBuffer) => ChannelIO.writeFully(channel, chunk, "font file channel")
+      val onCopyIO   =
+        (error: IOException) => wrap(ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)))
+      closeOnFailure(channel)(
+        for
+          written <- transfer(writeChunk, onCopyIO)
+          _       <- sync(channel, target).left.map(wrap)
+        yield written,
+      ).flatMap(written => close(channel, target).left.map(wrap).map(_ => written))
+
+    private def closeOnFailure[A](channel: FileChannel)(
+        step: => Either[ArchiveError, A],
+    ): Either[ArchiveError, A] =
+      try
+        step match
+          case left @ Left(_) =>
+            closeQuietly(channel)
+            left
+          case right          => right
+      catch
+        case error: Throwable =>
+          closeQuietly(channel)
+          throw error
+
+    private def wrapEntry(name: String)(cause: ArchiveEntryError): ArchiveError =
+      ArchiveError.Entry(name, cause)
+
+    private def targetOf(name: String, base: String): Either[ArchiveEntryError, os.Path] = PosixPath
+      .building(into / base)
+      .left
+      .map(error => ArchiveEntryError.InvalidName(name, Diagnostics.describe(error)))
 
     // `NOFOLLOW_LINKS` refuses a symlink planted at `<into>/<base>` (ELOOP), so a font byte never lands
     // outside `into`; a regular file left there by a duplicate entry is still truncated and overwritten.
@@ -271,6 +304,9 @@ object ArchiveExtractor:
 
     private def close(channel: FileChannel, target: os.Path): Either[ArchiveEntryError, Unit] =
       describingIO(ArchiveEntryError.Finalize(target, _))(channel.close())
+
+    private def closeQuietly(channel: FileChannel): Unit =
+      val _ = catching[IOException](channel.close())
 
   /** The immutable running state threaded through the entry loop. */
   final private case class Progress(extracted: Int, totalBytes: Long, entriesSeen: Int):

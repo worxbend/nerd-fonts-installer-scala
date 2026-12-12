@@ -85,8 +85,9 @@ is tested against a loopback server, everything else against fakes.
 
 | Location | Fake | Used by |
 | --- | --- | --- |
-| `core/test` | `http.InMemoryHttpClient` (routes `Url` → canned response, records requests, serves bodies through the real byte cap) | `core` |
-| `core/test` | `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table) | `core` |
+| `core/test` | `http.InMemoryHttpClient` (routes `Url` → canned response, records requests, serves bodies through the real byte cap) | `core`, `cli` (`AppDependenciesSuite` via `AppDependencies.fromPorts`) |
+| `core/test` | `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table) | `core`, `cli` (`AppDependenciesSuite` via `AppDependencies.fromPorts`) |
+| `core/test` (`private[nerdfonts]`) | `Workspace` (temp directories forced via `EagerAssertion`), `Permissions` (`readOnly`, `skipAsRoot`), `TestValues`, `environment.TestEnvironments` (`failingHome`) | `core`, `config` (`Workspace`, `Permissions`, `TestEnvironments`), `cli` (`Workspace`, `TestValues`) |
 | `core/test` (`install`, package-private) | `FontZips` builds zips in memory, `RecordingSink` records `InstallEventSink` events, `GatedHttpClient` holds chosen requests behind a latch for interrupt and deadline tests | `FontInstallerSuite` |
 | `config/test` | `ConfigFiles.write(dir, name, text)` writes fixtures into a suite's temp directory | `config` |
 | `cli/test` | `Fakes` builds an `AppDependencies` whose effectful seams are `ZIO` fakes and `Fakes.runCli(deps, args*)` captures both streams and the exit code | `cli` |
@@ -115,7 +116,7 @@ scripts/ci/interrupt-smoke.sh out/app/nativeImage.dest/native-executable
 
 `--version` prints `nerd-fonts-installer <version> (<commit>, <date>)`; the commit comes from
 `git rev-parse --short=12 HEAD`, the date from `NERD_FONTS_INSTALLER_BUILD_DATE` (else `unknown`), both
-generated into `cli.BuildInfo` by `build.mill`. The image is built with `--no-fallback`, so a class that
+generated into `cli.BuildInfo` by `build.mill`. The native image has no JVM fallback, so a class that
 needs reflection must be listed in
 `app/resources/META-INF/native-image/io.worxbend/nerd-fonts-installer/reflect-config.json`; the hand-rolled
 parser uses no reflection, so `MainSuite` asserts that file stays empty. `./mill --no-daemon app.writeAssembly`

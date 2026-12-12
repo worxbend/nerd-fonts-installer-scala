@@ -15,8 +15,6 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 
-import scala.annotation.tailrec
-
 import zio.Chunk
 import zio.IO
 import zio.Scope
@@ -94,19 +92,12 @@ private[install] object ArchiveDownload:
     )
 
   private def hashAndWrite(chunk: Chunk[Byte], digest: MessageDigest, channel: FileChannel): Unit =
-    chunk match
+    val buffer = chunk match
       case bytes: Chunk.ByteArray =>
         digest.update(bytes.array, bytes.offset, bytes.length)
-        writeFully(channel, ByteBuffer.wrap(bytes.array, bytes.offset, bytes.length))
+        ByteBuffer.wrap(bytes.array, bytes.offset, bytes.length)
       case other                  =>
         val bytes = other.toArray
         digest.update(bytes)
-        writeFully(channel, ByteBuffer.wrap(bytes))
-
-  /** Writes every remaining byte of `buffer`, throwing if the channel makes no progress. */
-  @tailrec
-  private[install] def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit =
-    if buffer.hasRemaining then
-      val wrote = channel.write(buffer)
-      if wrote <= 0 then throw IOException("zip channel write made no progress")
-      writeFully(channel, buffer)
+        ByteBuffer.wrap(bytes)
+    ChannelIO.writeFully(channel, buffer, "zip channel")

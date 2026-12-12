@@ -16,6 +16,18 @@ All notable changes to this project are documented here. The format follows
 - `ReleaseSelection.fromListing`, which picks a release from an already-fetched listing.
 - `HttpError.timedOut`, the shared constructor for a deadline-expiry transport error.
 - `ConfigError.configPath`, the config file an error is about (`None` only for `NoWorkingDirectory`).
+- `Environment.withHomeDirectory`, an extension that overrides `homeDirectory` with an
+  `Either[PathError, Option[os.Path]]` while forwarding all other reads (`Environment.fixed` keeps
+  `Option[os.Path]` for compatibility).
+- `InstallConfig.fromValidated`, which builds an `InstallConfig` from already-validated domain values while
+  still enforcing the non-empty and duplicate-free family invariants.
+- `InstallRequest.fromConfig`, which builds an `InstallRequest` from a validated `InstallConfig` and an
+  expanded `os.Path` destination.
+- `ReleaseUrls.base` (exposing the normalised releases base `Url`) and value-based equality (`equals`,
+  `hashCode`, `toString`) on `ReleaseUrls`.
+- `AppDependencies.fromPorts`, which wires `AppDependencies` from caller-supplied `HttpClient` and
+  `ProcessRunner` ports and explicit terminal state without starting Netty, probing `System.console()`, or
+  reading `NERD_FONTS_INSTALLER_BASE_URL`.
 
 ### Changed
 
@@ -48,6 +60,17 @@ All notable changes to this project are documented here. The format follows
   the remaining archive byte budget during inflation.
 - Deeply nested or expanding config files and release JSON are bounded and fail as parse or decode errors
   instead of exhausting the stack or heap.
+- `ZioHttpClient` refuses an HTTPS redirect to plain `http` (or any non-`https` scheme, regardless of scheme
+  casing) as `HttpError.Transport` without contacting the target, and rejects relative or non-HTTP(S)
+  initial request URLs as `HttpError.Transport`.
+- Cross-origin redirects strip `Host` (case-insensitively) alongside `Authorization`, `Proxy-Authorization`,
+  and `Cookie` so Netty populates the redirect target's `host:port`, and compare origins by normalised scheme,
+  case-folded host, and effective port.
+- `JdkProcessRunner.lookPath` rejects bare `.` and `..` command names before searching `PATH` (in addition to
+  ignoring empty and relative `PATH` entries), preventing relative-segment normalisation from resolving an
+  unintended executable or parent directory.
+- Excluded `io.netty:netty-pkitesting` (and its BouncyCastle test-certificate transitive dependencies) from
+  the `zio-http` dependency; TLS verification uses the JDK trust store via `ClientSSLConfig.FromJavaxNetSsl()`.
 
 ### Fixed
 
@@ -56,6 +79,16 @@ All notable changes to this project are documented here. The format follows
   crashing with a defect.
 - An interrupt (SIGINT) is reported as interrupted, with exit 1, in every phase, including dependency
   construction and while a sibling fails with a defect.
+- `ZioHttpClient` normalises uppercase and mixed-case `http`/`https` schemes on initial URLs and redirect
+  targets (avoiding zio-http's `Scheme.Custom` fallback, which lacks a default port in `NettyConnectionPool`),
+  resolves protocol-relative `Location` headers (`//host/path`) against the request scheme while rejecting
+  empty or hostless authorities (`///path`, `//`), and resolves relative `Location` references per RFC 3986
+  §5.2 (dot segments, trailing slashes, and empty-path `?query`/`#frag` references).
+- `ZioHttpClient` uses a bounded dynamic connection pool (0–8 connections, 30 s idle TTL) and
+  `NettyConfig.defaultWithFastShutdown` instead of zio-http's default fixed 10-connection pool and 2-second
+  shutdown quiet period when a `Scope` closes.
+- `Main.runApp` forks `Cli.run` inside `ZIO.uninterruptibleMask` and interrupts and awaits the child fiber on
+  outer interruption (such as SIGTERM) before flushing `stdout`/`stderr` and unwinding the outer `Scope`.
 
 ## [1.0.1] - 2026-10-13
 

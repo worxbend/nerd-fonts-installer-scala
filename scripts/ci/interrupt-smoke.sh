@@ -89,8 +89,13 @@ YAML
 # Job control gives the background binary its own process group with SIGINT at the default disposition;
 # without it a non-interactive shell starts `&` jobs with SIGINT ignored and `kill -INT` would be dropped.
 set -m
-env NERD_FONTS_INSTALLER_BASE_URL="http://127.0.0.1:${port}" TMPDIR="${work}/tmp" \
-  "${binary}" --config "${work}/config.yaml" > "${work}/stdout" 2> "${work}/stderr" &
+(
+  unset FORCE_COLOR CLICOLOR_FORCE
+  export NO_COLOR=1
+  export NERD_FONTS_INSTALLER_BASE_URL="http://127.0.0.1:${port}"
+  export TMPDIR="${work}/tmp"
+  exec "${binary}" --config "${work}/config.yaml"
+) > "${work}/stdout" 2> "${work}/stderr" &
 app_pid=$!
 set +m
 

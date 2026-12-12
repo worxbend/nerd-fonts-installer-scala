@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.cli
 
+import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
@@ -9,7 +10,10 @@ import io.worxbend.nerdfonts.environment.Environment
 import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.fonts.DryRun
+import io.worxbend.nerdfonts.fonts.RefreshFontCache
+import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.install.InstallError
+import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.releases.ReleaseError
 
 import zio.Cause
@@ -23,6 +27,13 @@ import zio.test.assertTrue
 object ApplicationSuite extends ZIOSpecDefault:
   private val explicit = options(explicitConfig = Some("fonts.yaml"))
 
+  private def failingPaddedEnvDeps: AppDependencies =
+    val env = environment(Map(ConfigLocations.configVariable -> "  missing.yaml  "))
+    deps(env).copy(
+      loadConfig = path => ZIO.fail(ConfigError.NotFound(path)),
+      discoverConfig = () => ZIO.dieMessage("discovery must not run when the override is set"),
+    )
+
   override def spec: Spec[TestEnvironment, Any] = suite("Application")(
     test("font names is FontNamesPrinted"):
       application(options(mode = CliMode.FontNames), deps())
@@ -34,6 +45,25 @@ object ApplicationSuite extends ZIOSpecDefault:
     test("a dry run is DryRunPrinted"):
       application(explicit.copy(dryRun = DryRun.Enabled), withConfig())
         .map(result => assertTrue(result == Right(AppOutcome.DryRunPrinted)))
+    ,
+    test("installing forwards the config fields, expanded destination, and dry-run flag to the installer"):
+      val cfg       = config(tagged("v3.3.0"), "~/fonts", "FiraCode", "Meslo")
+        .copy(refreshFontCache = RefreshFontCache.Disabled)
+      val (d, seen) = recordingInstall(deps().copy(loadConfig = _ => ZIO.succeed(cfg)))
+      application(explicit.copy(dryRun = DryRun.Enabled), d).map(result =>
+        assertTrue(
+          result == Right(AppOutcome.DryRunPrinted),
+          seen.get() == Some(
+            InstallRequest(
+              ReleaseSelector.Tagged(tag("v3.3.0")),
+              home / "fonts",
+              Vector(family("FiraCode"), family("Meslo")),
+              RefreshFontCache.Disabled,
+              DryRun.Enabled,
+            ),
+          ),
+        ),
+      )
     ,
     test("an explicit config failure carries the raw path"):
       val d = deps().copy(loadConfig = path => ZIO.fail(ConfigError.NotFound(path)))
@@ -90,6 +120,26 @@ object ApplicationSuite extends ZIOSpecDefault:
       val d   =
         deps(env).copy(discoverConfig = () => ZIO.succeed(Some(DiscoveredConfig(cwd / "x.yaml", hackConfig))))
       application(options(), d).map(result => assertTrue(result == Right(AppOutcome.Installed)))
+    ,
+    test("a failing padded environment override in install mode skips discovery and exits 1"):
+      val expected = AppFailure.Config(ConfigError.NotFound(cwd / "missing.yaml"), "missing.yaml")
+      application(options(), failingPaddedEnvDeps).map(result =>
+        assertTrue(
+          result == Left(expected),
+          ExitCode.of(result) == 1,
+          expected.render == "load config missing.yaml: open missing.yaml: no such file or directory",
+        ),
+      )
+    ,
+    test("a failing padded environment override in font-names mode skips discovery and exits 1"):
+      val expected = AppFailure.Config(ConfigError.NotFound(cwd / "missing.yaml"), "missing.yaml")
+      application(options(mode = CliMode.FontNames), failingPaddedEnvDeps).map(result =>
+        assertTrue(
+          result == Left(expected),
+          ExitCode.of(result) == 1,
+          expected.render == "load config missing.yaml: open missing.yaml: no such file or directory",
+        ),
+      )
     ,
     test("a discovery failure is reported as such"):
       val cause = ConfigError.NoWorkingDirectory(EnvironmentError.NoWorkingDirectory("gone"))

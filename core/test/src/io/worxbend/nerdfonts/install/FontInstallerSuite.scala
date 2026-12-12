@@ -30,6 +30,7 @@ import io.worxbend.nerdfonts.releases.ReleaseUrls
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,11 +46,16 @@ import zio.Duration
 import zio.Promise
 import zio.Ref
 import zio.Task
+import zio.UIO
 import zio.ZIO
+import zio.ZLayer
 import zio.stream.ZStream
+import zio.test.Annotations
+import zio.test.Live
 import zio.test.SmartAssertionOps
 import zio.test.Spec
 import zio.test.TestAspect
+import zio.test.TestClock
 import zio.test.TestEnvironment
 import zio.test.TestLensAnyOps
 import zio.test.TestLensEitherOps
@@ -134,6 +140,16 @@ object FontInstallerSuite extends ZIOSpecDefault:
 
   private def fcCacheAnswering(script: Script): FakeProcessRunner =
     FakeProcessRunner(Vector(script), Map("fc-cache" -> os.Path("/usr/bin/fc-cache")))
+
+  /** Advances `clock` to the earliest scheduled sleep strictly preceding `ceiling`. */
+  private def advanceToNextSleepBefore(clock: TestClock, ceiling: Instant): UIO[Unit] =
+    for
+      sleeps <- clock.sleeps.repeatUntil(_.exists(_.isBefore(ceiling)))
+      target  = sleeps.filter(_.isBefore(ceiling)).min
+      now    <- clock.instant
+      delta   = java.time.Duration.between(now, target)
+      _      <- clock.adjust(if delta.isNegative then java.time.Duration.ZERO else delta)
+    yield ()
 
   /**
    * Serves `body` as Hack's download and checks the run fails with a copy error naming the temp zip, that
@@ -294,7 +310,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         }
       }
     ,
-    test("installs many families concurrently with every line intact and each Started before its Installed"):
+    test("installs many families concurrently with every line intact and each Started before its Installed")(
       inWorkspace { (ws, root) =>
         val names     = Vector("Hack", "JetBrainsMono", "FiraCode", "Inter", "Noto")
         val families  = names.map(family)
@@ -338,8 +354,8 @@ object FontInstallerSuite extends ZIOSpecDefault:
             sink.events.size == 1 + 2 * names.size,
             sink.events.distinct.size == sink.events.size,
           )
-      }
-    ,
+      },
+    ) @@ TestAspect.withLiveClock,
     test("one failing family fails the run, names the family, and leaves the finished family installed"):
       inWorkspace { (ws, root) =>
         val inter    = family("Inter")
@@ -362,7 +378,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         }
       }
     ,
-    test("a failing sibling interrupts a still-downloading family, which cleans up and is not installed"):
+    test("a failing sibling interrupts a still-downloading family, which cleans up and is not installed")(
       inWorkspace { (ws, root) =>
         val inter       = family("Inter")
         // Inter's 404 is held until Hack's body is actually being read, so the failure always interrupts a
@@ -389,9 +405,9 @@ object FontInstallerSuite extends ZIOSpecDefault:
               !os.exists(root / "Hack"),
             )
           }
-      }
-    ,
-    test("an interrupted family's response scope is closed by the time install returns"):
+      },
+    ) @@ TestAspect.withLiveClock,
+    test("an interrupted family's response scope is closed by the time install returns")(
       inWorkspace { (ws, root) =>
         val inter       = family("Inter")
         val hackStarted = CountDownLatch(1)
@@ -418,9 +434,9 @@ object FontInstallerSuite extends ZIOSpecDefault:
               closed.get(),
             )
           }
-      }
-    ,
-    test("an interrupted family's response scope closes only after its uninterruptible step has finished"):
+      },
+    ) @@ TestAspect.withLiveClock,
+    test("an interrupted family's response scope closes only after its uninterruptible step has finished")(
       inWorkspace { (ws, root) =>
         val inter       = family("Inter")
         val hackBlocked = CountDownLatch(1)
@@ -454,8 +470,8 @@ object FontInstallerSuite extends ZIOSpecDefault:
               stagingDirs(root).isEmpty,
             )
           }
-      }
-    ,
+      },
+    ) @@ TestAspect.withLiveClock,
     test("a root where the staging directory cannot be created fails with Staging and removes the temp zip")(
       inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.makeDir.all(root)) *>
@@ -591,6 +607,44 @@ object FontInstallerSuite extends ZIOSpecDefault:
               s"install Nerd Font family Hack: checksum mismatch for Hack: downloaded sha256 ${FontZips.digest(zip).value}, expected ${"a" * 64}",
             ),
             !os.exists(root / "Hack"),
+            tempZips(ws).isEmpty,
+          )
+        }
+      }
+    ,
+    test("a checksum mismatch leaves a pre-existing family directory untouched"):
+      inWorkspace { (ws, root) =>
+        val zip      = FontZips.family("Hack")
+        val manifest = Response.ok(s"${"a" * 64}  Hack.zip\n")
+        val http     = InMemoryHttpClient(Map(manifestUrl -> manifest, downloadUrl("Hack") -> Response.ok(zip)))
+        ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *>
+          installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
+            assertTrue(
+              result == Left(
+                InstallError.Family(
+                  hack,
+                  FamilyInstallError.ChecksumMismatch(FontZips.digest(zip), digest("a" * 64)),
+                ),
+              ),
+              os.read(root / "Hack" / "old.ttf") == "old",
+              !os.exists(root / "Hack" / "Hack.ttf"),
+              stagingDirs(root).isEmpty,
+              tempZips(ws).isEmpty,
+            )
+          }
+      }
+    ,
+    test("installing an empty family list creates the root, fetches the manifest, and succeeds"):
+      inWorkspace { (ws, root) =>
+        val sink = RecordingSink()
+        val http = InMemoryHttpClient(Map(manifestUrl -> Response.ok("")))
+        installer(ws, http).install(request(root, Vector.empty), sink).either.map { result =>
+          assertTrue(
+            result == Right(()),
+            os.isDir(root),
+            os.list(root).isEmpty,
+            sink.events.isEmpty,
+            http.requests.map(_.url) == Vector(manifestUrl),
             tempZips(ws).isEmpty,
           )
         }
@@ -965,16 +1019,21 @@ object FontInstallerSuite extends ZIOSpecDefault:
     ,
     test("interrupting the install while the staging directory exists removes it and the temp zip"):
       inWorkspace { (ws, root) =>
-        // Twenty thousand entries keep extraction busy for hundreds of milliseconds, so the 10 ms poll below
-        // sees the staging directory and the interrupt lands between entries, well before the swap.
-        val manyFonts = FontZips.stored((1 to 20000).map(i => s"F$i.ttf" -> "font")*)
-        val http      =
-          InMemoryHttpClient(Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.ok(manyFonts)))
+        val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         for
-          fiber <- installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).fork
-          _     <- awaitCondition("the staging directory to exist")(stagingDirs(root).nonEmpty)
-          exit  <- fiber.interrupt
+          stagingCreated <- Promise.make[Nothing, Unit]
+          fiber          <- installer(ws, http)
+                              .install(
+                                request(root, Vector(hack)),
+                                RecordingSink(),
+                                onStaging = stagingCreated.succeed(()) *> ZIO.never,
+                              )
+                              .fork
+          _              <- stagingCreated.await
+          stagingExists   = stagingDirs(root).nonEmpty
+          exit           <- fiber.interrupt
         yield assertTrue(
+          stagingExists,
           exit.isInterrupted,
           stagingDirs(root).isEmpty,
           tempZips(ws).isEmpty,
@@ -982,7 +1041,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         )
       }
     ,
-    test("the per-family deadline yields TimedOut with the temp zip removed"):
+    test("the per-family deadline yields TimedOut with the temp zip removed")(
       inWorkspace { (ws, root) =>
         val http = InMemoryHttpClient(
           Map(
@@ -1001,9 +1060,9 @@ object FontInstallerSuite extends ZIOSpecDefault:
               stagingDirs(root).isEmpty,
             )
           }
-      }
-    ,
-    test("a per-family deadline on a stalling download ends its read before the response scope closes"):
+      },
+    ) @@ TestAspect.withLiveClock,
+    test("a per-family deadline on a stalling download ends its read before the response scope closes")(
       inWorkspace { (ws, root) =>
         for
           started <- Promise.make[Nothing, Unit]
@@ -1022,61 +1081,80 @@ object FontInstallerSuite extends ZIOSpecDefault:
           stagingDirs(root).isEmpty,
           !os.exists(root / "Hack"),
         )
-      }
-    ,
+      },
+    ) @@ TestAspect.withLiveClock,
     test("a per-family deadline on a stalling download cancels an in-flight sibling and cleans up"):
-      inWorkspace { (ws, root) =>
-        val inter           = family("Inter")
-        val startedOrder    = ConcurrentLinkedQueue[FamilyName]()
-        val firstFamily     = AtomicReference[Option[FamilyName]](None)
-        val firstEnteredGet = CountDownLatch(1)
-        val sink            = RecordingSink:
-          case InstallEvent.Started(name, _) =>
-            val _ = startedOrder.add(name)
-            if !firstFamily.compareAndSet(None, Some(name)) then
-              firstEnteredGet.await()
-              Thread.sleep(150L)
-          case _                             => ()
-        for
-          hackStarted  <- Promise.make[Nothing, Unit]
-          hackLog      <- Ref.make(Vector.empty[String])
-          interStarted <- Promise.make[Nothing, Unit]
-          interLog     <- Ref.make(Vector.empty[String])
-          canned        = InMemoryHttpClient(Map(manifestUrl -> noManifest))
-          http          = TappedHttpClient(canned): (request, answer) =>
-                            if request.url == downloadUrl("Hack") then
-                              ZIO.succeed(if firstFamily.get().contains(hack) then firstEnteredGet.countDown()) *>
-                                StallingResponse(hackStarted, hackLog)
-                            else if request.url == downloadUrl("Inter") then
-                              ZIO.succeed(if firstFamily.get().contains(inter) then firstEnteredGet.countDown()) *>
-                                StallingResponse(interStarted, interLog)
-                            else answer
-          result       <- installer(ws, http, familyDeadline = 450.millis)
-                            .install(request(root, Vector(hack, inter)), sink)
-                            .either
-          hackRunning  <- hackStarted.isDone
-          interRunning <- interStarted.isDone
-          hackEntries  <- hackLog.get
-          interEntries <- interLog.get
-        yield
-          val timedOut = startedOrder.asScala.toVector.headOption
-          assertTrue(
-            startedOrder.size == 2,
-            timedOut.exists(name =>
-              result == Left(InstallError.Family(name, FamilyInstallError.TimedOut(450.millis))),
-            ),
-            hackRunning,
-            interRunning,
-            hackEntries == Vector("read-ended", "closed"),
-            interEntries == Vector("read-ended", "closed"),
-            tempZips(ws).isEmpty,
-            stagingDirs(root).isEmpty,
-            !os.exists(root / "Hack"),
-            !os.exists(root / "Inter"),
-          )
+      ZIO.serviceWithZIO[Live] { live =>
+        inWorkspace { (ws, root) =>
+          val inter         = family("Inter")
+          val firstFamily   = AtomicReference[Option[FamilyName]](None)
+          val releaseSecond = CountDownLatch(1)
+          val sink          = RecordingSink:
+            case InstallEvent.Started(name, _) =>
+              if !firstFamily.compareAndSet(None, Some(name)) then releaseSecond.await()
+            case _                             => ()
+          // Use an isolated `TestClock` with empty `Annotations` so `adjust` does not block waiting for the
+          // `ZIO.blocking` sink latch (`releaseSecond.await()`) to suspend before the stagger is adjusted.
+          ZIO
+            .scoped {
+              ((Annotations.live ++ ZLayer.succeed(live)) >>> TestClock.default).build.flatMap { env =>
+                val clock = env.get[TestClock]
+                ZIO.withClock(clock):
+                  for
+                    hackStarted  <- Promise.make[Nothing, Unit]
+                    hackLog      <- Ref.make(Vector.empty[String])
+                    interStarted <- Promise.make[Nothing, Unit]
+                    interLog     <- Ref.make(Vector.empty[String])
+                    canned        = InMemoryHttpClient(Map(manifestUrl -> noManifest))
+                    http          = TappedHttpClient(canned): (request, answer) =>
+                                      if request.url == downloadUrl("Hack") then StallingResponse(hackStarted, hackLog)
+                                      else if request.url == downloadUrl("Inter") then
+                                        StallingResponse(interStarted, interLog)
+                                      else answer
+                    installFiber <- installer(ws, http, familyDeadline = 450.millis)
+                                      .install(request(root, Vector(hack, inter)), sink)
+                                      .either
+                                      .fork
+                    _            <- hackStarted.await.raceFirst(interStarted.await)
+                    _            <- clock.sleeps.repeatUntil(_.nonEmpty)
+                    _            <- clock.adjust(zio.Duration.fromScala(300.millis))
+                    _            <- ZIO.succeed(releaseSecond.countDown())
+                    _            <- hackStarted.await *> interStarted.await
+                    sleeps       <- clock.sleeps.repeatUntil(_.size == 2)
+                    secondExpiry  = sleeps.max
+                    _            <- advanceToNextSleepBefore(clock, secondExpiry)
+                    _            <- advanceToNextSleepBefore(clock, secondExpiry)
+                    _            <- advanceToNextSleepBefore(clock, secondExpiry)
+                    result       <- installFiber.join
+                    hackRunning  <- hackStarted.isDone
+                    interRunning <- interStarted.isDone
+                    hackEntries  <- hackLog.get
+                    interEntries <- interLog.get
+                  yield
+                    val started = sink.events.collect { case InstallEvent.Started(name, _) => name }
+                    assertTrue(
+                      started.size == 2,
+                      firstFamily
+                        .get()
+                        .exists(name =>
+                          result == Left(InstallError.Family(name, FamilyInstallError.TimedOut(450.millis))),
+                        ),
+                      hackRunning,
+                      interRunning,
+                      hackEntries == Vector("read-ended", "closed"),
+                      interEntries == Vector("read-ended", "closed"),
+                      tempZips(ws).isEmpty,
+                      stagingDirs(root).isEmpty,
+                      !os.exists(root / "Hack"),
+                      !os.exists(root / "Inter"),
+                    )
+              }
+            }
+            .ensuring(ZIO.succeed(releaseSecond.countDown()))
+        }
       }
     ,
-    test("a stalled manifest fetch warns with the timeout and proceeds"):
+    test("a stalled manifest fetch warns with the timeout and proceeds")(
       inWorkspace { (ws, root) =>
         val sink = RecordingSink()
         val http = InMemoryHttpClient(
@@ -1097,9 +1175,9 @@ object FontInstallerSuite extends ZIOSpecDefault:
               os.exists(root / "Hack" / "Hack.ttf"),
             )
           }
-      }
-    ,
-    test("an interrupted manifest fetch ends its read before the response scope closes"):
+      },
+    ) @@ TestAspect.withLiveClock,
+    test("an interrupted manifest fetch ends its read before the response scope closes")(
       inWorkspace { (ws, root) =>
         for
           started <- Promise.make[Nothing, Unit]
@@ -1112,22 +1190,29 @@ object FontInstallerSuite extends ZIOSpecDefault:
           _       <- fiber.interrupt
           entries <- log.get
         yield assertTrue(entries == Vector("read-ended", "closed"))
-      }
-    ,
+      },
+    ) @@ TestAspect.withLiveClock,
     test("a per-family deadline expiring after staging exists removes staging and the temp zip"):
       inWorkspace { (ws, root) =>
-        val manyFonts = FontZips.stored((1 to 20000).map(i => s"F$i.ttf" -> "font")*)
-        val http      =
-          InMemoryHttpClient(Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.ok(manyFonts)))
+        val http = InMemoryHttpClient(routes(noManifest, "Hack"))
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *> {
           for
-            fiber  <- installer(ws, http, familyDeadline = 400.millis)
-                        .install(request(root, Vector(hack)), RecordingSink())
-                        .either
-                        .fork
-            _      <- awaitCondition("the staging directory to exist")(stagingDirs(root).nonEmpty)
-            result <- fiber.join
+            stagingCreated <- Promise.make[Nothing, Unit]
+            fiber          <- installer(ws, http, familyDeadline = 400.millis)
+                                .install(
+                                  request(root, Vector(hack)),
+                                  RecordingSink(),
+                                  onStaging = stagingCreated.succeed(()) *> ZIO.never,
+                                )
+                                .either
+                                .fork
+            _              <- stagingCreated.await
+            stagingExists   = stagingDirs(root).nonEmpty
+            _              <- TestClock.sleeps.repeatUntil(_.nonEmpty)
+            _              <- TestClock.adjust(zio.Duration.fromScala(400.millis + 1.milli))
+            result         <- fiber.join
           yield assertTrue(
+            stagingExists,
             result == Left(InstallError.Family(hack, FamilyInstallError.TimedOut(400.millis))),
             stagingDirs(root).isEmpty,
             tempZips(ws).isEmpty,
@@ -1135,4 +1220,4 @@ object FontInstallerSuite extends ZIOSpecDefault:
           )
         }
       },
-  ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(Duration.fromSeconds(60))
+  ) @@ TestAspect.timeout(Duration.fromSeconds(60))

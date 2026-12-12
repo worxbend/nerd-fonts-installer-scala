@@ -120,10 +120,25 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
         .resolveExplicit("/etc/./fonts/../fonts.yaml", env())
         .map(path => assertTrue(path == os.Path("/etc/fonts.yaml")))
     ,
+    test("an absolute explicit path climbing past the root clamps to the root"):
+      ConfigLocations
+        .resolveExplicit("/tmp/../..", env())
+        .map(path => assertTrue(path == os.root))
+    ,
     test("a relative explicit path resolves against the working directory"):
       ConfigLocations
         .resolveExplicit("conf/../fonts.yaml", env())
         .map(path => assertTrue(path == cwd / "fonts.yaml"))
+    ,
+    test("a relative explicit path climbing to the root clamps to the root"):
+      ConfigLocations
+        .resolveExplicit("../..", env())
+        .map(path => assertTrue(path == os.root))
+    ,
+    test("a relative explicit path climbing past the root clamps to the root"):
+      ConfigLocations
+        .resolveExplicit("../..", env(cwd = Right(os.root / "work")))
+        .map(path => assertTrue(path == os.root))
     ,
     test("an empty explicit path is NotFound at the working directory rather than opening it"):
       ConfigLocations

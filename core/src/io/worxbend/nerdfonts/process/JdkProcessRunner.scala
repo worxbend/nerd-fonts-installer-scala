@@ -45,12 +45,16 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   def lookPath(name: String): UIO[Option[os.Path]] =
     candidates(name).flatMap(paths => ZIO.attemptBlockingIO(paths.find(isExecutableFile)).orDie)
 
-  // The paths `lookPath` checks, in order: the named path itself for a name with a slash, otherwise the name
-  // under each absolute `PATH` entry. As in `resolveDirect`, a name that cannot form a path (a NUL byte, say)
-  // names no file, so it yields no candidate rather than an `InvalidPathException` defect.
+  // The paths `lookPath` checks, in order: the named path itself for a name with a slash, otherwise a
+  // single-segment name under each absolute `PATH` entry. Empty, `.`, and `..` cannot name a command on
+  // `PATH` and return before reading `PATH`; `dir / name` also rejects relative-normalisation segments
+  // instead of letting `os.RelPath` collapse them onto an executable file or its parent. As in
+  // `resolveDirect`, a name that cannot form a path (a NUL byte, say) names no file, so it yields no
+  // candidate rather than an `InvalidPathException` defect.
   private def candidates(name: String): UIO[Vector[os.Path]] =
     if name.contains('/') then resolveDirect(name).map(_.toVector)
-    else searchPath.map(_.flatMap(dir => PosixPath.building(dir / os.RelPath(name)).toOption))
+    else if name.isEmpty || name == "." || name == ".." then ZIO.succeed(Vector.empty)
+    else searchPath.map(_.flatMap(dir => PosixPath.building(dir / name).toOption))
 
   private def start(spec: ProcessSpec, resolved: os.Path, args: Vector[String]): IO[ProcessError, Process] =
     ZIO

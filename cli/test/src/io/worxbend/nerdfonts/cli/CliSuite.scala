@@ -19,11 +19,13 @@ import io.worxbend.nerdfonts.releases.Release
 import io.worxbend.nerdfonts.releases.ReleaseError
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
+import java.io.PrintWriter
 import java.io.StringWriter
 
 import zio.Cause
 import zio.FiberId
 import zio.Promise
+import zio.UIO
 import zio.ZIO
 import zio.durationInt
 import zio.test.Assertion.dies
@@ -44,6 +46,21 @@ import zio.test.assertTrue
  */
 object CliSuite extends ZIOSpecDefault:
   private val envVariable = ConfigLocations.configVariable
+
+  private def failingPaddedEnvDeps: AppDependencies =
+    deps(environment(Map(envVariable -> "  missing.yaml  "))).copy(
+      loadConfig = path =>
+        if path == cwd / "missing.yaml" then ZIO.fail(ConfigError.NotFound(path))
+        else ZIO.dieMessage(s"unexpected config path: $path"),
+      discoverConfig = () => ZIO.dieMessage("discovery must not run when the override is set"),
+    )
+
+  private def runProductionCli(args: String*): UIO[Run] =
+    val out = StringWriter()
+    val err = StringWriter()
+    ZIO
+      .scoped(Cli.run(args.toArray, PrintWriter(out, true), PrintWriter(err, true)))
+      .map(code => Run(code, out.toString, err.toString))
 
   override def spec: Spec[TestEnvironment, Any] = suite("Cli")(
     test("--version prints the version line on stdout and exits 0"):
@@ -127,6 +144,15 @@ object CliSuite extends ZIOSpecDefault:
           result.code == 0,
           result.out.startsWith("# v3.3.0\n"),
           seen.get() == Some(os.Path("/env/fonts.yaml")),
+        ),
+      )
+    ,
+    test("--font-names with a failing padded environment override exits 1 and skips discovery"):
+      runCli(failingPaddedEnvDeps, "--font-names").map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config missing.yaml: open missing.yaml: no such file or directory\n",
+          result.out == "",
         ),
       )
     ,
@@ -380,6 +406,15 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("a failing padded environment override exits 1 and skips discovery"):
+      runCli(failingPaddedEnvDeps).map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config missing.yaml: open missing.yaml: no such file or directory\n",
+          result.out == "",
+        ),
+      )
+    ,
     test("--config wins over the environment override when both are set"):
       val (base, seen) = recordingLoad(
         deps(environment(Map(envVariable -> "/env/fonts.yaml"))).copy(
@@ -573,5 +608,33 @@ object CliSuite extends ZIOSpecDefault:
       ,
       test("a relative $TMPDIR climbing past the root from the working directory is normalised to the root"):
         Cli.tempDir(environment(Map("TMPDIR" -> "../.."))).map(dir => assertTrue(dir == os.root)),
+    ),
+    suite("production terminal dispatch")(
+      test("the 3-arg Cli.run prints the version line on stdout and exits 0 for --version"):
+        runProductionCli("--version").map(result =>
+          assertTrue(
+            result.code == 0,
+            result.out == s"nerd-fonts-installer ${BuildInfo.version} (${BuildInfo.commit}, ${BuildInfo.buildDate})\n",
+            result.err == "",
+          ),
+        )
+      ,
+      test("the 3-arg Cli.run prints usage on stdout and exits 0 for --help"):
+        runProductionCli("--help").map(result =>
+          assertTrue(
+            result.code == 0,
+            result.out == Cli.usageText,
+            result.err == "",
+          ),
+        )
+      ,
+      test("the 3-arg Cli.run prints the usage error and usage on stderr and exits 2 for --bogus"):
+        runProductionCli("--bogus").map(result =>
+          assertTrue(
+            result.code == 2,
+            result.out == "",
+            result.err == s"flag provided but not defined: --bogus\n${Cli.usageText}",
+          ),
+        ),
     ),
   ) @@ TestAspect.timeout(60.seconds)

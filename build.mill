@@ -38,7 +38,9 @@ object Deps:
   val zio        = mvn"dev.zio::zio:${Versions.zio}"
   val zioStreams = mvn"dev.zio::zio-streams:${Versions.zio}"
   val zioJson    = mvn"dev.zio::zio-json:${Versions.zioJson}"
-  val zioHttp    = mvn"dev.zio::zio-http:${Versions.zioHttp}"
+  // `netty-pkitesting` (and its BouncyCastle transitive deps) is for generating test certificates; TLS
+  // validation here uses the JDK trust store via `ClientSSLConfig.FromJavaxNetSsl()`.
+  val zioHttp    = mvn"dev.zio::zio-http:${Versions.zioHttp}".exclude(("io.netty", "netty-pkitesting"))
   val zioConfig  = mvn"dev.zio::zio-config:${Versions.zioConfig}"
   // YAML has its own provider; HOCON *and* JSON both go through Typesafe Config, because HOCON is a
   // superset of JSON. See `ConfigFormat` for the extension mapping.
@@ -156,7 +158,6 @@ object app extends NerdFontsModule, NativeImageModule:
   def mainClass  = Some("io.worxbend.nerdfonts.app.Main")
 
   def nativeImageOptions = Seq(
-    "--no-fallback",
     "-O2",
     // GraalVM 25's AMD64 default is `x86-64-v3` (AVX2/BMI2), which aborts at startup on a pre-2013 CPU or a
     // default-model VM/container; `compatibility` is native-image's baseline-features setting on every
@@ -175,7 +176,12 @@ object app extends NerdFontsModule, NativeImageModule:
     //   * the hung process ignores SIGTERM, so any timeout guarding it has to escalate to SIGKILL.
     // Setting `-Dio.netty.allocator.type` here does not help: build-time `-D` configures the image builder,
     // not the resulting binary. See scripts/ci/native-network-smoke.sh, which is the gate for this.
+    // `-H:+UnlockExperimentalVMOptions` unlocks `-H:+SharedArenaSupport`; `-H:-UnlockExperimentalVMOptions`
+    // re-locks experimental options afterwards so unrelated flags stay gated while ZIO's own
+    // `native-image.properties` flags still resolve normally.
+    "-H:+UnlockExperimentalVMOptions",
     "-H:+SharedArenaSupport",
+    "-H:-UnlockExperimentalVMOptions",
     "-H:+ReportExceptionStackTraces",
     // `sun.misc.Unsafe` reads its memory-access policy once, from the VM's saved startup properties, into a
     // `static final`; the class initialises inside the image builder, so the binary carries the builder JVM's

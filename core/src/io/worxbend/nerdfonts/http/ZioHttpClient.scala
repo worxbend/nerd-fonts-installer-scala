@@ -6,6 +6,7 @@ import io.worxbend.nerdfonts.Quoting
 import java.net.URI
 import java.util.Locale
 
+import scala.annotation.tailrec
 import scala.util.Try
 
 import zio.Exit
@@ -119,10 +120,11 @@ final class ZioHttpClient(client: Client) extends HttpClient:
       else ZIO.fail(HttpError.Transport(s"unsupported URL: ${Quoting.quote(raw.value)}"))
 
   // Keyed on the whole origin, not the host alone: a same-host `https` -> `http` hop is a different origin
-  // and must not carry credentials either.
+  // and must not carry credentials or the prior origin's `Host` (stripping `Host` lets `NettyRequestEncoder`
+  // populate the redirect target's `hostPort`).
   private def headersForRedirect(request: Request, next: URL): Headers =
     if ZioHttpClient.sameOrigin(request.url, next) then request.headers
-    else Headers(request.headers.filterNot(header => ZioHttpClient.isCredential(header.headerName)))
+    else Headers(request.headers.filterNot(header => ZioHttpClient.isOriginBound(header.headerName)))
 
   private def headersFor(request: HttpRequest): Headers =
     // Header names are case-insensitive (RFC 9110 §5.1), so a caller's `user-agent` must displace the
@@ -142,13 +144,21 @@ object ZioHttpClient:
 
   private val defaultConnectionTimeout = 30.seconds
 
+  private val defaultMaxPoolConnections: Int = 8
+
+  private val defaultPoolIdleTtl = 30.seconds
+
   /** RFC 9110 redirect codes that carry a `Location` target; excludes 300, 304 and deprecated 305. */
   private val redirectStatuses: Set[Int] = Set(301, 302, 303, 307, 308)
 
   /**
-   * Parses and resolves a raw `Location` header value against `from`, preserving RFC 3986 network-path
-   * references (`//host/path`) that `zio.http.URL.decode` would otherwise treat as relative paths and
-   * rejecting empty or hostless authorities (`///path`) so the 3xx status is delivered unchanged.
+   * Parses and resolves a raw `Location` header value against `from` per RFC 3986 §5.2, preserving
+   * network-path references (`//host/path`) that `zio.http.URL.decode` would otherwise treat as relative
+   * paths and rejecting empty or hostless authorities (`///path`) so the 3xx status is delivered unchanged.
+   *
+   * Non-`//` relative references are resolved before `URL.decode`: `Path.decodeRaw` eagerly calls
+   * `removeDotSegments()` (stripping leading `.` and `..` before `URL.resolve` sees the base path), and
+   * `URL.resolve` ignores `hasTrailingSlash` on relative merges.
    */
   private[http] def resolveLocation(from: URL, rawLocation: String): Either[DowngradedRedirect, Option[URL]] =
     val normalizedFrom = normalizeScheme(from)
@@ -156,13 +166,73 @@ object ZioHttpClient:
     if trimmed.isEmpty then Right(None)
     else
       val decoded =
-        if trimmed.startsWith("//") then
-          val hasValidHost = Try(URI(trimmed)).toOption.exists(uri => Option(uri.getHost).exists(_.nonEmpty))
-          if hasValidHost then URL.decode(s"${scheme(normalizedFrom)}:$trimmed").toOption else None
-        else URL.decode(trimmed).toOption
+        if trimmed.startsWith("//") then decodeNetworkPath(normalizedFrom, trimmed)
+        else if hasSchemePrefix(trimmed) then URL.decode(trimmed).toOption
+        else resolveRelativeReference(normalizedFrom, trimmed)
       decoded match
         case None           => Right(None)
         case Some(location) => redirectTarget(normalizedFrom, location)
+
+  private def decodeNetworkPath(normalizedFrom: URL, reference: String): Option[URL] =
+    val hasValidHost = Try(URI(reference)).toOption.exists(uri => Option(uri.getHost).exists(_.nonEmpty))
+    if hasValidHost then URL.decode(s"${scheme(normalizedFrom)}:$reference").toOption else None
+
+  // RFC 3986 §3.1 / §4.2: a scheme precedes `:` before any `/`, `?`, or `#`; a relative reference's first
+  // segment cannot contain `:` (`./this:that` or `foo/bar:baz` has `.` or `/` before `:`).
+  private def hasSchemePrefix(reference: String): Boolean =
+    val prefixEnd = reference.indexWhere(ch => ch == '/' || ch == '?' || ch == '#')
+    val prefix    = if prefixEnd < 0 then reference else reference.substring(0, prefixEnd)
+    prefix.contains(':')
+
+  // RFC 3986 §5.2.2 without `java.net.URI`'s RFC 2396 quirk (which drops the last base path segment on `?query`).
+  private def resolveRelativeReference(normalizedFrom: URL, reference: String): Option[URL] =
+    normalizedFrom.kind match
+      case URL.Location.Relative                              => None
+      case URL.Location.Absolute(baseScheme, host, maybePort) =>
+        val (beforeFragment, rFragment) = splitAtFirst(reference, '#')
+        val (rPath, rQuery)             = splitAtFirst(beforeFragment, '?')
+        val basePath                    = normalizedFrom.path.encode
+        val (targetPath, targetQuery)   =
+          if rPath.isEmpty then (basePath, rQuery.fold(normalizedFrom.queryParams.encode)(q => s"?$q"))
+          else
+            val merged = if rPath.startsWith("/") then rPath else mergePaths(basePath, rPath)
+            (removeDotSegments(merged), rQuery.fold("")(q => s"?$q"))
+        val portPart                    = maybePort.fold("")(p => s":$p")
+        val fragmentPart                = rFragment.fold("")(f => s"#$f")
+        URL.decode(s"${baseScheme.encode}://$host$portPart$targetPath$targetQuery$fragmentPart").toOption
+
+  private def splitAtFirst(value: String, delimiter: Char): (String, Option[String]) =
+    val index = value.indexOf(delimiter.toInt)
+    if index < 0 then (value, None)
+    else (value.substring(0, index), Some(value.substring(index + 1)))
+
+  private def mergePaths(basePath: String, relativePath: String): String =
+    if basePath.isEmpty then s"/$relativePath"
+    else
+      val lastSlash = basePath.lastIndexOf('/')
+      if lastSlash >= 0 then basePath.substring(0, lastSlash + 1) + relativePath
+      else s"/$relativePath"
+
+  // RFC 3986 §5.2.4 dot-segment removal.
+  @tailrec
+  private def removeDotSegments(input: String, output: String = ""): String =
+    if input.isEmpty then output
+    else if input.startsWith("../") then removeDotSegments(input.substring(3), output)
+    else if input.startsWith("./") then removeDotSegments(input.substring(2), output)
+    else if input.startsWith("/./") then removeDotSegments(input.substring(2), output)
+    else if input == "/." then removeDotSegments("/", output)
+    else if input.startsWith("/../") then removeDotSegments(input.substring(3), dropLastSegment(output))
+    else if input == "/.." then removeDotSegments("/", dropLastSegment(output))
+    else if input == "." || input == ".." then output
+    else
+      val startFrom = if input.startsWith("/") then 1 else 0
+      val nextSlash = input.indexOf('/', startFrom)
+      if nextSlash < 0 then output + input
+      else removeDotSegments(input.substring(nextSlash), output + input.substring(0, nextSlash))
+
+  private def dropLastSegment(output: String): String =
+    val lastSlash = output.lastIndexOf('/')
+    if lastSlash >= 0 then output.substring(0, lastSlash) else ""
 
   /**
    * Where a `Location` sends a request for `from`: a [[DowngradedRedirect]] when an `https` request would leave
@@ -208,8 +278,10 @@ object ZioHttpClient:
   /** Headers that carry credentials and so never cross an origin; matched case-insensitively (RFC 9110 §5.1). */
   private val credentialHeaders: Set[String] = Set("Authorization", "Proxy-Authorization", "Cookie")
 
-  private def isCredential(headerName: String): Boolean =
-    credentialHeaders.exists(_.equalsIgnoreCase(headerName))
+  // `Host` is origin-bound rather than a credential; keeping it out of `credentialHeaders` keeps that set
+  // focused on secrets while ensuring cross-origin redirects let `NettyRequestEncoder` populate the new host.
+  private def isOriginBound(headerName: String): Boolean =
+    headerName.equalsIgnoreCase("Host") || credentialHeaders.exists(_.equalsIgnoreCase(headerName))
 
   private def isSecure(url: URL): Boolean = url.scheme.contains(Scheme.HTTPS)
 
@@ -227,8 +299,11 @@ object ZioHttpClient:
 
   private def scheme(url: URL): String = url.scheme.map(_.encode).getOrElse("unknown")
 
+  // Dynamic pool avoids zio-http's default `Fixed(10)`, which pre-allocates 10 idle connections per origin/SSL
+  // config and spawns replacements on TLS handshake failures.
   private[http] val clientConfig: ZClient.Config = ZClient.Config.default
     .ssl(ClientSSLConfig.FromJavaxNetSsl())
+    .dynamicConnectionPool(minimum = 0, maximum = defaultMaxPoolConnections, ttl = defaultPoolIdleTtl)
     .connectionTimeout(defaultConnectionTimeout)
     .noIdleTimeout
 
@@ -245,7 +320,8 @@ object ZioHttpClient:
     ZLayer.succeed(config),
     ZClient.customized,
     NettyClientDriver.live,
-    ZLayer.succeed(NettyConfig.default),
+    // Fast shutdown avoids Netty's 2-second idle quiet period when a test or caller Scope closes.
+    ZLayer.succeed(NettyConfig.defaultWithFastShutdown),
     DnsResolver.default,
   )
 

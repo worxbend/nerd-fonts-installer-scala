@@ -165,7 +165,7 @@ object Application:
   ): IO[AppFailure, AppOutcome] =
     for
       root   <- ctx.deps.expandDestination(config.destination).mapError(AppFailure.Destination(_))
-      request = InstallRequest(config.selector, root, config.families, config.refreshFontCache, dryRun)
+      request = InstallRequest.fromConfig(config, root, dryRun)
       // From here on a SIGINT is reported under the `install fonts: ` prefix; the phase flip is what
       // `Application.run` reads to add the prefix. Destination expansion above is instantaneous and still
       // counts as "before install", so only the engine call itself is treated as the install phase.

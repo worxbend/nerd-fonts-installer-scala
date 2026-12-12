@@ -39,19 +39,22 @@ Packages inside `core` form an acyclic graph: `http` and `fonts` are leaves; `en
 (`TerminalSafe`, `Quoting`, `PosixPath`, `Diagnostics`) and `cli` (`TerminalSafe`, `Quoting`, `PosixPath`), so they are a
 core-owned shared kernel and changing one is a cross-module change.
 
-Test-side fakes, public within `core.test` and reusable from any `core` suite: `http.InMemoryHttpClient` (routes `Url` →
+Test-side fakes, public within `core.test` and reusable from `core` and downstream suites: `http.InMemoryHttpClient` (routes `Url` →
 canned response, records requests, serves bodies through the same `ResponseDelivery` the production adapter
 uses) and
 `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table); `http.StallingResponse` (`private[nerdfonts]`) is a response whose body stalls until interrupted and logs when its read ends and when its `Scope` closes.
 The `install` suites add package-private helpers only (`FontZips` builds zips in memory, `RecordingSink` is a
-deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch, `TappedHttpClient` wraps a delegate client and hands each request and its pending answer to a test-supplied tap, to delay it, add a finalizer to its response `Scope` or rewrite its body); `config.test` and
-`cli.test` depend on `core.test` only to reuse `EagerAssertion` and `TestValues`, not its fakes; `cli` drives the
-engine through `AppDependencies.installFonts` fakes in `cli.Fakes`.
-Root-package helpers (`private[nerdfonts]`, `core.test`): `TestValues` (family/tag/digest from a literal; a bad
-literal throws), `Workspace.use` (a temp directory per test, removed afterwards, result forced through
-`EagerAssertion.eagerly`), `AwaitCondition.awaitCondition` (polls every 10 ms, fails after 5 s) and
+deliberately unsynchronised sink, `GatedHttpClient` holds chosen requests behind a latch, `TappedHttpClient` wraps a delegate client and hands each request and its pending answer to a test-supplied tap, to delay it, add a finalizer to its response `Scope` or rewrite its body). `config.test` depends on `core.test` to reuse
+`Workspace` (via `EagerAssertion`), `Permissions` and `environment.TestEnvironments`; `cli.test` reuses `TestValues`
+across its suites and `InMemoryHttpClient`, `FakeProcessRunner` and `Workspace` in `AppDependenciesSuite` via
+`AppDependencies.fromPorts`, while the other `cli` suites drive the engine through `AppDependencies.installFonts`
+fakes in `cli.Fakes`.
+Shared `core.test` fixtures (`private[nerdfonts]`): root-package helpers `TestValues` (family/tag/digest from a
+literal; a bad literal throws), `Workspace.use` (a temp directory per test, removed afterwards, result forced
+through `EagerAssertion.eagerly`), `AwaitCondition.awaitCondition` (polls every 10 ms, fails after 5 s) and
 `Permissions` (`readOnly(dir)` sets 0555 for one test and restores 0755; `skipAsRoot` skips a test that relies on
-directory write bits).
+directory write bits), plus `environment.TestEnvironments` (`failingHome(error, cwd)` for a rejected `$HOME` that
+`Environment.fixed` cannot represent).
 
 ### The install engine — `io.worxbend.nerdfonts.install`
 
@@ -69,7 +72,7 @@ the only thing that decides which host a run downloads from.
 | Manifest | `FontInstaller.fetchDigests` | `ZIO.scoped(Deadline.awaited(30 s, HttpError.timedOut(..))(readString(urls.checksums(selector), limits.manifest, Overflow.Truncate)))` (the response `Scope` outside the deadline); any failure is the `ChecksumManifestUnavailable` warning and an empty map |
 | Fan-out | `FontInstaller.installAll` | `ZIO.foreachPar(plan.families)(installFamily).withParallelism(min(4, n))`; a run-scoped `Semaphore.make(1)` guards every `sink.emit`. The first family to fail short-circuits `foreachPar`, which interrupts the in-flight fibers |
 | Family | `FontInstaller.installFamily` | `Started` → temp zip → download + SHA-256 → digest check → staging dir → `ArchiveExtractor.extract` → `DirectorySwap.replace` → `Installed`; the temp zip is removed via `acquireReleaseWith` and the staging dir via a scoped `ZIO.acquireRelease`; `Deadline.awaited(familyDeadline, TimedOut)` bounds only the download-through-swap step, *inside* the temp zip's `acquireReleaseWith` and inside a `ZIO.scoped` that holds the download's response `Scope`, the temp-zip channel `Scope` and the staging-dir `Scope` (all outside the deadline, like `fetchPage` and `fetchDigests`, which use the same helper), not the whole family body. The work runs on a forked fiber that is interrupted and awaited before that `Scope` closes — see the decision log entry on `timeoutFail` and stream interruption for why this nesting is load-bearing |
-| Download | `ArchiveDownload` (`private[install]`) | `open(url, zip)` scopes a `READ`/`WRITE`/`TRUNCATE_EXISTING`/`NOFOLLOW_LINKS` `FileChannel` on the temp zip, held through extraction, as a `TempArchive(path, channel)`; `fetchHashed(http, url, limits.download, archive)` streams the body through `copyHashing` (SHA-256 updated per chunk, `writeFully` until the buffer drains). `HttpError.TooLarge` while draining stays `FamilyInstallError.Download`; any other mid-body failure is `FamilyInstallError.Copy` |
+| Download | `ArchiveDownload` (`private[install]`) | `open(url, zip)` scopes a `READ`/`WRITE`/`TRUNCATE_EXISTING`/`NOFOLLOW_LINKS` `FileChannel` on the temp zip, held through extraction, as a `TempArchive(path, channel)`; `fetchHashed(http, url, limits.download, archive)` streams the body through `copyHashing` (SHA-256 updated per chunk, `ChannelIO.writeFully` until the buffer drains). `HttpError.TooLarge` while draining stays `FamilyInstallError.Download`; any other mid-body failure is `FamilyInstallError.Copy` |
 | Font cache | `FontInstaller.refreshCache` | `refresher.availability` decides between the `FontCacheUnavailable` warning and `RefreshingFontCache` → `refresh(root)` → `FontCacheRefreshed`; `FcCacheRefresher` runs `fc-cache -f <root>` with every stream inherited |
 | Caps | `SizeLimits` | `download` 768 MiB, `fontFile` 128 MiB, `archive` 2 GiB, `manifest` 1 MiB, `apiPage` 8 MiB — injectable so tests can lower them. Enforced by `ResponseDelivery` (ZStream capping) for bodies and by `ArchiveExtractor` for entries; `AppDependencies.production` hands `apiPage` to `GitHubReleaseCatalogue` as its `pageLimit` |
 | Scratch removal | `Cleanup` (`private[install]`) | Best-effort `removeFile`/`removeTree`, used in `acquireReleaseWith` finalizers and after a swap's commit point, outside its uninterruptible region; swallows only `IOException`; any other exception is a defect, and fiber interruption still propagates |

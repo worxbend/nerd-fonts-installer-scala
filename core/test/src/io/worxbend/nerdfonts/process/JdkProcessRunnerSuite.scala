@@ -4,12 +4,16 @@ import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.environment.Environment
 import io.worxbend.nerdfonts.environment.EnvironmentError
+import io.worxbend.nerdfonts.environment.PathError
 
+import java.io.File
 import java.nio.file.attribute.PosixFilePermission
 
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
+import zio.IO
+import zio.Ref
 import zio.UIO
 import zio.ZIO
 import zio.durationInt
@@ -178,6 +182,31 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           result <- JdkProcessRunner(env).run(ProcessSpec(Vector("fc-cache"))).either
         yield assertTrue(found == None, result == Left(ProcessError.NotFound("fc-cache")))
     ,
+    test("lookPath and run reject an empty name when an executable file and sub-entry are on PATH"):
+      assertRejectedPathLookup("")
+    ,
+    test("lookPath and run reject '.' when an executable file and sub-entry are on PATH"):
+      assertRejectedPathLookup(".")
+    ,
+    test("lookPath and run reject '..' when an executable file and sub-entry are on PATH"):
+      assertRejectedPathLookup("..")
+    ,
+    test("lookPath ignores empty, '.', and '..' without reading PATH"):
+      for
+        reads     <- Ref.make(Vector.empty[String])
+        env        = new io.worxbend.nerdfonts.environment.Environment:
+                       def variable(name: String): UIO[Option[String]]     = reads.update(_ :+ name).as(None)
+                       def property(name: String): UIO[Option[String]]     = ZIO.none
+                       def homeDirectory: IO[PathError, Option[os.Path]]   = ZIO.none
+                       def workingDirectory: IO[EnvironmentError, os.Path] =
+                         ZIO.fail(EnvironmentError.NoWorkingDirectory("unused"))
+        pathRunner = JdkProcessRunner(env)
+        empty     <- pathRunner.lookPath("")
+        dot       <- pathRunner.lookPath(".")
+        up        <- pathRunner.lookPath("..")
+        seen      <- reads.get
+      yield assertTrue(empty == None, dot == None, up == None, seen.isEmpty)
+    ,
     test(
       "interrupting a captured read of a long-running child's stdout pipe returns promptly and destroys it",
     ):
@@ -224,6 +253,20 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         _     <- awaitCondition(s"$grandchild to be killed")(!anyProcessEndingWith(grandchild))
       yield assertTrue(exit.exists(_.isInterrupted)),
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)
+
+  private def assertRejectedPathLookup(name: String): UIO[TestResult] =
+    Workspace.use("process-runner"): dir =>
+      val executable = dir / "f"
+      val marker     = dir / "executed"
+      val env        =
+        Environment.fixed(variables = Map("PATH" -> s"$executable${File.pathSeparator}${executable / "sub"}"))
+      val pathRunner = JdkProcessRunner(env)
+      for
+        _        <- writeExecutable(executable, s"#!/bin/sh\n: > '$marker'\n")
+        found    <- pathRunner.lookPath(name)
+        result   <- pathRunner.run(ProcessSpec(Vector(name))).either
+        executed <- ZIO.attemptBlocking(os.exists(marker)).orDie
+      yield assertTrue(found == None, result == Left(ProcessError.NotFound(name)), !executed)
 
   // The fiber is interrupted (ZIO's fiber-level analogue of `Thread.interrupt()` on the raw thread the old
   // munit version used), and `Fiber#interrupt` itself only returns once the interruption has fully taken

@@ -116,6 +116,32 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         assertTrue(result.map(_.size) == Right(2), http.requests.size == 2)
       }
     ,
+    test("a failure on page 2 aborts without returning partial releases from page 1"):
+      val page1    = json(release("v3.4.0", "v3.4.0", Vector("Hack.zip")))
+      val failures = Vector(
+        ("403", Response.status(403), ReleaseError.Http(HttpError.Status(403))),
+        (
+          "transport",
+          Response.transport("dial tcp: connection refused"),
+          ReleaseError.Http(HttpError.Transport("dial tcp: connection refused")),
+        ),
+        ("decode", Response.ok("["), ReleaseError.Decode("Unexpected end of input")),
+      )
+      ZIO
+        .foreach(failures) { (label, response, _) =>
+          val http = InMemoryHttpClient(Map(page(1) -> page1, page(2) -> response))
+          catalogue(http, maxPages = 3)
+            .releases()
+            .either
+            .map(result => (label, result, http.requests.map(_.url)))
+        }
+        .map { outcomes =>
+          assertTrue(
+            outcomes == failures
+              .map((label, _, expected) => (label, Left(expected), Vector(page(1), page(2)))),
+          )
+        }
+    ,
     test("a page cap below one sends no request and is NoReleases"):
       ZIO
         .foreach(Vector(0, -1)) { maxPages =>
@@ -270,6 +296,63 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val decoded    = rows.map((label, body, _) => label -> ReleasePageDecoder.decode(body))
       val expected   = rows.map((label, _, outcome) => label -> outcome)
       assertTrue(decoded == expected)
+    ,
+    test("the decoder handles missing or null tag_name, assets, and asset.name and rejects non-string names"):
+      val oneRelease = Right(ReleasePage(1, Vector(Release("v1", tag("v1"), Vector("A")))))
+      val emptyPage1 = Right(ReleasePage(1, Vector.empty))
+      val rows       = Vector(
+        (
+          "non-string name",
+          """[{"name":123,"tag_name":"v1","assets":[{"name":"A.zip"}]}]""",
+          Left(ReleaseError.Decode("field name: expected a string")),
+        ),
+        (
+          "non-string asset name",
+          """[{"tag_name":"v1","assets":[{"name":123}]}]""",
+          Left(ReleaseError.Decode("field name: expected a string")),
+        ),
+        (
+          "missing tag_name drops the release",
+          """[{"name":"v1","assets":[{"name":"A.zip"}]}]""",
+          emptyPage1,
+        ),
+        (
+          "null tag_name drops the release",
+          """[{"name":"v1","tag_name":null,"assets":[{"name":"A.zip"}]}]""",
+          emptyPage1,
+        ),
+        (
+          "missing assets drop the release",
+          """[{"name":"v1","tag_name":"v1"}]""",
+          emptyPage1,
+        ),
+        (
+          "missing asset name is ignored when another zip asset exists",
+          """[{"tag_name":"v1","assets":[{},{"name":"A.zip"}]}]""",
+          oneRelease,
+        ),
+        (
+          "null asset name is ignored when another zip asset exists",
+          """[{"tag_name":"v1","assets":[{"name":null},{"name":"A.zip"}]}]""",
+          oneRelease,
+        ),
+        (
+          "only missing or null asset names drop the release",
+          """[{"tag_name":"v1","assets":[{},{"name":null}]}]""",
+          emptyPage1,
+        ),
+      )
+      val decoded    = rows.map((label, body, _) => label -> ReleasePageDecoder.decode(body))
+      val expected   = rows.map((label, _, outcome) => label -> outcome)
+      assertTrue(decoded == expected)
+    ,
+    test("unsafe and control-character asset stems survive decoding verbatim in Release.families"):
+      val body =
+        s"""[{"tag_name":"v1","assets":[{"name":"../Evil.zip"},{"name":"Bad${'\\'}u001b[2J.zip"}]}]"""
+      assertTrue(
+        ReleasePageDecoder.decode(body) ==
+          Right(ReleasePage(1, Vector(Release("v1", tag("v1"), Vector("../Evil", "Bad\u001b[2J"))))),
+      )
     ,
     test("the decoder turns a body nested too deeply into a Decode error, not a fatal stack overflow"):
       assertTrue(ReleasePageDecoder.decode(tooDeep) == Left(ReleaseError.Decode("Unexpected structure")))

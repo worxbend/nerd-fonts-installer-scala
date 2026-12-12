@@ -39,7 +39,7 @@ jobs:
             ~/Library/Caches/Coursier
             ~/.cache/mill
             ~/.mill
-          key: ${{ runner.os }}-${{ runner.arch }}-mill-${{ hashFiles('build.mill', 'mill', '.mill-version') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mill-${{ hashFiles('build.mill', 'mill', '.mill-version', '.scalafmt.conf', '.scalafix.conf') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-mill-
 
@@ -79,7 +79,7 @@ jobs:
             ~/.cache/coursier
             ~/.cache/mill
             ~/.mill
-          key: ${{ runner.os }}-${{ runner.arch }}-mill-${{ hashFiles('build.mill', 'mill', '.mill-version') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-mill-${{ hashFiles('build.mill', 'mill', '.mill-version', '.scalafmt.conf', '.scalafix.conf') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-mill-
 
