@@ -28,10 +28,11 @@ import zio.ZIO
  *
  * Only `.ttf`, `.otf` and `.ttc` entries are written, flattened to their base name: the archive is untrusted
  * upstream data, so an entry's path never decides where a byte lands, and directories, licences and readmes
- * never reach the font directory. Two caps bound a decompression bomb: an entry's declared size is refused
- * before a byte is inflated, the stream is then capped at `fontFile + 1` so a lying header is caught as well,
- * and a running total enforces `archive`. Every written file is fsynced and closed explicitly, because a
- * silently dropped flush error (ENOSPC, EIO, quota) would promote a truncated font as a successful install.
+ * never reach the font directory. Three caps bound a decompression or inode bomb: an entry's declared size is
+ * refused before a byte is inflated, the stream is then capped at the tighter of `fontFile` and the remaining
+ * `archive` budget so a lying header is caught without extra disk writes, and total zip entries are capped at
+ * 65,535. Every written file is fsynced and closed explicitly, because a silently dropped flush error (ENOSPC,
+ * EIO, quota) would promote a truncated font as a successful install.
  */
 object ArchiveExtractor:
   private val fontExtensions = Set("ttf", "otf", "ttc")
@@ -126,10 +127,13 @@ object ArchiveExtractor:
         case None        => ZIO.fromEither(finished(progress))
         case Some(entry) => blockingStep(extractEntry(entry, progress)).flatMap(extractEntries)
 
-    // A header that cannot be read is reported as an unopenable archive: a corrupt file is surfaced as a
-    // single "cannot open" failure rather than a mid-stream read error.
+    // A header that cannot be read — including a non-UTF-8 entry name, which `ZipInputStream.getNextEntry`
+    // reports as `IllegalArgumentException` — is reported as an unopenable archive rather than a defect.
     private def nextEntry(): Either[ArchiveError, Option[ZipEntry]] =
-      describingIO(ArchiveError.Open(zip, _))(Option(entries.getNextEntry))
+      try Right(Option(entries.getNextEntry))
+      catch
+        case error: (IOException | IllegalArgumentException) =>
+          Left(ArchiveError.Open(zip, Diagnostics.describe(error)))
 
     private def finished(progress: Progress): Either[ArchiveError, ExtractedCount] =
       if progress.extracted == 0 then Left(ArchiveError.NoFontFiles(zip))
@@ -188,27 +192,34 @@ object ArchiveExtractor:
 
     // The safety-net close in `finally` covers the early exits; the explicit `close` above it is the one whose
     // error matters.
-    private def writeFont(name: String, base: String, cap: EntryCap): Either[ArchiveError, Long] = targetOf(
-      base,
-    ).left
-      .map(cause => ArchiveError.Entry(name, ArchiveEntryError.InvalidName(name, cause)))
-      .flatMap: target =>
-        openOutput(target).left
-          .map(ArchiveError.Entry(name, _))
-          .flatMap: channel =>
-            try
-              for
-                written <- transferCapped(Channels.newOutputStream(channel), name, cap)(error =>
-                             ArchiveError.Entry(
-                               name,
-                               ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)),
-                             ),
-                           )
-                _       <- sync(channel, target).left.map(ArchiveError.Entry(name, _))
-                _       <- close(channel, target).left.map(ArchiveError.Entry(name, _))
-              yield written
-            finally
-              val _ = catching[IOException](channel.close())
+    private def writeFont(name: String, base: String, cap: EntryCap): Either[ArchiveError, Long] =
+      for
+        target  <- targetOf(base).left.map(cause =>
+                     ArchiveError.Entry(name, ArchiveEntryError.InvalidName(name, cause)),
+                   )
+        channel <- openOutput(target).left.map(ArchiveError.Entry(name, _))
+        written <- writeAndFinalize(channel, target, name, cap)
+      yield written
+
+    private def writeAndFinalize(
+        channel: FileChannel,
+        target: os.Path,
+        name: String,
+        cap: EntryCap,
+    ): Either[ArchiveError, Long] =
+      try
+        for
+          written <- transferCapped(Channels.newOutputStream(channel), name, cap)(error =>
+                       ArchiveError.Entry(
+                         name,
+                         ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)),
+                       ),
+                     )
+          _       <- sync(channel, target).left.map(ArchiveError.Entry(name, _))
+          _       <- close(channel, target).left.map(ArchiveError.Entry(name, _))
+        yield written
+      finally
+        val _ = catching[IOException](channel.close())
 
     // Copies the current entry into `sink` capped at `cap.limit + 1`, so an entry that runs past the cap is
     // detected without buffering or writing past the remaining archive budget.

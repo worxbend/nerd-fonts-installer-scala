@@ -36,7 +36,7 @@ object ConfigLoader:
    *   - `UnsupportedFormat` when the extension is not a supported one; checked before the file is opened,
    *     so a missing file with an unsupported extension reports this, not `NotFound`;
    *   - `NotFound` when the file does not exist;
-   *   - `Unreadable` for any other I/O failure while reading it;
+   *   - `Unreadable` for any other I/O failure while reading it, or when the file exceeds the 4 MiB read cap;
    *   - `Parse` when the text is malformed or a value does not fit the schema;
    *   - `Invalid` when the decoded document breaks a validation rule (§4).
    *

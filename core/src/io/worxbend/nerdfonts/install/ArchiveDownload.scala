@@ -87,19 +87,20 @@ private[install] object ArchiveDownload:
       body
         .runForeachChunk[Any, HttpError | IOException](chunk =>
           if chunk.isEmpty then ZIO.unit
-          else
-            ZIO.attemptBlockingIO:
-              chunk match
-                case bytes: Chunk.ByteArray =>
-                  digest.update(bytes.array, bytes.offset, bytes.length)
-                  writeFully(channel, ByteBuffer.wrap(bytes.array, bytes.offset, bytes.length))
-                case other                  =>
-                  val bytes = other.toArray
-                  digest.update(bytes)
-                  writeFully(channel, ByteBuffer.wrap(bytes)),
+          else ZIO.attemptBlockingIO(hashAndWrite(chunk, digest, channel)),
         )
         *> ZIO.succeed(Sha256Digest.fromBytes(digest.digest())),
     )
+
+  private def hashAndWrite(chunk: Chunk[Byte], digest: MessageDigest, channel: FileChannel): Unit =
+    chunk match
+      case bytes: Chunk.ByteArray =>
+        digest.update(bytes.array, bytes.offset, bytes.length)
+        writeFully(channel, ByteBuffer.wrap(bytes.array, bytes.offset, bytes.length))
+      case other                  =>
+        val bytes = other.toArray
+        digest.update(bytes)
+        writeFully(channel, ByteBuffer.wrap(bytes))
 
   @tailrec
   private def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit = if buffer.hasRemaining then

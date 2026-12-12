@@ -63,12 +63,14 @@ Sources live in `<module>/src`, tests in `<module>/test/src`, both under the pac
   for domain values (`FamilyName`, `ReleaseTag`, `ByteLimit`, `DryRun`, …), never raw `String`/`Boolean` in
   a domain position.
 - Recoverable failures live in ZIO's typed error channel with one sealed error ADT per concern; each ADT
-  has a `render` that yields the message without an operation prefix, which the caller adds. Exceptions
+  has a `render` that gives the wording for its own step (and may carry that step's operation prefix, such as
+  `open <path>: ` or `list Nerd Fonts releases: `), while `AppFailure` adds the top-level `load config`,
+  `load discovered config` and `install fonts` prefixes (see `docs/ARCHITECTURE.md` invariant 19). Exceptions
   cross a boundary only as defects; every `ZIO.attempt` maps its throwable into the ADT.
 - No class-level `var`, no `null`, no `return`, no `while` (scalafix `DisableSyntax` enforces it), and no
   mutable state outside `Ref`.
 - Side effects live behind small ports (`HttpClient`, `ProcessRunner`, `Environment`,
-  `FontCacheRefresher`, `InstallEventSink`); concurrency is ZIO (fibers, `Scope`, `ZIO.timeout`), never
+  `FontCacheRefresher`, `InstallEventSink`); concurrency is ZIO (fibers, `Scope`, `Deadline.awaited`), never
   Futures and never blocking waits off the blocking pool. Nothing below the composition root reads
   `sys.env` or `sys.props`.
 - The security invariants are not up for negotiation: every family name passes `FamilyName.parse` before
@@ -77,17 +79,17 @@ Sources live in `<module>/src`, tests in `<module>/test/src`, both under the pac
 
 ## Tests
 
-zio-test with `zio-test-magnolia` for property tests; one scenario per test, named as a sentence
+zio-test (`zio-test`, `zio-test-sbt`); one scenario per test, named as a sentence
 (`test("rejects a family name containing a slash")`). Tests never leave the machine: the zio-http adapter
 is tested against a loopback server, everything else against fakes.
 
 | Location | Fake | Used by |
 | --- | --- | --- |
-| `core/test` | `http.InMemoryHttpClient` (routes `Url` → canned response, records requests, serves bodies through the real byte cap) | every module |
-| `core/test` | `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table) | `core`, `cli` |
+| `core/test` | `http.InMemoryHttpClient` (routes `Url` → canned response, records requests, serves bodies through the real byte cap) | `core` |
+| `core/test` | `process.FakeProcessRunner` (prefix-matched scripts, records calls, fixed `lookPath` table) | `core` |
 | `core/test` (`install`, package-private) | `FontZips` builds zips in memory, `RecordingSink` records `InstallEventSink` events, `GatedHttpClient` holds chosen requests behind a latch for interrupt and deadline tests | `FontInstallerSuite` |
 | `config/test` | `ConfigFiles.write(dir, name, text)` writes fixtures into a suite's temp directory | `config` |
-| `cli/test` | `Fakes` builds an `AppDependencies` whose every seam is a pure function and `Fakes.run(deps, args*)` captures both streams and the exit code | `cli` |
+| `cli/test` | `Fakes` builds an `AppDependencies` whose effectful seams are `ZIO` fakes and `Fakes.runCli(deps, args*)` captures both streams and the exit code | `cli` |
 
 When you add a port, add its fake next to the port's tests and make it public if another module will need
 it. When you change a user-facing message, update the golden test in `cli/test`.

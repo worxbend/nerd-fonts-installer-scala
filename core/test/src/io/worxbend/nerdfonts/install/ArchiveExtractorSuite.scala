@@ -338,6 +338,27 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
           yield assertTrue(exit.isInterrupted, os.read(out / "A.ttf") == first, !os.exists(out / "B.ttf"))
       }
     } @@ TestAspect.timeout(60.seconds),
+    test("a zip entry with invalid UTF-8 bytes in its name is an Open error, not a defect"):
+      Workspace.use("archive-extractor") { dir =>
+        val bytes = FontZips.deflated("A.ttf" -> "font").clone()
+        // Corrupt the first byte of the filename ("A.ttf") in the local file header (offset 30) to 0xFF.
+        bytes(30) = 0xff.toByte
+        ZIO
+          .attemptBlockingIO {
+            val zip = dir / "bad-utf8.zip"
+            os.write(zip, bytes)
+            val out = dir / "out"
+            os.makeDir(out)
+            (zip, out)
+          }
+          .flatMap((zip, out) =>
+            ArchiveExtractor
+              .extract(zip, out, SizeLimits.default)
+              .either
+              .map(result => assertTrue(result.is(_.left.subtype[ArchiveError.Open]).zip == zip)),
+          )
+      }
+    ,
     test("a channel that cannot be rewound is an Open error"):
       Workspace.use("archive-extractor") { dir =>
         ZIO

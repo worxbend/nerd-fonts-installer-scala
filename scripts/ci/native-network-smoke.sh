@@ -36,7 +36,7 @@
 # -- EXITED. The Arena.ofShared hang cannot hide behind a 403, since a hung binary never reaches an exit
 # status at all and is still caught below as 124/137. Only the weaker "the API answered with real data"
 # assertion is given up.
-set -uo pipefail
+set -euo pipefail
 
 if [[ $# -ne 1 || ! -x "$1" ]]; then
   echo "usage: $0 <path-to-nerd-fonts-installer>" >&2
@@ -125,7 +125,7 @@ if ! grep -Eq '^# v[0-9]+\.[0-9]+' <<<"${output}"; then
   exit 1
 fi
 
-families="$(grep -cE '^[[:space:]]+- ' <<<"${output}")"
+families="$(grep -cE '^[[:space:]]+- ' <<<"${output}" || true)"
 if [[ "${families}" -lt 10 ]]; then
   echo "FAIL: expected at least 10 font families, found ${families}." >&2
   echo "${output}" >&2

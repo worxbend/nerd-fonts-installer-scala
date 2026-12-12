@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/worxbend/nerd-fonts-installer-scala?sort=semver&label=release&color=C75CFF)](https://github.com/worxbend/nerd-fonts-installer-scala/releases)
 [![Checks](https://img.shields.io/github/actions/workflow/status/worxbend/nerd-fonts-installer-scala/checks.yml?branch=main&label=checks&color=5BF0B8)](https://github.com/worxbend/nerd-fonts-installer-scala/actions/workflows/checks.yml)
 [![License: MIT](https://img.shields.io/github/license/worxbend/nerd-fonts-installer-scala?label=license&color=5BA8FF)](LICENSE)
-[![Scala 3](https://img.shields.io/badge/Scala-3.9-DC322F?logo=scala&logoColor=white)](https://scala-lang.org)
+[![Scala 3](https://img.shields.io/badge/Scala-3.10-DC322F?logo=scala&logoColor=white)](https://scala-lang.org)
 [![GraalVM native image](https://img.shields.io/badge/GraalVM-native--image-46E5E0)](https://www.graalvm.org/latest/reference-manual/native-image/)
 [![Platforms](https://img.shields.io/badge/platform-linux-8A7CFF)](#quick-start)
 
@@ -213,15 +213,16 @@ config in parallel is not subject to GitHub's unauthenticated API rate limit.
 ```text
 $ nerd-fonts-installer --help
 Nerd Fonts, installed the boring way.
-Usage: nerd-fonts-installer [--config <path>] [--dry-run] [--font-names]
-                            [--version] [--help]
+Usage: nerd-fonts-installer [flags]
+
 Install Nerd Fonts from a config file.
-      --config <path>   config file; when omitted, discover an app-named config
-                        in CWD or the user config directory
+
+Flags:
+      --config <path>   config file; when omitted, discover an app-named config in the working directory or the user config directory
       --dry-run         print planned downloads without installing fonts
       --font-names      print YAML-ready Nerd Font family names and exit
       --version         print version information and exit
-  -h, --help            print this help and exit
+  -h, -help, --help     print this help and exit
 ```
 
 <img src="assets/screenshots/cli-help.svg" alt="nerd-fonts-installer --help output" width="620" />
@@ -230,7 +231,7 @@ Long options take the **double-dash spelling only**. A single-dash long flag suc
 with exit `2`. The parser is hand-rolled and reflection-free, and it fails loudly on anything it doesn't
 recognise — so a mistyped `-dry-run` can never be silently swallowed and turned into a **real install**.
 (`zio-cli` was evaluated and rejected for exactly that reason: it ignores unknown and single-dash flags and
-still exits `0`.) The short `-h` alias for `--help` is kept.
+still exits `0`.) The `-h` and `-help` aliases for `--help` are kept.
 
 | Flag | What it does |
 | --- | --- |
@@ -512,7 +513,7 @@ these exact figures, on yours.
 | Build | [Mill](https://mill-build.org) 1.3.0 via the checked-in `./mill` wrapper | One `build.mill`, no plugins beyond scalafix; `jvmVersion` on every module points at the pinned GraalVM Community 25 Innovation 4 release, which Mill fetches itself — the same toolchain compiles, tests **and** links the native image |
 | Native image | GraalVM Community for JDK 25, `--no-fallback -O2 -march=compatibility --initialize-at-run-time=io.netty -H:+SharedArenaSupport` | `-march=compatibility` keeps the binary runnable on pre-2013 CPUs and default-model VMs/containers; GraalVM 25's AMD64 default (`x86-64-v3`) would refuse to start on them. zio-http runs on Netty, so Netty is initialised at run time, and `-H:+SharedArenaSupport` is mandatory: without it the binary links, serves the request and prints the right answer, then **never exits**, because Netty's shutdown path hits a disabled `Arena.ofShared` |
 | Config decoding | [zio-config](https://zio.dev/zio-config) 4.1.0 (yaml, typesafe, magnolia) | One derived decoder for YAML, JSON and HOCON — JSON and HOCON are both parsed through Typesafe Config, HOCON being a superset of JSON. Decoding is lenient: unknown keys are ignored and a scalar coerces to a one-element list |
-| Tests | [zio-test](https://zio.dev/reference/test/) 2.1.26 (+ zio-test-magnolia) | One scenario per test, named as a sentence; a generator-based property suite for the one thing that must hold for *any* input (`FamilyName.parse`) |
+| Tests | [zio-test](https://zio.dev/reference/test/) 2.1.26 | One scenario per test, named as a sentence; a generator-based property suite for the one thing that must hold for *any* input (`FamilyName.parse`) |
 | Style enforcement | `-Werror -Wunused:all -Wvalue-discard -Wnonunit-statement`, scalafix `DisableSyntax` (no `var`/`null`/`return`/`while`) | The compiler and linter enforce the invariants below instead of a code-review checklist |
 
 ---

@@ -3,6 +3,7 @@ package io.worxbend.nerdfonts.releases
 import io.worxbend.nerdfonts.TestValues.digest
 import io.worxbend.nerdfonts.TestValues.family
 
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 import zio.test.Spec
@@ -56,7 +57,7 @@ object ChecksumManifestSuite extends ZIOSpecDefault:
       )
     ,
     test("a parsed digest equals the digest computed from bytes"):
-      val bytes    = "payload".getBytes
+      val bytes    = "payload".getBytes(StandardCharsets.UTF_8)
       val computed = Sha256Digest.fromBytes(MessageDigest.getInstance("SHA-256").digest(bytes))
       assertTrue(
         digest(computed.value) == computed,

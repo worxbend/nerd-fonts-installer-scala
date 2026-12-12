@@ -23,6 +23,10 @@ main() {
   VERSION="${NERD_FONTS_INSTALLER_VERSION:-latest}"
   INSTALL_DIR="${NERD_FONTS_INSTALLER_INSTALL_DIR:-${HOME}/.local/bin}"
 
+  case "${VERSION}" in
+    "" | *[!A-Za-z0-9._-]* | *..*) die "invalid version: ${VERSION}" ;;
+  esac
+
   require curl
   require tar
   require uname
@@ -64,7 +68,9 @@ main() {
   base="https://github.com/${REPO}/releases/download/${VERSION}"
 
   tmp="$(mktemp -d)"
-  trap 'rm -rf "${tmp}"' EXIT INT TERM
+  trap 'rm -rf "${tmp}"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   info "downloading ${archive}"
   curl --proto '=https' --tlsv1.2 -fsSL -o "${tmp}/${archive}" "${base}/${archive}"

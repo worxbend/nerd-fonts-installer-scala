@@ -85,7 +85,7 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       "/",
       exchange =>
         val served = respond(exchange)
-        val bytes  = served.body.getBytes
+        val bytes  = served.body.getBytes(java.nio.charset.StandardCharsets.UTF_8)
         served.contentLength.foreach(length =>
           exchange.getResponseHeaders.set("Content-Length", length.toString),
         )
@@ -334,6 +334,22 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
                 "Cookie"              -> "session=s",
               ),
             )
+    ,
+    test("non-redirect 3xx responses (304, 305) are not followed even with a Location header"):
+      val hits = AtomicInteger(0)
+      withServer(exchange =>
+        val _ = hits.incrementAndGet()
+        if exchange.getRequestURI.getPath.endsWith("304") then Served(304, "", location = Some("/moved"))
+        else Served(305, "", location = Some("/moved")),
+      ): (client, base) =>
+        for
+          notModified <- client.getString(HttpRequest(Url(s"${base.value}304")), limit).either
+          useProxy    <- client.getString(HttpRequest(Url(s"${base.value}305")), limit).either
+        yield assertTrue(
+          notModified == Left(HttpError.Status(304)),
+          useProxy == Left(HttpError.Status(305)),
+          hits.get() == 2,
+        )
     ,
     test("a redirect without a Location header is delivered as its status"):
       withServer(_ => Served(302, "")): (client, url) =>

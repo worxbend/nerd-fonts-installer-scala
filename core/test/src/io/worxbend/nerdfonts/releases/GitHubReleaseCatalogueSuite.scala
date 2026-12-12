@@ -181,6 +181,7 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
       val http = InMemoryHttpClient(Map(page(1) -> Response.transport("dial tcp: connection refused")))
       catalogue(http, maxPages = 1).releases().either.map { result =>
         assertTrue(
+          result == Left(ReleaseError.Http(HttpError.Transport("dial tcp: connection refused"))),
           result.left.map(_.render) == Left("list Nerd Fonts releases: dial tcp: connection refused"),
         )
       }
@@ -207,7 +208,7 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
             result == Left(ReleaseError.Http(HttpError.Transport("timed out after 100 milliseconds"))),
           )
       }
-    ,
+    @@ TestAspect.withLiveClock,
     test("an interrupted page fetch ends its read before the response scope closes"):
       for
         started <- Promise.make[Nothing, Unit]
@@ -217,7 +218,7 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         _       <- fiber.interrupt
         entries <- log.get
       yield assertTrue(entries == Vector("read-ended", "closed"))
-    ,
+    @@ TestAspect.withLiveClock,
     test("a blank tag drops the release and a missing draft field means not a draft"):
       val http = InMemoryHttpClient(
         Map(
@@ -301,4 +302,4 @@ object GitHubReleaseCatalogueSuite extends ZIOSpecDefault:
         GitHubReleaseCatalogue.defaultPageLimit == ByteLimit.mebibytes(8),
         GitHubReleaseCatalogue.defaultPageTimeout == 30.seconds,
       ),
-  ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(zio.Duration.fromScala(60.seconds))
+  ) @@ TestAspect.timeout(zio.Duration.fromScala(60.seconds))

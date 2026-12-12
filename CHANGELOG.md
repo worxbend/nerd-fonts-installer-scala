@@ -9,8 +9,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `HttpClient.readString`, the unscoped form of `getString`, is now public: the caller owns the response
-  `Scope`, so a deadline can sit inside it.
+- `HttpClient.readBytes` and `HttpClient.readString`, the unscoped forms of `getBytes` and `getString`, are
+  now public: the caller owns the response `Scope`, so a deadline can sit inside it.
+- `ConfigDiscovery.discover` now defaults its `load` parameter to `ConfigLoader.load`.
 - `ConfigLocations.resolveExplicit`, which resolves a raw `--config` / `$NERD_FONTS_INSTALLER_CONFIG` path.
 - `ReleaseSelection.fromListing`, which picks a release from an already-fetched listing.
 - `HttpError.timedOut`, the shared constructor for a deadline-expiry transport error.
@@ -43,6 +44,8 @@ All notable changes to this project are documented here. The format follows
 - `Cookie` and `Proxy-Authorization` are now stripped together with `Authorization` on a cross-origin
   redirect.
 - Control characters in error and status lines are replaced with `?` before they reach the terminal.
+- Config file reads are capped at 4 MiB, and zip archive extraction caps total entries at 65,535 and enforces
+  the remaining archive byte budget during inflation.
 - Deeply nested or expanding config files and release JSON are bounded and fail as parse or decode errors
   instead of exhausting the stack or heap.
 

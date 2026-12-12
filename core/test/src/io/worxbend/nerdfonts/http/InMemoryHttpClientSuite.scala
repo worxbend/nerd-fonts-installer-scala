@@ -4,6 +4,7 @@ import io.worxbend.nerdfonts.http.InMemoryHttpClient.Body
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 
 import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 
 import zio.test.Spec
@@ -33,7 +34,12 @@ object InMemoryHttpClientSuite extends ZIOSpecDefault:
       val request = HttpRequest(url, Map("Accept" -> "text/plain"))
       http
         .getBytes(request, limit)
-        .map(bytes => assertTrue(bytes.toArray.sameElements("x".getBytes), http.requests == Vector(request)))
+        .map(bytes =>
+          assertTrue(
+            bytes.toArray.sameElements("x".getBytes(StandardCharsets.UTF_8)),
+            http.requests == Vector(request),
+          ),
+        )
     ,
     test("a streamed body opens a fresh stream per request"):
       val opened = AtomicInteger(0)

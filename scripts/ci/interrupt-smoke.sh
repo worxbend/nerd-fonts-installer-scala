@@ -20,7 +20,9 @@ binary="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 
 work="$(mktemp -d)"
 stub_pid=""
+app_pid=""
 cleanup() {
+  if [[ -n "${app_pid}" ]]; then kill "${app_pid}" 2>/dev/null || true; fi
   if [[ -n "${stub_pid}" ]]; then kill "${stub_pid}" 2>/dev/null || true; fi
   rm -rf "${work}"
 }
@@ -96,10 +98,22 @@ if ! grep -q "Installing Nerd Font Hack" "${work}/stderr"; then
 fi
 kill -INT "${app_pid}"
 
+# Bound the wait so a regression that ignores SIGINT fails promptly instead of burning the CI job timeout.
+deadline=$((SECONDS + 15))
+while kill -0 "${app_pid}" 2>/dev/null; do
+  if (( SECONDS >= deadline )); then
+    echo "binary did not exit within 15s after SIGINT; sending SIGKILL" >&2
+    kill -KILL "${app_pid}" 2>/dev/null || true
+    break
+  fi
+  sleep 0.1
+done
+
 set +e
 wait "${app_pid}"
 code=$?
 set -e
+app_pid=""
 
 failed=0
 if [[ "${code}" -ne 1 ]]; then

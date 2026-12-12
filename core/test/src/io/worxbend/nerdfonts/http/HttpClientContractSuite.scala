@@ -3,6 +3,7 @@ package io.worxbend.nerdfonts.http
 import io.worxbend.nerdfonts.http.InMemoryHttpClient.Response
 
 import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
 import zio.IO
@@ -49,9 +50,9 @@ object HttpClientContractSuite extends ZIOSpecDefault:
   override def spec: Spec[TestEnvironment, Any] = suite("HttpClient contract")(
     test("a non-2xx status is rejected before the body is ever read"):
       val opened = AtomicBoolean(false)
-      collect(Response.Served(404, Map.empty, tracked(opened, "missing".getBytes))).either.map(result =>
-        assertTrue(result == Left(HttpError.Status(404)), !opened.get()),
-      )
+      collect(
+        Response.Served(404, Map.empty, tracked(opened, "missing".getBytes(StandardCharsets.UTF_8))),
+      ).either.map(result => assertTrue(result == Left(HttpError.Status(404)), !opened.get()))
     ,
     test("a 3xx status is rejected like any other non-success"):
       collect(Response.status(302)).either.map(result => assertTrue(result == Left(HttpError.Status(302))))
@@ -85,6 +86,11 @@ object HttpClientContractSuite extends ZIOSpecDefault:
     test("a body of exactly the limit is delivered whole"):
       collect(Response.ok(Array.ofDim[Byte](8))).map(length => assertTrue(length == 8))
     ,
+    test("reject mode with Long.MaxValue limit delivers the body without overflowing"):
+      client(Response.ok("0123456789"))
+        .getString(HttpRequest(url), ByteLimit.bytes(Long.MaxValue), Overflow.Reject)
+        .map(text => assertTrue(text == "0123456789"))
+    ,
     test("truncate mode returns the first limit bytes of a longer body"):
       client(Response.ok("0123456789"))
         .getString(HttpRequest(url), limit, Overflow.Truncate)
@@ -92,7 +98,7 @@ object HttpClientContractSuite extends ZIOSpecDefault:
     ,
     test("the body is closed once it is fully consumed"):
       val closed = AtomicBoolean(false)
-      client(Response.Served(200, Map.empty, closable(closed, "payload".getBytes)))
+      client(Response.Served(200, Map.empty, closable(closed, "payload".getBytes(StandardCharsets.UTF_8))))
         .getBytes(HttpRequest(url), limit)
         .map(_ => assertTrue(closed.get()))
     ,
@@ -107,7 +113,9 @@ object HttpClientContractSuite extends ZIOSpecDefault:
       val closed = AtomicBoolean(false)
       ZIO
         .scoped(
-          client(Response.Served(200, Map.empty, closable(closed, "payload".getBytes)))
+          client(
+            Response.Served(200, Map.empty, closable(closed, "payload".getBytes(StandardCharsets.UTF_8))),
+          )
             .get(HttpRequest(url), limit)
             .flatMap(_.body.runForeachChunk(_ => ZIO.fail(HttpError.Transport("boom")))),
         )
@@ -130,6 +138,17 @@ object HttpClientContractSuite extends ZIOSpecDefault:
         .getString(HttpRequest(url), limit)
         .either
         .map(result => assertTrue(result == Left(HttpError.Transport("Connection reset"))))
+    ,
+    test("readBytes leaves the response open until the caller's scope closes"):
+      val released = AtomicBoolean(false)
+      for
+        inside <- ZIO.scoped(
+                    releasing(released)
+                      .readBytes(HttpRequest(url), limit)
+                      .map(bytes => (String(bytes.toArray, StandardCharsets.UTF_8), released.get())),
+                  )
+        after  <- ZIO.succeed(released.get())
+      yield assertTrue(inside == ("body", false), after)
     ,
     test("readString leaves the response open until the caller's scope closes"):
       val released = AtomicBoolean(false)

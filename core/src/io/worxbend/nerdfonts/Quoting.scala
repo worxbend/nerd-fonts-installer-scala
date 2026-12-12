@@ -14,6 +14,18 @@ import java.util.HexFormat
 private[nerdfonts] object Quoting:
   private val lowerHex: HexFormat = HexFormat.of()
 
+  private val escapes: Map[Char, String] = Map(
+    '"'      -> "\\\"",
+    '\\'     -> "\\\\",
+    '\n'     -> "\\n",
+    '\r'     -> "\\r",
+    '\t'     -> "\\t",
+    '\u0007' -> "\\a",
+    '\b'     -> "\\b",
+    '\f'     -> "\\f",
+    '\u000b' -> "\\v",
+  )
+
   def quote(value: String): String =
     val out = StringBuilder(value.length + 2)
     val _   = out.append('"')
@@ -21,15 +33,7 @@ private[nerdfonts] object Quoting:
     out.append('"').result()
 
   private def appendEscaped(out: StringBuilder, char: Char): Unit =
-    val _ = char match
-      case '"'                            => out.append("\\\"")
-      case '\\'                           => out.append("\\\\")
-      case '\n'                           => out.append("\\n")
-      case '\r'                           => out.append("\\r")
-      case '\t'                           => out.append("\\t")
-      case '\u0007'                       => out.append("\\a")
-      case '\b'                           => out.append("\\b")
-      case '\f'                           => out.append("\\f")
-      case '\u000b'                       => out.append("\\v")
-      case c if TerminalSafe.isControl(c) => out.append("\\x").append(lowerHex.toHexDigits(c.toByte))
-      case c                              => out.append(c)
+    val _ = escapes.get(char) match
+      case Some(escaped)                        => out.append(escaped)
+      case None if TerminalSafe.isControl(char) => out.append("\\x").append(lowerHex.toHexDigits(char.toByte))
+      case None                                 => out.append(char)

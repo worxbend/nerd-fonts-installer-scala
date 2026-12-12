@@ -24,7 +24,8 @@ object ConfigLocations:
 
   /**
    * Extensions in probe order (`yaml`, `yml`, `json`, `conf`, `hocon`); `.conf` and `.hocon` are decoded as
-   * HOCON. Derived from [[ConfigFormat]], so discovery never probes an extension the loader cannot read.
+   * HOCON. Derived from the loader's format table, so discovery never probes an extension the loader cannot
+   * read.
    */
   val extensions: Vector[String] = ConfigFormat.values.toVector.flatMap(_.extensions)
 
