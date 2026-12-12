@@ -12,6 +12,8 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 import scala.jdk.CollectionConverters.*
+import scala.util.Try
+import scala.util.Using
 
 import zio.IO
 import zio.UIO
@@ -33,12 +35,12 @@ import zio.ZIO
 final class JdkProcessRunner(env: Environment) extends ProcessRunner:
   // The resolved path is used as argv[0] (`builder`) rather than the bare program name, so `ProcessBuilder`
   // never performs its own PATH search and cannot disagree with `lookPath` about which binary runs.
-  def run(spec: ProcessSpec): IO[ProcessError, ProcessResult] =
-    if spec.command.isEmpty then ZIO.fail(ProcessError.Failed("", "empty command"))
-    else
-      lookPath(spec.program).flatMap:
-        case None           => ZIO.fail(ProcessError.NotFound(spec.program))
-        case Some(resolved) => ZIO.acquireReleaseWith(start(spec, resolved))(destroyAndReap)(await(_, spec))
+  def run(spec: ProcessSpec): IO[ProcessError, ProcessResult] = spec.command match
+    case program +: args => lookPath(program).flatMap:
+        case None           => ZIO.fail(ProcessError.NotFound(program))
+        case Some(resolved) =>
+          ZIO.acquireReleaseWith(start(spec, resolved, args))(destroyAndReap)(await(_, spec))
+    case _               => ZIO.fail(ProcessError.Failed("", "empty command"))
 
   def lookPath(name: String): UIO[Option[os.Path]] =
     candidates(name).flatMap(paths => ZIO.attemptBlockingIO(paths.find(isExecutableFile)).orDie)
@@ -50,16 +52,17 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
     if name.contains('/') then resolveDirect(name).map(_.toVector)
     else searchPath.map(_.flatMap(dir => PosixPath.building(dir / os.RelPath(name)).toOption))
 
-  private def start(spec: ProcessSpec, resolved: os.Path): IO[ProcessError, Process] = ZIO
-    .attemptBlockingIO(builder(spec, resolved).start())
-    .mapError(failed(spec))
+  private def start(spec: ProcessSpec, resolved: os.Path, args: Vector[String]): IO[ProcessError, Process] =
+    ZIO
+      .attemptBlockingIO(builder(spec, resolved, args).start())
+      .mapError(failed(spec))
 
   // The one mapping of a launch or drain `IOException` to the typed error, so both report the same shape.
   private def failed(spec: ProcessSpec)(error: IOException): ProcessError =
     ProcessError.Failed(spec.program, Diagnostics.describe(error))
 
-  private def builder(spec: ProcessSpec, resolved: os.Path): ProcessBuilder =
-    ProcessBuilder((resolved.toString +: spec.command.tail).asJava)
+  private def builder(spec: ProcessSpec, resolved: os.Path, args: Vector[String]): ProcessBuilder =
+    ProcessBuilder((resolved.toString +: args).asJava)
       .redirectInput(redirectInput(spec.stdin))
       .redirectOutput(redirectOutput(spec.stdout))
       .redirectError(redirectError(spec.stderr))
@@ -90,7 +93,8 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
 
   private def drain(process: Process, spec: ProcessSpec): IO[ProcessError, String] = spec.stdout match
     case Stdout.Capture => ZIO
-        .attemptBlockingIO(String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8))
+        .attemptBlockingIO:
+          Using.resource(process.getInputStream)(in => String(in.readAllBytes(), StandardCharsets.UTF_8))
         .mapError(failed(spec))
         .fork
         .flatMap(_.join)
@@ -111,14 +115,23 @@ final class JdkProcessRunner(env: Environment) extends ProcessRunner:
       if !alive then ZIO.unit
       else
         destroyDescendants(process) *>
-          ZIO.succeed(process.destroyForcibly()) *>
+          ZIO.attemptBlocking(process.destroyForcibly()).ignore *>
           // Best-effort reap: a failed wait must not turn an interrupted run into a defect.
           ZIO.attemptBlocking(process.waitFor(JdkProcessRunner.destroyReapSeconds, TimeUnit.SECONDS)).ignore
 
   // Best effort: `descendants()` and `destroyForcibly()` may throw `SecurityException` or
-  // `UnsupportedOperationException`, and an unkillable descendant must not turn an interrupt into a defect.
-  private def destroyDescendants(process: Process): UIO[Unit] =
-    ZIO.attempt(process.descendants().iterator().asScala.toVector.foreach(_.destroyForcibly())).ignore
+  // `UnsupportedOperationException`, and an unkillable descendant must not turn an interrupt into a defect or
+  // prevent killing its siblings.
+  private def destroyDescendants(process: Process): UIO[Unit] = ZIO
+    .attemptBlocking:
+      Using.resource(process.descendants()): handles =>
+        handles
+          .iterator()
+          .asScala
+          .toVector
+          .foreach: handle =>
+            val _ = Try(handle.destroyForcibly())
+    .ignore
 
   // A `PATH` search must never resolve a binary relative to the current directory: the resolved binary
   // would then depend on the working directory and be trivially hijackable. An empty entry is exactly that

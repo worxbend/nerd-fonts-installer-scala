@@ -21,26 +21,32 @@ final class ConsoleEventRenderer(out: PrintWriter, err: PrintWriter, colours: Co
     extends InstallEventSink:
   import ConsoleEventRenderer.*
 
+  private val planBullet: String    = paint("•", spinner)
+  private val planRefresh: String   = paint("↻", spinner)
+  private val inProgress: String    = paint("⠋", spinner)
+  private val done: String          = paint("✅", success)
+  private val warningBullet: String = paint("•", warning)
+
   def emit(event: InstallEvent): Unit = event match
     case InstallEvent.WouldInstall(family, url, target)  => out.println(
-        s"${paint("•", spinner)} Would install ${familyText(family)} from ${linkText(url)} " +
+        s"$planBullet Would install ${familyText(family)} from ${linkText(url)} " +
           s"into ${pathText(target)}",
       )
     case InstallEvent.WouldRefreshCache(root)            =>
-      out.println(s"${paint("↻", spinner)} Would refresh font cache for ${pathText(root)}")
+      out.println(s"$planRefresh Would refresh font cache for ${pathText(root)}")
     case InstallEvent.Started(family, url)               =>
-      err.println(s"${paint("⠋", spinner)} Installing Nerd Font ${familyText(family)} from ${linkText(url)}")
+      err.println(s"$inProgress Installing Nerd Font ${familyText(family)} from ${linkText(url)}")
     case InstallEvent.Installed(family, target)          =>
-      err.println(s"${paint("✅", success)} Installed ${familyText(family)} into ${pathText(target)}")
+      err.println(s"$done Installed ${familyText(family)} into ${pathText(target)}")
     case InstallEvent.ChecksumManifestUnavailable(cause) => err.println(
-        s"${paint("•", warning)} Checksum manifest unavailable (${TerminalSafe.sanitize(cause)}); " +
+        s"$warningBullet Checksum manifest unavailable (${TerminalSafe.sanitize(cause)}); " +
           "installing without integrity verification.",
       )
     case InstallEvent.FontCacheUnavailable               =>
-      err.println(s"${paint("•", warning)} fc-cache is not available; skipping font cache refresh.")
+      err.println(s"$warningBullet fc-cache is not available; skipping font cache refresh.")
     case InstallEvent.RefreshingFontCache(root)          =>
-      err.println(s"${paint("⠋", spinner)} Refreshing font cache for ${pathText(root)}")
-    case InstallEvent.FontCacheRefreshed                 => err.println(s"${paint("✅", success)} Font cache refreshed")
+      err.println(s"$inProgress Refreshing font cache for ${pathText(root)}")
+    case InstallEvent.FontCacheRefreshed                 => err.println(s"$done Font cache refreshed")
 
   private def familyText(family: FamilyName): String = paint(family.value, font)
   private def linkText(url: DownloadUrl): String     = paint(url.value, link)
@@ -60,9 +66,9 @@ final class ConsoleEventRenderer(out: PrintWriter, err: PrintWriter, colours: Co
 
 object ConsoleEventRenderer:
   /** The 256-colour numbers, one attribute set per role. */
-  private[cli] val spinner: fansi.Attrs = fansi.Color.Full(63)
-  private[cli] val success: fansi.Attrs = fansi.Bold.On ++ fansi.Color.Full(42)
-  private[cli] val warning: fansi.Attrs = fansi.Color.Full(214)
-  private[cli] val font: fansi.Attrs    = fansi.Bold.On ++ fansi.Color.Full(81)
-  private[cli] val link: fansi.Attrs    = fansi.Underlined.On ++ fansi.Color.Full(39)
-  private[cli] val path: fansi.Attrs    = fansi.Color.Full(219)
+  private val spinner: fansi.Attrs = fansi.Color.Full(63)
+  private val success: fansi.Attrs = fansi.Bold.On ++ fansi.Color.Full(42)
+  private val warning: fansi.Attrs = fansi.Color.Full(214)
+  private val font: fansi.Attrs    = fansi.Bold.On ++ fansi.Color.Full(81)
+  private val link: fansi.Attrs    = fansi.Underlined.On ++ fansi.Color.Full(39)
+  private val path: fansi.Attrs    = fansi.Color.Full(219)

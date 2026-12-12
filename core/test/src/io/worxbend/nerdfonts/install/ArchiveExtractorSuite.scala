@@ -323,14 +323,11 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
             (fifo, out) = paths
             fiber      <- ArchiveExtractor.extract(fifo, out, SizeLimits.default).fork
             writer     <- ZIO.acquireRelease(
-                            ZIO
-                              .attemptBlockingIO:
-                                val writer = FileOutputStream(fifo.toIO)
-                                writer.write(bytes, 0, split)
-                                writer.flush()
-                                writer
-                              .fork
-                              .flatMap(_.join),
+                            ZIO.attemptBlockingIO:
+                              val writer = FileOutputStream(fifo.toIO)
+                              writer.write(bytes, 0, split)
+                              writer.flush()
+                              writer,
                           )(writer => ZIO.attemptBlockingIO(writer.close()).orDie)
             _          <- awaitCondition("A.ttf to be written in full"):
                             os.exists(out / "A.ttf") && os.read(out / "A.ttf") == first

@@ -41,7 +41,6 @@ object InstallConfig:
     if raw.isEmpty then Left(ConfigValidationError.NoFamilies)
     else
       raw
-        .map(_.trim)
         .foldLeft[Either[ConfigValidationError, Accepted]](Right(Accepted(Vector.empty, Set.empty))):
           (accepted, candidate) => accepted.flatMap(appendFamily(_, candidate))
         .map(_.names)
@@ -50,7 +49,7 @@ object InstallConfig:
       accepted: Accepted,
       candidate: String,
   ): Either[ConfigValidationError, Accepted] = FamilyName
-    .parse(candidate)
+    .parse(candidate.trim)
     .left
     .map(ConfigValidationError.InvalidFamily(_))
     .flatMap: name =>

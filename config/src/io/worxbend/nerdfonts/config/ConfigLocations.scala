@@ -67,13 +67,11 @@ object ConfigLocations:
     extensions.map(extension => base / s"$appName.$extension") ++
       extensions.map(extension => base / appName / s"config.$extension")
 
-  private def configHome(env: Environment): UIO[Option[os.Path]] =
-    for
-      xdg  <- absoluteXdgConfigHome(env)
-      // Discovery omits an unresolvable home (SPEC §4). A rejected `$HOME` is that omission, not a
-      // discovery failure; path expansion still reports `PathError.Invalid`.
-      home <- env.homeDirectory.orElseSucceed(None)
-    yield xdg.orElse(home.map(_ / ".config"))
+  private def configHome(env: Environment): UIO[Option[os.Path]] = absoluteXdgConfigHome(env).flatMap:
+    case some @ Some(_) => ZIO.succeed(some)
+    // Discovery omits an unresolvable home (SPEC §4). A rejected `$HOME` is that omission, not a
+    // discovery failure; path expansion still reports `PathError.Invalid`.
+    case None           => env.homeDirectory.orElseSucceed(None).map(_.map(_ / ".config"))
 
   // `$XDG_CONFIG_HOME` is honoured only when it is absolute; a relative or unset value is ignored and falls
   // back to `~/.config` rather than being resolved against the working directory.

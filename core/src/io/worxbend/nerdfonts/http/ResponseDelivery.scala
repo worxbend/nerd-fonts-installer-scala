@@ -60,7 +60,7 @@ object ResponseDelivery:
       case Overflow.Truncate => transported.take(limit.value)
       case Overflow.Reject   => transported.chunks
           .mapAccumZIO(0L): (total, chunk) =>
-            val newTotal = total + chunk.length
-            if limit.exceededBy(newTotal) then ZIO.fail(HttpError.TooLarge(limit, None))
-            else ZIO.succeed((newTotal, chunk))
+            val remaining = limit.value - total
+            if chunk.length.toLong > remaining then ZIO.fail(HttpError.TooLarge(limit, None))
+            else ZIO.succeed((total + chunk.length.toLong, chunk))
           .flattenChunks

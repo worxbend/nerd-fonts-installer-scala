@@ -47,14 +47,16 @@ object ConfigDiscovery:
   // it is decided on purpose rather than defaulting to fatal.
   private def skippable(error: ConfigError): UIO[Boolean] = error match
     case ConfigError.NotFound(_)         => ZIO.succeed(true)
-    case ConfigError.Unreadable(path, _) => underRegularFile(path)
+    case ConfigError.Unreadable(path, _) => underNonDirectory(path)
     case ConfigError.Parse(_, _) | ConfigError.UnsupportedFormat(_, _) | ConfigError.Invalid(_, _) |
         ConfigError.NoWorkingDirectory(_) => ZIO.succeed(false)
 
-  // ENOTDIR: some proper ancestor is a regular file (links followed), so `path` cannot exist. An I/O error
-  // while probing counts as "not a regular file", which keeps the original error fatal.
-  private def underRegularFile(path: os.Path): UIO[Boolean] = ZIO
-    .attemptBlockingIO(ancestors(path).exists(ancestor => Files.isRegularFile(ancestor.toNIO)))
+  // ENOTDIR: some proper ancestor exists and is not a directory (links followed), so `path` cannot exist.
+  // An I/O error (such as EACCES) makes `Files.exists` return false, keeping the original error fatal.
+  private def underNonDirectory(path: os.Path): UIO[Boolean] = ZIO
+    .attemptBlocking(ancestors(path).exists: ancestor =>
+      val nio = ancestor.toNIO
+      Files.exists(nio) && !Files.isDirectory(nio))
     .orElseSucceed(false)
 
   // The root is never a regular file, and stopping before it keeps `os.up` from ever being applied to it.

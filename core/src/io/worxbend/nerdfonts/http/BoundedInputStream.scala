@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.http
 
 import java.io.InputStream
+import java.util.Objects
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -40,6 +41,7 @@ final class BoundedInputStream(underlying: InputStream, limit: ByteLimit, overfl
       byte
 
   override def read(buffer: Array[Byte], offset: Int, length: Int): Int =
+    val _ = Objects.checkFromIndexSize(offset, length, buffer.length)
     if length == 0 then 0
     else if remaining <= 0 then -1
     else

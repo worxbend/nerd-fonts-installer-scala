@@ -4,6 +4,7 @@ import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.TerminalSafe
 
 import java.io.IOException
+import java.nio.file.NoSuchFileException
 
 import zio.IO
 import zio.UIO
@@ -35,7 +36,7 @@ object DirectorySwap:
   def replace(staging: os.Path, target: os.Path): IO[SwapError, Unit] =
     val backup = backupOf(target)
     for
-      _ <- removeStale(backup)
+      _        <- removeStale(backup)
       // `moveAside` and `commit` must not be separated by an interruption checkpoint. Between them the
       // user's existing fonts live only at `<target>.old`, and the caller's scoped `acquireRelease`
       // finalizer deletes the staging directory once the work ends, so an interrupt landing in that window
@@ -44,11 +45,15 @@ object DirectorySwap:
       // uninterruptible region.
       // The trigger is not only SIGINT: a failing sibling family and the per-family deadline both
       // interrupt this fiber at exactly these checkpoints.
-      _ <- ZIO.uninterruptible(moveAside(target, backup).flatMap(commit(staging, target, backup, _)))
+      previous <- ZIO.uninterruptible(
+                    moveAside(target, backup).flatMap(previous =>
+                      commit(staging, target, backup, previous).as(previous),
+                    ),
+                  )
       // After the commit point. The delete is kept outside the mask so an interrupt arriving before it
       // starts skips it, and the next run's `removeStale` clears the `.old`. Once started, the blocking
       // delete runs to completion, because `attemptBlockingIO` does not interrupt its thread.
-      _ <- Cleanup.removeTree(backup)
+      _        <- ZIO.when(previous == Previous.MovedAside)(Cleanup.removeTree(backup))
     yield ()
 
   private def backupOf(target: os.Path): os.Path = target / os.up / s"${target.last}$backupSuffix"
@@ -57,18 +62,15 @@ object DirectorySwap:
     .attemptBlockingIO(Cleanup.deleteTree(backup))
     .mapError(error => SwapError.RemoveBackup(backup, Diagnostics.describe(error)))
 
+  // Single atomic `rename(2)` with no pre-check: avoids a TOCTOU window, never follows a symlink at `target`
+  // (so a dangling or looping link is moved aside rather than blocking the commit rename), and surfaces an
+  // unsearchable parent as `MoveAside` instead of silently reporting absent.
   private def moveAside(target: os.Path, backup: os.Path): IO[SwapError, Previous] = ZIO
-    // Not following links: a dangling or looping link at the target must be moved aside like any other
-    // entry, or the commit rename would fail against it on every run.
-    .attemptBlockingIO(os.exists(target, followLinks = false))
-    .orDie
-    .flatMap: exists =>
-      if !exists then ZIO.succeed(Previous.Absent)
-      else
-        ZIO
-          .attemptBlockingIO(os.move(target, backup, atomicMove = true))
-          .as(Previous.MovedAside)
-          .mapError(error => SwapError.MoveAside(target, backup, Diagnostics.describe(error)))
+    .attemptBlockingIO(os.move(target, backup, atomicMove = true))
+    .as(Previous.MovedAside)
+    .catchAll:
+      case _: NoSuchFileException => ZIO.succeed(Previous.Absent)
+      case error                  => ZIO.fail(SwapError.MoveAside(target, backup, Diagnostics.describe(error)))
 
   private def commit(
       staging: os.Path,

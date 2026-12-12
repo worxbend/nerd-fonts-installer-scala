@@ -173,20 +173,20 @@ object Application:
       case DryRun.Enabled  => AppOutcome.DryRunPrinted
       case DryRun.Disabled => AppOutcome.Installed
 
-/** Where the run's config came from, as found by the one lookup both `--font-names` and install share. */
-private enum ConfigSource:
-  case Explicit(config: InstallConfig)
-  case Discovered(found: DiscoveredConfig)
-  case Absent
+  /** Where the run's config came from, as found by the one lookup both `--font-names` and install share. */
+  private enum ConfigSource:
+    case Explicit(config: InstallConfig)
+    case Discovered(found: DiscoveredConfig)
+    case Absent
 
-/**
- * What one application run threads through its steps: the seams, both output streams, and the phase an
- * interrupt is reported under. Built once per run, after the phase `Ref` exists. Only the install step, which
- * needs `phase`, takes the whole context; the others take only what they use.
- */
-final private[cli] case class RunContext(
-    deps: AppDependencies,
-    out: PrintWriter,
-    err: PrintWriter,
-    phase: Ref[InterruptPhase],
-)
+  /**
+   * What one application run threads through its steps: the seams, both output streams, and the phase an
+   * interrupt is reported under. Built once per run, after the phase `Ref` exists. Only the install step, which
+   * needs `phase`, takes the whole context; the others take only what they use.
+   */
+  final private case class RunContext(
+      deps: AppDependencies,
+      out: PrintWriter,
+      err: PrintWriter,
+      phase: Ref[InterruptPhase],
+  )

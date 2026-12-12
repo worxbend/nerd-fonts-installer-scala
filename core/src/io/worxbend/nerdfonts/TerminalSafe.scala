@@ -25,4 +25,4 @@ private[nerdfonts] object TerminalSafe:
   /**
    * True for the JDK's ISO-control set (C0 0–31, `DEL` 127, C1 128–159): the characters [[sanitize]] replaces.
    */
-  private[nerdfonts] def isControl(ch: Char): Boolean = Character.isISOControl(ch)
+  def isControl(ch: Char): Boolean = Character.isISOControl(ch)

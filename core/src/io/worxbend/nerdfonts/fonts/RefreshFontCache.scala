@@ -5,5 +5,5 @@ enum RefreshFontCache:
   case Enabled, Disabled
 
 object RefreshFontCache:
-  /** The boundary conversion for decoders that receive a genuine boolean (YAML / JSON). */
+  /** The boundary conversion for decoders that receive a genuine boolean (YAML / JSON / HOCON). */
   def fromBoolean(value: Boolean): RefreshFontCache = if value then Enabled else Disabled

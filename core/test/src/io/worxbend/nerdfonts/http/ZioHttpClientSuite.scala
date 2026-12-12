@@ -376,6 +376,14 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("redirectTarget refuses a non-HTTP(S) scheme from an http origin"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.redirectTarget(url("http://example.test/a"), url("ftp://example.test/b")) ==
+            Right(None),
+        ),
+      )
+    ,
     test("redirectTarget follows an https to https hop to another host"):
       ZIO.succeed(
         assertTrue(
@@ -420,4 +428,4 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           !ZioHttpClient.sameOrigin(url("https://github.com:443/a"), url("https://github.com:8443/b")),
         ),
       ),
-  ).provideLayerShared(ZioHttpClient.live) @@ TestAspect.timeout(60.seconds)
+  ).provideLayerShared(ZioHttpClient.live) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)

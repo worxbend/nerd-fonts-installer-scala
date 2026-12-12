@@ -35,5 +35,8 @@ private[nerdfonts] object Diagnostics:
     case _: DirectoryNotEmptyException => "directory not empty"
     case other                         => message(other)
 
-  private def message(error: Throwable): String =
-    Option(error.getMessage).map(_.trim).filter(_.nonEmpty).getOrElse(error.getClass.getSimpleName)
+  private def message(error: Throwable): String = Option(error.getMessage)
+    .map(_.trim)
+    .filter(_.nonEmpty)
+    .getOrElse:
+      Option(error.getClass.getSimpleName).filter(_.nonEmpty).getOrElse(error.getClass.getName)

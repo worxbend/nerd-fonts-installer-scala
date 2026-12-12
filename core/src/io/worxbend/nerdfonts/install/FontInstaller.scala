@@ -121,12 +121,11 @@ final class FontInstaller(
       digests: Map[FamilyName, Sha256Digest],
       emit: FontInstaller.Emit,
   ): IO[InstallError, Unit] = ZIO
-    .foreachPar(plan.families)(family =>
+    .foreachParDiscard(plan.families)(family =>
       installFamily(FontInstaller.FamilyJob(family, root, digests.get(family.name)), emit)
         .mapError(InstallError.Family(family.name, _)),
     )
     .withParallelism(parallelism(plan))
-    .unit
 
   private def parallelism(plan: InstallPlan): Int =
     math.max(1, math.min(FontInstaller.maxConcurrentInstalls, plan.families.size))

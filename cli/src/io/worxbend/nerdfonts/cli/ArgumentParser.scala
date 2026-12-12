@@ -1,6 +1,7 @@
 package io.worxbend.nerdfonts.cli
 
 import io.worxbend.nerdfonts.Quoting
+import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.fonts.DryRun
 
 import scala.annotation.tailrec
@@ -99,13 +100,14 @@ private[cli] object ArgumentParser:
 
   private def stop(outcome: TerminalOutcome): Step = Step.Done(ParseResult.Terminal(outcome))
 
-  private def notDefined(flag: String): String    = s"flag provided but not defined: $flag"
+  private def notDefined(flag: String): String    =
+    s"flag provided but not defined: ${TerminalSafe.sanitize(flag)}"
   private def needsArgument(name: String): String = s"flag needs an argument: $name"
 
   private def invalidBoolean(name: String, raw: String): String =
     s"invalid boolean value ${Quoting.quote(raw)} for $name"
 
-/** One fold step: either a terminal parse result, or the next argument list and accumulated options. */
-private enum Step:
-  case Done(result: ParseResult)
-  case Continue(rest: List[String], options: CliOptions)
+  /** One fold step: either a terminal parse result, or the next argument list and accumulated options. */
+  private enum Step:
+    case Done(result: ParseResult)
+    case Continue(rest: List[String], options: CliOptions)

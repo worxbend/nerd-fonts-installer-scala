@@ -63,12 +63,16 @@ object ReleaseUrls:
 private[releases] object PathEscape:
   private val upperHex: HexFormat = HexFormat.of().withUpperCase()
 
-  def escape(segment: String): String = segment.getBytes(StandardCharsets.UTF_8).flatMap(encode).mkString
-
-  private def encode(byte: Byte): String =
-    val c = (byte & 0xff).toChar
-    if isUnreserved(c) || isKeptDelimiter(c) then c.toString
-    else s"%${upperHex.toHexDigits(byte)}"
+  def escape(segment: String): String =
+    val bytes = segment.getBytes(StandardCharsets.UTF_8)
+    val out   = StringBuilder(bytes.length)
+    bytes.foreach: byte =>
+      val c = (byte & 0xff).toChar
+      if isUnreserved(c) || isKeptDelimiter(c) then
+        val _ = out.append(c)
+      else
+        val _ = out.append('%').append(upperHex.toHexDigits(byte))
+    out.result()
 
   private def isUnreserved(c: Char): Boolean =
     c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||

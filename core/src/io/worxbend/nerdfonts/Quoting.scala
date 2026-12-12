@@ -10,7 +10,7 @@ package io.worxbend.nerdfonts
  * as is, since it is not a terminal hazard and mangling it would make real names unreadable.
  */
 private[nerdfonts] object Quoting:
-  def quote(value: String): String = value.flatMap(escape).mkString("\"", "", "\"")
+  def quote(value: String): String = s"\"${value.flatMap(escape)}\""
 
   private def escape(char: Char): String = char match
     case '"'                            => "\\\""

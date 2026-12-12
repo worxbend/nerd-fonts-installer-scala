@@ -141,12 +141,14 @@ object FontInstallerSuite extends ZIOSpecDefault:
       Map(manifestUrl -> noManifest, downloadUrl("Hack") -> Response.Served(200, Map.empty, body)),
     )
     installer(ws, http).install(request(root, Vector(hack)), RecordingSink()).either.map { result =>
-      val message = rendered(result).left.getOrElse(throw AssertionError(s"expected a failure, got $result"))
+      val renderedResult = rendered(result)
       assertTrue(
-        message.startsWith(
-          s"install Nerd Font family Hack: copy download ${downloadUrl("Hack").value} to ${ws / "tmp"}/nerd-font-",
+        renderedResult.isLeft,
+        renderedResult.left.exists(message =>
+          message.startsWith(
+            s"install Nerd Font family Hack: copy download ${downloadUrl("Hack").value} to ${ws / "tmp"}/nerd-font-",
+          ) && message.endsWith(".zip: simulated network failure"),
         ),
-        message.endsWith(".zip: simulated network failure"),
         tempZips(ws).isEmpty,
         !os.exists(root / "Hack"),
       )

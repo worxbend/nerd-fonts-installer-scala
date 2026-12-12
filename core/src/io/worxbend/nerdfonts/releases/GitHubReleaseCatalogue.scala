@@ -8,6 +8,7 @@ import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.http.HttpRequest
 import io.worxbend.nerdfonts.http.Url
 
+import scala.annotation.tailrec
 import scala.concurrent.duration.DurationInt
 import scala.concurrent.duration.FiniteDuration
 
@@ -56,7 +57,8 @@ final class GitHubReleaseCatalogue private (
     else
       fetchPage(page).flatMap: fetched =>
         val all = collected ++ fetched.releases
-        if fetched.rawCount == 0 then ZIO.succeed(all) else collect(page + 1, all)
+        if fetched.rawCount == 0 || page >= pageBudget.maxPages then ZIO.succeed(all)
+        else collect(page + 1, all)
 
   private def fetchPage(page: Int): IO[ReleaseError, ReleasePage] =
     ZIO.scoped(Deadline.awaited(pageBudget.pageTimeout, timedOut)(fetchPageNow(page)))
@@ -168,7 +170,17 @@ private[releases] object ReleasePageDecoder:
   /** Applies `f` in order, stopping at the first error. */
   private def traverse[A, B](items: Vector[A])(
       f: A => Either[ReleaseError, B],
-  ): Either[ReleaseError, Vector[B]] = items.foldLeft[Either[ReleaseError, Vector[B]]](Right(Vector.empty)):
-    (acc, item) => acc.flatMap(done => f(item).map(done :+ _))
+  ): Either[ReleaseError, Vector[B]] =
+    val out                                               = Vector.newBuilder[B]
+    @tailrec
+    def loop(index: Int): Either[ReleaseError, Vector[B]] =
+      if index >= items.length then Right(out.result())
+      else
+        f(items(index)) match
+          case Left(error)  => Left(error)
+          case Right(value) =>
+            val _ = out.addOne(value)
+            loop(index + 1)
+    loop(0)
 
   private def malformed(message: String): ReleaseError = ReleaseError.Decode(message)

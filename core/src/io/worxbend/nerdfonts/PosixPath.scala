@@ -3,8 +3,8 @@ package io.worxbend.nerdfonts
 import java.util.Locale
 
 /**
- * POSIX path-element semantics for untrusted names (a family name, a zip entry name): only `/` separates
- * path elements, and a backslash is an ordinary character.
+ * POSIX path-element helpers for untrusted names (a family name, a zip entry name) where only `/` separates
+ * path elements and a backslash is an ordinary character, together with checked `os.Path` construction.
  */
 private[nerdfonts] object PosixPath:
   /** The last `/`-separated element, or `""` when the name is empty or ends with `/`. */

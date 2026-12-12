@@ -73,4 +73,4 @@ object AppDependenciesSuite extends ZIOSpecDefault:
           urls == Vector("https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Hack.zip"),
         ),
       ),
-  ) @@ TestAspect.timeout(60.seconds)
+  ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)

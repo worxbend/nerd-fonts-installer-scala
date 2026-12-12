@@ -24,9 +24,11 @@ object DiagnosticsSuite extends ZIOSpecDefault:
       assertTrue(Diagnostics.describe(IOException("connection reset")) == "connection reset")
     ,
     test("a blank or missing message falls back to the exception's class name"):
+      val anonymous = new IOException() {}
       assertTrue(
         Diagnostics.describe(IOException()) == "IOException",
         Diagnostics.describe(IOException("   ")) == "IOException",
+        Diagnostics.describe(anonymous).nonEmpty,
       )
     ,
     test("AccessDeniedException with no reason renders permission denied"):

@@ -488,6 +488,19 @@ object CliSuite extends ZIOSpecDefault:
       test("the download temp directory falls back to /tmp when neither is set"):
         Cli.tempDir(environment(Map("TMPDIR" -> ""))).map(dir => assertTrue(dir == os.Path("/tmp")))
       ,
+      test("an empty java.io.tmpdir property also falls back to /tmp"):
+        val env = environment(Map("TMPDIR" -> ""), properties = Map("java.io.tmpdir" -> ""))
+        Cli.tempDir(env).map(dir => assertTrue(dir == os.Path("/tmp")))
+      ,
+      test("an unknown flag carrying an escape character is sanitised on stderr"):
+        runCli(deps(), "--\u001b[2J").map(result =>
+          assertTrue(
+            result.code == 2,
+            !result.err.contains("\u001b"),
+            result.err.startsWith("flag provided but not defined: --?[2J\n"),
+          ),
+        )
+      ,
       test("a $TMPDIR climbing past the root is normalised to the root rather than dying"):
         Cli.tempDir(environment(Map("TMPDIR" -> "/tmp/../.."))).map(dir => assertTrue(dir == os.root))
       ,

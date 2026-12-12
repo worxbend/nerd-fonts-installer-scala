@@ -51,7 +51,6 @@ object Deps:
   val fansi             = mvn"com.lihaoyi::fansi:${Versions.fansi}"
   val zioTest         = mvn"dev.zio::zio-test:${Versions.zio}".exclude(staleScalaLibrary)
   val zioTestSbt      = mvn"dev.zio::zio-test-sbt:${Versions.zio}".exclude(staleScalaLibrary)
-  val zioTestMagnolia = mvn"dev.zio::zio-test-magnolia:${Versions.zio}".exclude(staleScalaLibrary)
 
 /** One JVM for everything: compiling, testing and `native-image`. */
 object GraalvmWorker extends JvmWorkerModule, JavaHomeModule:
@@ -86,10 +85,8 @@ trait NerdFontsModule extends ScalaModule, ScalafmtModule, ScalafixModule:
     "-source:future",
   )
 
-  def forkArgs = Seq(s"-Dnerdfonts.repoRoot=${mill.api.BuildCtx.workspaceRoot}")
-
   trait NerdFontsTests extends ScalaTests, ScalafmtModule, ScalafixModule:
-    def mvnDeps       = Seq(Deps.zioTest, Deps.zioTestSbt, Deps.zioTestMagnolia)
+    def mvnDeps       = Seq(Deps.zioTest, Deps.zioTestSbt)
     def testFramework = "zio.test.sbt.ZTestFramework"
     def forkArgs      = Seq(s"-Dnerdfonts.repoRoot=${mill.api.BuildCtx.workspaceRoot}")
 

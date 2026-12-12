@@ -53,7 +53,7 @@ object Cli:
     restore(tempDir(Environment.System).flatMap(AppDependencies.production(Environment.System, _).orDie))
       .foldCauseZIO(
         cause =>
-          Application.recover(cause, ZIO.succeed(InterruptPhase.BeforeInstall)).map(reportResult(_, err)),
+          Application.recover(cause, ZIO.succeed(InterruptPhase.BeforeInstall)).flatMap(reportResult(_, err)),
         deps => runApplication(options, deps, out, err, restore),
       )
 
@@ -61,17 +61,17 @@ object Cli:
   // SIGINT (real `Fiber.interrupt`) is sticky, so if reporting ran interruptibly the re-fired interrupt would
   // skip the `err.println` and the process would exit with no message. The caller opens the mask;
   // `Application.run` re-enables interruption only for the work via `restore`, absorbs the interrupt into a
-  // plain `Left`, and the `map` below then prints and computes the code while still uninterruptible.
+  // plain `Left`, and `reportResult` then prints and computes the code while still uninterruptible.
   private def runApplication(
       options: CliOptions,
       deps: AppDependencies,
       out: PrintWriter,
       err: PrintWriter,
       restore: ZIO.InterruptibilityRestorer,
-  ): UIO[Int] = Application.run(options, deps, out, err, restore).map(reportResult(_, err))
+  ): UIO[Int] = Application.run(options, deps, out, err, restore).flatMap(reportResult(_, err))
 
   // Every `AppFailure` renders one line; `TerminalSafe` keeps a hostile family name or path inert (invariant 18).
-  private def reportResult(result: Either[AppFailure, AppOutcome], err: PrintWriter): Int =
+  private def reportResult(result: Either[AppFailure, AppOutcome], err: PrintWriter): UIO[Int] = ZIO.succeed:
     result.left.foreach(failure => err.println(TerminalSafe.sanitize(failure.render)))
     ExitCode.of(result)
 
@@ -86,11 +86,11 @@ object Cli:
         out.println(VersionProvider.line)
         ExitCode.success
       case TerminalOutcome.Usage(message) =>
-        err.println(message)
+        err.println(TerminalSafe.sanitize(message))
         err.print(usageText)
         ExitCode.usage
 
-  // Downloads honour a non-empty `$TMPDIR`, then the JDK's `java.io.tmpdir`, then `/tmp` as a last resort,
+  // Downloads honour a non-empty `$TMPDIR`, then a non-empty `java.io.tmpdir`, then `/tmp` as a last resort,
   // all read through the `Environment` port (invariant 7), since this is the composition root.
   // A relative value is resolved against the port's working directory, falling back to the JVM's own
   // resolution if that cannot be read. `PosixPath.lexicallyAbsolute` clamps `..` past the root to `/`. As in
@@ -101,7 +101,7 @@ object Cli:
       variable <- env.variable(tempDirVariable)
       property <- env.property(tempDirProperty)
       // SPEC §6.3 says non-empty, not non-blank: unlike `EnvironmentValues.nonBlankVariable`, no trim here.
-      raw       = variable.filter(_.nonEmpty).orElse(property).getOrElse("/tmp")
+      raw       = variable.filter(_.nonEmpty).orElse(property.filter(_.nonEmpty)).getOrElse("/tmp")
       absolute <- absolutise(Path.of(raw), env)
     yield PosixPath.lexicallyAbsolute(absolute)
 

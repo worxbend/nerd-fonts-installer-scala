@@ -84,12 +84,14 @@ private[install] object ArchiveDownload:
     .flatMap(digest =>
       body
         .runForeachChunk[Any, HttpError | IOException](chunk =>
-          ZIO.attemptBlockingIO:
-            val bytes = chunk.toArray
-            digest.update(bytes)
-            writeFully(channel, ByteBuffer.wrap(bytes)),
+          if chunk.isEmpty then ZIO.unit
+          else
+            ZIO.attemptBlockingIO:
+              val bytes = chunk.toArray
+              digest.update(bytes)
+              writeFully(channel, ByteBuffer.wrap(bytes)),
         )
-        .as(Sha256Digest.fromBytes(digest.digest())),
+        .map(_ => Sha256Digest.fromBytes(digest.digest())),
     )
 
   @tailrec

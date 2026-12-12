@@ -45,7 +45,9 @@ object MainSuite extends ZIOSpecDefault:
     test("the native reflection config is empty, proving the parser needs no reflection"):
       ZIO
         .attempt {
-          val root = os.Path(System.getProperty("nerdfonts.repoRoot"))
+          val raw  =
+            sys.props.getOrElse("nerdfonts.repoRoot", sys.error("nerdfonts.repoRoot property not set"))
+          val root = os.Path(raw)
           os.read(root / reflectConfig).replaceAll("\\s", "")
         }
         .map(content => assertTrue(content == "[]")),

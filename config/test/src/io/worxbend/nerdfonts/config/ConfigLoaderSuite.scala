@@ -300,6 +300,14 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         assertTrue(families(config) == Right(Vector("Hack"))),
       )
     ,
+    test("a multi-line schema error in YAML is folded to a single line"):
+      loadedIn("fonts.yaml", _ => "refresh_font_cache: |\n  line1\n  line2\nfamilies:\n  - Hack\n"):
+        (dir, result) =>
+          assertTrue(
+            result.is(_.left.subtype[ConfigError.Parse]).path == dir / "fonts.yaml",
+            !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
+          )
+    ,
     test("the shipped config.example.yaml loads with the values it documents"):
       val example = sys.props
         .get("nerdfonts.repoRoot")

@@ -55,32 +55,37 @@ final class ZioHttpClient(client: Client) extends HttpClient:
       overflow: Overflow,
   ): ZIO[Scope, HttpError, HttpResponse] =
     for
-      url       <- ZIO.fromEither(URL.decode(request.url.value)).mapError(transportError)
-      response  <-
+      url             <- ZIO.fromEither(URL.decode(request.url.value)).mapError(transportError)
+      (hop, response) <-
         followRedirects(Request.get(url).addHeaders(headersFor(request)), ZioHttpClient.maxRedirects)
           .mapError(transportError)
-      delivered <- ResponseDelivery.deliver(
-                     response.status.code,
-                     contentLength(response),
-                     limit,
-                     overflow,
-                     response.body.asStream,
-                   )
+      delivered       <- ResponseDelivery
+                           .deliver(
+                             response.status.code,
+                             contentLength(response),
+                             limit,
+                             overflow,
+                             response.body.asStream,
+                           )
+                           .onError(cause => hop.close(Exit.failCause(cause)))
     yield delivered
 
   // The instance `apply` (what `ZClient.streaming` calls) streams the body; not the deprecated instance
   // `request`/`batched`: `batched` materialises the whole body in memory before this method even returns,
   // which a 768 MiB font archive must never do.
-  // Each hop runs in a child of the caller's scope. A followed redirect closes its child before the next
-  // request; the final response's child (or a failed hop's) is closed with the caller's scope.
-  private def followRedirects(request: Request, remaining: Int): ZIO[Scope, Throwable, Response] =
+  // Each hop runs in a child of the caller's scope. A followed redirect or rejected hop closes its child
+  // immediately; only an accepted response stays open until the caller's scope closes.
+  private def followRedirects(
+      request: Request,
+      remaining: Int,
+  ): ZIO[Scope, Throwable, (Scope.Closeable, Response)] =
     for
       hop       <- ZIO.scopeWith(_.fork)
-      response  <- hop.extend[Any](client(request))
-      redirect  <- nextHop(request, response, remaining)
+      response  <- hop.extend[Any](client(request)).onError(cause => hop.close(Exit.failCause(cause)))
+      redirect  <- nextHop(request, response, remaining).onError(cause => hop.close(Exit.failCause(cause)))
       delivered <- redirect match
                      case Some(next) => hop.close(Exit.unit) *> followRedirects(next, remaining - 1)
-                     case None       => ZIO.succeed(response)
+                     case None       => ZIO.succeed((hop, response))
     yield delivered
 
   /** The request a redirect response sends us to, if it is one this client follows; a downgrade fails. */
@@ -89,7 +94,7 @@ final class ZioHttpClient(client: Client) extends HttpClient:
       response: Response,
       remaining: Int,
   ): IO[Throwable, Option[Request]] =
-    if !response.status.isRedirection || remaining <= 0 then ZIO.none
+    if !ZioHttpClient.redirectStatuses.contains(response.status.code) || remaining <= 0 then ZIO.none
     else
       response.header(Header.Location) match
         case None                            => ZIO.none
@@ -111,28 +116,31 @@ final class ZioHttpClient(client: Client) extends HttpClient:
     val merged   = defaults ++ request.headers
     Headers(merged.toSeq.map((name, value) => Header.Custom(name, value)))
 
-  private def contentLength(response: Response): Option[Long] = response
-    .header(Header.ContentLength)
-    .collect:
-      case Header.ContentLength(length) => length
+  private def contentLength(response: Response): Option[Long] =
+    response.header(Header.ContentLength).map(_.length)
 
   private def transportError(cause: Throwable): HttpError = HttpError.Transport(Diagnostics.describe(cause))
 
 object ZioHttpClient:
   private val maxRedirects: Int = 5
 
+  /** RFC 9110 redirect codes that carry a `Location` target; excludes 300, 304 and deprecated 305. */
+  private val redirectStatuses: Set[Int] = Set(301, 302, 303, 307, 308)
+
   /** An `https` response may never send us to plain `http`; zio-http offers no such rule, so it is enforced here. */
   private[http] def downgrades(from: URL, to: URL): Boolean = isSecure(from) && !isSecure(to)
 
   /**
-   * Where a `Location` sends a request for `from`: `None` when it does not resolve (the redirect is then
-   * delivered as its own status), a [[DowngradedRedirect]] when it would leave `https` for plain `http`.
-   * Pure, so the downgrade refusal is tested directly rather than through a trusted TLS server that redirects.
+   * Where a `Location` sends a request for `from`: `None` when it does not resolve or targets a non-HTTP(S)
+   * scheme (the redirect is then delivered as its own status), a [[DowngradedRedirect]] when it would leave
+   * `https` for plain `http`. Pure, so the downgrade refusal is tested directly rather than through a trusted
+   * TLS server that redirects.
    */
   private[http] def redirectTarget(from: URL, location: URL): Either[DowngradedRedirect, Option[URL]] =
     from.resolve(location) match
       case Left(_)                               => Right(None)
       case Right(next) if downgrades(from, next) => Left(DowngradedRedirect(from, next))
+      case Right(next) if !isHttpScheme(next)    => Right(None)
       case Right(next)                           => Right(Some(next))
 
   /** Credentials travel only within one origin; a scheme or port change is a different origin than the host alone. */
@@ -146,6 +154,8 @@ object ZioHttpClient:
     credentialHeaders.exists(_.equalsIgnoreCase(headerName))
 
   private def isSecure(url: URL): Boolean = url.scheme.contains(Scheme.HTTPS)
+
+  private def isHttpScheme(url: URL): Boolean = url.scheme.exists(s => s == Scheme.HTTP || s == Scheme.HTTPS)
 
   /**
    * Raised when a secure response redirects to plain `http`. Carried as a `Throwable` so it travels the same

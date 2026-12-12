@@ -84,16 +84,15 @@ object ConfigLoader:
   final private class ExpandsTooLarge extends RuntimeException("configuration expands too large")
 
   private def firstLine(message: String): String = Option(message)
-    .flatMap(_.linesIterator.nextOption())
-    .map(_.trim)
-    .filter(_.nonEmpty)
+    .flatMap(_.linesIterator.map(_.trim).find(_.nonEmpty))
     .getOrElse("invalid configuration")
 
   // A raw `Config.Error.toString` embeds a ZIO fiber stack trace, so the ADT is folded by hand into one line,
   // dropping the ` at '...'` suffix when the path is empty.
   private def renderError(error: Config.Error): String =
     def at(path: Chunk[String], message: String): String =
-      if path.isEmpty then message else s"$message at '${path.mkString(".")}'"
+      val detail = firstLine(message)
+      if path.isEmpty then detail else s"$detail at '${path.mkString(".")}'"
     def lines(error: Config.Error): List[String]         = error match
       case Config.Error.MissingData(path, message)          => List(at(path, message))
       case Config.Error.InvalidData(path, message)          => List(at(path, message))

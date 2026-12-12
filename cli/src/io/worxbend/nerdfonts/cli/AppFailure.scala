@@ -7,6 +7,9 @@ import io.worxbend.nerdfonts.environment.PathError
 import io.worxbend.nerdfonts.install.InstallError
 import io.worxbend.nerdfonts.releases.ReleaseError
 
+import java.util.regex.Matcher
+import java.util.regex.Pattern
+
 /**
  * Why a run did not reach a successful outcome. Every case renders exactly one stderr line, and this is the
  * only place the top-level prefixes (`load config <path>: `, `load discovered config <path>: `,
@@ -71,7 +74,10 @@ object AppFailure:
   // message (only the validation error), so nothing is substituted there.
   private def renderAsTyped(cause: ConfigError, raw: String): String = cause match
     case ConfigError.Invalid(_, _) => cause.render
-    case _                         => cause.configPath.fold(cause.render)(path => cause.renderUnsanitised.replace(path.toString, raw))
+    case _                         => cause.configPath.fold(cause.render): path =>
+        val rendered = cause.renderUnsanitised
+        if path == os.root then rendered.replaceFirst(Pattern.quote("/"), Matcher.quoteReplacement(raw))
+        else rendered.replace(path.toString, raw)
 
 /**
  * Where an interrupt landed. A SIGINT during the install is reported with the `install fonts: ` prefix, and
