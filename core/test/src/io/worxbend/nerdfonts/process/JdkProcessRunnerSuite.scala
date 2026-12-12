@@ -284,6 +284,18 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         seen      <- reads.get
       yield assertTrue(empty == None, dot == None, up == None, seen.isEmpty)
     ,
+    test("passes spaces and shell metacharacters literally as arguments without invoking a shell"):
+      Workspace.use("process-runner"): dir =>
+        val marker  = dir / "shell-executed"
+        val payload = s"with spaces $$HOME; touch '$marker'; `touch '$marker'`; $$(touch '$marker')"
+        for
+          result   <- runner.run(ProcessSpec(Vector("printf", "%s", payload), stdout = Stdout.Capture)).either
+          executed <- ZIO.attemptBlocking(os.exists(marker)).orDie
+        yield assertTrue(
+          result == Right(ProcessResult(ExitStatus.success, payload)),
+          !executed,
+        )
+    ,
     test(
       "interrupting a captured read of a long-running child's stdout pipe returns promptly and destroys it",
     ):

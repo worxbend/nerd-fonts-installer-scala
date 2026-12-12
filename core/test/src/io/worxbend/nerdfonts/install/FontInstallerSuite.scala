@@ -1019,16 +1019,17 @@ object FontInstallerSuite extends ZIOSpecDefault:
     ):
       inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *> {
-          val http   = InMemoryHttpClient(
+          val started = CountDownLatch(1)
+          val http    = InMemoryHttpClient(
             Map(
               manifestUrl         -> noManifest,
-              downloadUrl("Hack") -> Response.Served(200, Map.empty, Body.blockingUntilInterrupted),
+              downloadUrl("Hack") -> Response.Served(200, Map.empty, signallingThenBlocking(started)),
             ),
           )
-          val engine = installer(ws, http)
+          val engine  = installer(ws, http)
           for
             fiber <- engine.install(request(root, Vector(hack)), RecordingSink()).fork
-            _     <- awaitCondition("the download to start")(http.requests.exists(_.url == downloadUrl("Hack")))
+            _     <- ZIO.attemptBlockingInterrupt(started.await()).orDie
             exit  <- fiber.interrupt
           yield assertTrue(
             exit.isInterrupted,

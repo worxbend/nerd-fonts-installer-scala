@@ -58,9 +58,9 @@ Coding rules (ZIO-native Scala 3 and Refactoring Guru; enforced in review):
   The one sanctioned raw `String` is `Release.families` (§5): untrusted upstream asset stems shown verbatim.
 - Recoverable failures are `ZIO`/`IO` typed errors or `Either[E, A]` with sealed error ADTs per concern.
   Exceptions cross a boundary only as ZIO defects or as an interrupt (§6.8).
-- No class-level `var`, `null`, `return` or `while`. A local `var` is acceptable only for
-  a fold the compiler cannot express more clearly, and never with `while` (use `@tailrec` recursion or
-  `Iterator`). The hand-rolled parser folds over the argument list without mutable state.
+- No `var`, `null`, `return` or `while` (enforced by scalafix `DisableSyntax`); use `@tailrec` recursion,
+  immutable folds, `Iterator`, or `Ref` (for effectful mutable state). The hand-rolled parser folds over
+  the argument list without mutable state.
 - Side effects live behind small port traits (`HttpClient`, `FontCacheRefresher`, `Environment`,
   `ProcessRunner`, `InstallEventSink`), with in-memory fakes in tests.
 - Functions do one thing; orchestration reads as a sequence of named steps — a `for`-comprehension over

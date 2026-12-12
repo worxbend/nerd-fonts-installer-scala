@@ -476,11 +476,11 @@ themselves, run against this repository:
 
 | Module | Tests | Fakes it drives against |
 | --- | --- | --- |
-| `core` | 471 | `InMemoryHttpClient`, `FakeProcessRunner`, `FontZips`, `GatedHttpClient` (latch-held requests for interrupt/deadline tests), `TappedHttpClient` |
-| `config` | 104 | `ConfigFiles` (fixture writer), plus `Workspace`, `Permissions`, and `TestEnvironments` from `core.test` |
-| `cli` | 176 | `Fakes` (every effectful `AppDependencies` seam faked; destination expansion and config candidates run the real code over a fixed environment); `AppDependenciesSuite` drives `AppDependencies.fromPorts` against `InMemoryHttpClient`, `FakeProcessRunner`, and `Workspace` |
-| `app` | 7 | the `Main` entry point, interrupt/flush lifecycle, and native-image reflection config wiring |
-| **Total** | **758**, 0 failed, 0 ignored | across **51** test classes |
+| `core` | 488 | `InMemoryHttpClient`, `FakeProcessRunner`, `FontZips`, `GatedHttpClient` (latch-held requests for interrupt/deadline tests), `TappedHttpClient` |
+| `config` | 105 | `ConfigFiles` (fixture writer), plus `Workspace`, `Permissions`, and `TestEnvironments` from `core.test` |
+| `cli` | 177 | `Fakes` (every effectful `AppDependencies` seam faked; destination expansion and config candidates run the real code over a fixed environment); `AppDependenciesSuite` drives `AppDependencies.fromPorts` against `InMemoryHttpClient`, `FakeProcessRunner`, and `Workspace` |
+| `app` | 9 | the `Main` entry point, interrupt/flush lifecycle, and native-image reflection config wiring |
+| **Total** | **779**, 0 failed, 0 ignored | across **51** test classes |
 
 Nothing here touches the network or a real terminal: `core` exercises the real zio-http adapter against a
 loopback `com.sun.net.httpserver.HttpServer`. One property suite (`FamilyNamePropertySuite`) uses zio-test

@@ -30,8 +30,8 @@ Applies to Claude Code, Codex, and any other agent working in this repository.
   `docs/ARCHITECTURE.md` updated if a contract moved.
 - **Style:** ZIO-native Scala 3 (braceless syntax, explicit return types on public members, opaque types and
   enums for domain values, ZIO's typed error channel with sealed error ADTs for recoverable failures, ZIO
-  fibers and `Scope` for concurrency and resources, no class-level `var`, no `null`, no `return`, no
-  `while`; mutable state only inside a `Ref`).
+  fibers and `Scope` for concurrency and resources, no `var`, no `null`, no `return`, no `while`; use
+  `@tailrec` recursion, immutable folds, `Iterator`, or `Ref` — no mutable state outside `Ref`).
 - **Boundaries:** `app -> cli -> {core, config}`, `config -> core`. Core never imports CLI or terminal code.
 - **Security invariants (never weaken):** every family name passes `FamilyName.parse` before touching a path or
   URL; downloads and extraction are byte-capped; checksum mismatch is fatal; installs are staged then renamed;

@@ -681,6 +681,24 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("redirectTarget refuses an https redirect to a non-http scheme with DowngradedRedirect"):
+      val lower: Either[ZioHttpClient.DowngradedRedirect, Option[URL]]         =
+        ZioHttpClient.redirectTarget(url("https://github.com/a"), url("ftp://evil.example/a"))
+      val upper: Either[ZioHttpClient.DowngradedRedirect, Option[URL]]         =
+        ZioHttpClient.redirectTarget(url("https://github.com/a"), url("FTP://evil.example/a"))
+      val fromUpperBase: Either[ZioHttpClient.DowngradedRedirect, Option[URL]] =
+        ZioHttpClient.redirectTarget(url("HTTPS://github.com/a"), url("FTP://evil.example/a"))
+      ZIO.succeed(
+        assertTrue(
+          lower.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to ftp: ftp://evil.example/a"),
+          upper.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to ftp: ftp://evil.example/a"),
+          fromUpperBase.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to ftp: ftp://evil.example/a"),
+        ),
+      )
+    ,
     test("redirectTarget follows an https to https hop to another host"):
       ZIO.succeed(
         assertTrue(
@@ -792,6 +810,52 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           ZioHttpClient.resolveLocation(url("http://example.test/a"), "ftp://example.test/b") == Right(None),
           ZioHttpClient.resolveLocation(url("http://example.test/a"), "mailto:user@example.test") ==
             Right(None),
+        ),
+      )
+    ,
+    test("resolveLocation refuses an https redirect to a non-http scheme with DowngradedRedirect"):
+      val lower: Either[ZioHttpClient.DowngradedRedirect, Option[URL]]         =
+        ZioHttpClient.resolveLocation(url("https://github.com/a"), "ftp://evil.example/a")
+      val upper: Either[ZioHttpClient.DowngradedRedirect, Option[URL]]         =
+        ZioHttpClient.resolveLocation(url("https://github.com/a"), "FTP://evil.example/a")
+      val fromUpperBase: Either[ZioHttpClient.DowngradedRedirect, Option[URL]] =
+        ZioHttpClient.resolveLocation(url("HTTPS://github.com/a"), "FTP://evil.example/a")
+      ZIO.succeed(
+        assertTrue(
+          lower.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to ftp: ftp://evil.example/a"),
+          upper.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to ftp: ftp://evil.example/a"),
+          fromUpperBase.left.map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to ftp: ftp://evil.example/a"),
+        ),
+      )
+    ,
+    test("resolveLocation resolves relative path references with a colon after a slash as relative URLs"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.resolveLocation(url("https://github.com/a/b/c"), "./this:that") ==
+            Right(Some(url("https://github.com/a/b/this:that"))),
+          ZioHttpClient.resolveLocation(url("http://example.test/a/b/"), "./this:that") ==
+            Right(Some(url("http://example.test/a/b/this:that"))),
+          ZioHttpClient.resolveLocation(url("https://github.com/a/b/c"), "foo/bar:baz") ==
+            Right(Some(url("https://github.com/a/b/foo/bar:baz"))),
+          ZioHttpClient.resolveLocation(url("http://example.test/a/b/"), "foo/bar:baz") ==
+            Right(Some(url("http://example.test/a/b/foo/bar:baz"))),
+        ),
+      )
+    ,
+    test("resolveLocation resolves query and fragment references containing a colon as relative URLs"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.resolveLocation(url("https://github.com/a/b/c"), "?next=https://example.test/a") ==
+            Right(Some(url("https://github.com/a/b/c?next=https://example.test/a"))),
+          ZioHttpClient.resolveLocation(url("http://example.test/a/b?v=1"), "?next=https://example.test/a") ==
+            Right(Some(url("http://example.test/a/b?next=https://example.test/a"))),
+          ZioHttpClient.resolveLocation(url("https://github.com/a/b/c"), "#a:b") ==
+            Right(Some(url("https://github.com/a/b/c#a:b"))),
+          ZioHttpClient.resolveLocation(url("http://example.test/a/b?v=1"), "#a:b") ==
+            Right(Some(url("http://example.test/a/b?v=1#a:b"))),
         ),
       )
     ,
@@ -996,6 +1060,37 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         text => Chunk.fromArray(text.getBytes(StandardCharsets.UTF_8)),
         (client, request) => client.readString(request, limit),
       )
+    ,
+    test(
+      "sequentially interrupting readString mid-body inside one scope releases pooled connections",
+    ):
+      ZIO.scoped:
+        for
+          chunkSent <- ZIO.succeed(Vector.fill(12)(CountDownLatch(1)))
+          origin    <- servingStallable: (exchange, release) =>
+                         exchange.getRequestURI.getPath match
+                           case "/after" => writeServed(exchange, Served(200, "still-healthy"))
+                           case path     => path.stripPrefix("/stall/").toIntOption.flatMap(chunkSent.lift) match
+                               case Some(latch) =>
+                                 streamChunkedThenStall(exchange, 200, release, () => latch.countDown())
+                               case None        => writeServed(exchange, Served(404, "unexpected"))
+          client    <- ZIO.service[HttpClient]
+          exits     <- ZIO
+                         .foreach(chunkSent.zipWithIndex): (latch, index) =>
+                           for
+                             fiber <- client.readString(HttpRequest(Url(s"$origin/stall/$index")), limit).fork
+                             _     <- awaitLatch(latch)
+                             _     <- ZIO.sleep(50.millis)
+                             exit  <- fiber.interrupt
+                           yield exit
+                         .timeout(10.seconds)
+          followUp  <- client.readString(HttpRequest(Url(s"$origin/after")), limit).either.timeout(10.seconds)
+        yield assertTrue(
+          exits.exists(results =>
+            results.size == 12 && results.forall(_.causeOption.exists(_.isInterruptedOnly)),
+          ),
+          followUp.contains(Right("still-healthy")),
+        )
     ,
     test("live 301, 303, 307 and 308 redirects are each followed to the final body"):
       val codes                           = List(301, 303, 307, 308)

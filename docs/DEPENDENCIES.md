@@ -11,6 +11,8 @@ release version and is not changed by dependency maintenance.
 | GraalVM Community | 25 Innovation 4: Graal 25.4.4.1.1, JDK 25.0.4.1.1 | [Release and platform downloads](https://github.com/graalvm/graalvm-ce-builds/releases/tag/graal-25.4.4.1.1) |
 | ZIO, streams and test modules | 2.1.26 | [Scala 3 Maven metadata](https://repo.maven.apache.org/maven2/dev/zio/zio_3/maven-metadata.xml) |
 | zio-config and its yaml/typesafe/magnolia modules | 4.1.0 | [Scala 3 Maven metadata](https://repo.maven.apache.org/maven2/dev/zio/zio-config_3/maven-metadata.xml) |
+| org.snakeyaml:snakeyaml-engine | 3.1.1 | [POM](https://repo1.maven.org/maven2/org/snakeyaml/snakeyaml-engine/3.1.1/snakeyaml-engine-3.1.1.pom) (aligned with [zio-config-yaml 4.1.0 POM](https://repo1.maven.org/maven2/dev/zio/zio-config-yaml_3/4.1.0/zio-config-yaml_3-4.1.0.pom)) |
+| com.typesafe:config | 1.4.9 | [POM](https://repo1.maven.org/maven2/com/typesafe/config/1.4.9/config-1.4.9.pom) (aligned with [zio-config-typesafe 4.1.0 POM](https://repo1.maven.org/maven2/dev/zio/zio-config-typesafe_3/4.1.0/zio-config-typesafe_3-4.1.0.pom)) |
 | zio-http | 3.11.6 | [Release](https://github.com/zio/zio-http/releases/tag/v3.11.6) |
 | zio-json | 1.1.0 | [Scala 3 Maven metadata](https://repo.maven.apache.org/maven2/dev/zio/zio-json_3/maven-metadata.xml) |
 | os-lib | 0.11.8 | [Scala 3 Maven metadata](https://repo.maven.apache.org/maven2/com/lihaoyi/os-lib_3/maven-metadata.xml) |
@@ -31,12 +33,15 @@ Their metadata and all the corresponding streams/test/config module metadata sti
 4.1.0 respectively. Update these families together once their Scala 3 artifacts are available.
 os-lib's newer 0.11.9-M* tags are milestones, so 0.11.8 remains the stable pin.
 
-Versions live in `build.mill`, `.mill-version`, `.scalafmt.conf` and the workflows. When updating Mill,
-update the build header, wrapper default and every wrapper digest together. The 1.3.0 launcher digests
-were computed from the official Maven Central executables, with each download checked against its
-published SHA-1 checksum before computing the pinned SHA-256 value. Do not remove the wrapper's
-checksum guard. GraalVM uses official release URLs because Coursier's index does not yet list the
-innovation releases; update both the release tag and the distribution filename version in `Versions`.
+Versions live in `build.mill`, `.mill-version`, `.scalafmt.conf` and the workflows. `Versions.snakeyamlEngine`
+(`org.snakeyaml:snakeyaml-engine`) and `Versions.typesafeConfig` (`com.typesafe:config`) are declared
+directly in `build.mill` because `HardenedYaml` and `HardenedHocon` call their APIs; both must remain
+aligned with the versions resolved by `zio-config-yaml` and `zio-config-typesafe` when `zio-config` is
+upgraded. When updating Mill, update the build header, wrapper default and every wrapper digest together.
+The 1.3.0 launcher digests were computed from the official Maven Central executables, with each download
+checked against its published SHA-1 checksum before computing the pinned SHA-256 value. Do not remove the
+wrapper's checksum guard. GraalVM uses official release URLs because Coursier's index does not yet list
+the innovation releases; update both the release tag and the distribution filename version in `Versions`.
 
 Dependabot checks GitHub Actions weekly. Scala libraries and tooling require a maintenance change;
 verify Maven metadata as well as release tags, then run the gates in [CONTRIBUTING.md](../CONTRIBUTING.md)

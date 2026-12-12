@@ -340,6 +340,21 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
     test("a HOCON environment substitution is rejected as a Parse error, not resolved"):
       parseFailure("fonts.conf", "release = ${HOME}\nfamilies = [Hack]\n")
     ,
+    test(
+      "optional HOCON environment substitutions leave fields unset rather than reading the process environment",
+    ):
+      for
+        releaseUnset  <- loaded("fonts.conf", "release = ${?PATH}\nfamilies = [Hack]\n")
+        familiesUnset <-
+          loadedIn("fonts.conf", _ => "families = [${?PATH}]\n")((dir, result) => (dir, result))
+      yield
+        val (dir, invalidResult) = familiesUnset
+        assertTrue(
+          releaseUnset.map(_.selector) == Right(ReleaseSelector.Latest),
+          families(releaseUnset) == Right(Vector("Hack")),
+          invalidResult == Left(ConfigError.Invalid(dir / "fonts.conf", ConfigValidationError.NoFamilies)),
+        )
+    ,
     test("a YAML environment substitution is rejected as a Parse error, not resolved"):
       environmentRejected("release: ${HOME}\nfamilies: [Hack]\n")
     ,

@@ -29,7 +29,8 @@ if [[ ! -x "${binary}" ]]; then
   echo "building the native binary (no argument given and ${binary} is missing)"
   (cd "${repo}" && ./mill --no-daemon show app.nativeImage >/dev/null)
 fi
-[[ -x "${binary}" ]] || { echo "not an executable: ${binary}" >&2; exit 1; }
+[[ -f "${binary}" && -x "${binary}" ]] || { echo "not an executable: ${binary}" >&2; exit 1; }
+binary="$(cd -- "$(dirname -- "${binary}")" && pwd -P)/$(basename -- "${binary}")"
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT

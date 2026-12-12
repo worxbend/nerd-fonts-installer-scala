@@ -67,8 +67,8 @@ Sources live in `<module>/src`, tests in `<module>/test/src`, both under the pac
   `open <path>: ` or `list Nerd Fonts releases: `), while `AppFailure` adds the top-level `load config`,
   `load discovered config` and `install fonts` prefixes (see `docs/ARCHITECTURE.md` invariant 19). Exceptions
   cross a boundary only as defects; every `ZIO.attempt` maps its throwable into the ADT.
-- No class-level `var`, no `null`, no `return`, no `while` (scalafix `DisableSyntax` enforces it), and no
-  mutable state outside `Ref`.
+- No `var`, no `null`, no `return`, no `while` (scalafix `DisableSyntax` enforces it), and no mutable state
+  outside `Ref` (use `@tailrec` recursion, immutable folds, `Iterator`, or `Ref`).
 - Side effects live behind small ports (`HttpClient`, `ProcessRunner`, `Environment`,
   `FontCacheRefresher`, `InstallEventSink`); concurrency is ZIO (fibers, `Scope`, `Deadline.awaited`), never
   Futures and never blocking waits off the blocking pool. Nothing below the composition root reads

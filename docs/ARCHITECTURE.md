@@ -292,7 +292,7 @@ Braceless Scala 3; explicit return types on public members; opaque types and enu
 typed error channel (`IO`/`ZIO`) or `Either` with a sealed error ADT per concern, each with a `render` that gives the wording for its own step and may
 carry that step's operation prefix (`open <path>: `, `list Nerd Fonts releases: `, `download <url>: `; see
 invariant 19); only `AppFailure` adds the top-level `load config`, `load discovered config` and
-`install fonts` prefixes; no class-level `var`;
+`install fonts` prefixes; no `var` (use `@tailrec` recursion, immutable folds, `Iterator`, or `Ref`);
 no `null`, `return`, `while` or mutable collections outside test fakes;
 one concern per function; scaladoc on public types explains why, not what.
 
