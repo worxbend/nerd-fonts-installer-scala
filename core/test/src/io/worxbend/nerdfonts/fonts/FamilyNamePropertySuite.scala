@@ -39,4 +39,6 @@ object FamilyNamePropertySuite extends ZIOSpecDefault:
   private def isBenign(value: String): Boolean = value.nonEmpty &&
     value != "." && value != ".." &&
     !value.contains('/') && !value.contains('\\') && !value.contains('\u0000') &&
+    PosixPath.baseName(value) == value &&
+    !value.codePoints.anyMatch(cp => cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE) &&
     PosixPath.building(os.root / value).isRight

@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 
+import scala.annotation.tailrec
 import scala.util.Using
 
 import zio.Chunk
@@ -105,15 +106,19 @@ object ConfigLoader:
 
   // A raw `Config.Error.toString` embeds a ZIO fiber stack trace, so the ADT is folded by hand into one line,
   // dropping the ` at '...'` suffix when the path is empty.
-  private def renderError(error: Config.Error): String =
+  private[config] def renderError(error: Config.Error): String =
     def at(path: Chunk[String], message: String): String =
       val detail = firstLine(message)
       if path.isEmpty then detail else s"$detail at '${path.mkString(".")}'"
-    def lines(current: Config.Error): List[String]       = current match
-      case Config.Error.MissingData(path, message)          => List(at(path, message))
-      case Config.Error.InvalidData(path, message)          => List(at(path, message))
-      case Config.Error.SourceUnavailable(path, message, _) => List(at(path, message))
-      case Config.Error.Unsupported(path, message)          => List(at(path, message))
-      case Config.Error.And(left, right)                    => lines(left) ++ lines(right)
-      case Config.Error.Or(left, right)                     => lines(left) ++ lines(right)
-    lines(error).distinct.mkString("; ")
+
+    @tailrec
+    def loop(pending: List[Config.Error], acc: Vector[String]): Vector[String] = pending match
+      case Nil                                                      => acc
+      case Config.Error.MissingData(path, message) :: tail          => loop(tail, acc :+ at(path, message))
+      case Config.Error.InvalidData(path, message) :: tail          => loop(tail, acc :+ at(path, message))
+      case Config.Error.SourceUnavailable(path, message, _) :: tail => loop(tail, acc :+ at(path, message))
+      case Config.Error.Unsupported(path, message) :: tail          => loop(tail, acc :+ at(path, message))
+      case Config.Error.And(left, right) :: tail                    => loop(left :: right :: tail, acc)
+      case Config.Error.Or(left, right) :: tail                     => loop(left :: right :: tail, acc)
+
+    loop(List(error), Vector.empty).distinct.mkString("; ")

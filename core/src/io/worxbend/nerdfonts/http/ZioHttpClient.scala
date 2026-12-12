@@ -3,28 +3,42 @@ package io.worxbend.nerdfonts.http
 import io.worxbend.nerdfonts.Diagnostics
 import io.worxbend.nerdfonts.Quoting
 
+import java.net.InetSocketAddress
 import java.net.URI
 import java.util.Locale
 
 import scala.annotation.tailrec
 import scala.util.Try
 
+import zio.Duration
 import zio.Exit
 import zio.IO
+import zio.Promise
+import zio.Ref
 import zio.Scope
+import zio.Trace
+import zio.UIO
 import zio.ZIO
 import zio.ZLayer
 import zio.durationInt
 import zio.http.Client
+import zio.http.ClientDriver
 import zio.http.ClientSSLConfig
+import zio.http.ConnectionPool
+import zio.http.ConnectionPoolConfig
+import zio.http.Decompression
 import zio.http.DnsResolver
 import zio.http.Header
 import zio.http.Headers
+import zio.http.Proxy
 import zio.http.Request
 import zio.http.Response
 import zio.http.Scheme
 import zio.http.URL
+import zio.http.WebSocketApp
+import zio.http.WebSocketConfig
 import zio.http.ZClient
+import zio.http.internal.ChannelState
 import zio.http.netty.NettyConfig
 import zio.http.netty.client.NettyClientDriver
 
@@ -200,7 +214,10 @@ object ZioHttpClient:
       case URL.Location.Absolute(baseScheme, host, maybePort) =>
         val (beforeFragment, rFragment) = splitAtFirst(reference, '#')
         val (rPath, rQuery)             = splitAtFirst(beforeFragment, '?')
-        val basePath                    = normalizedFrom.path.encode
+        // `Path.encode` joins decoded segments without percent-encoding, and `Path.encodeBuilder` is `private[http]`;
+        // `URL(path).encode` delegates to `encodeBuilder().toString` so percent-encoding survives before
+        // `queryParams.encode` runs.
+        val basePath                    = URL(normalizedFrom.path).encode
         val (targetPath, targetQuery)   =
           if rPath.isEmpty then (basePath, rQuery.fold(normalizedFrom.queryParams.encode)(q => s"?$q"))
           else
@@ -329,11 +346,120 @@ object ZioHttpClient:
   private[http] def clientWith(config: ZClient.Config): ZLayer[Any, Throwable, Client] = ZLayer.make[Client](
     ZLayer.succeed(config),
     ZClient.customized,
-    NettyClientDriver.live,
+    NettyClientDriver.live >>> ZLayer.fromFunction(drainPoolShutdown),
     // Fast shutdown avoids Netty's 2-second idle quiet period when a test or caller Scope closes.
     ZLayer.succeed(NettyConfig.defaultWithFastShutdown),
     DnsResolver.default,
   )
+
+  private enum PoolLeaseState:
+    case Open(active: Int)
+    case Draining(active: Int, drained: Promise[Nothing, Unit])
+
+  // ZClient.DriverLive leases and releases connections inside a daemon fiber and resumes the caller once
+  // `onResponse` completes, without awaiting that daemon's cleanup. When a failed request invalidates a
+  // closed channel (e.g. a TLS mismatch) right before the Client layer closes, ZIO's `ZPool.DefaultPool`
+  // `release` enters `finalizeInvalid` and drops `size` to 0 without calling `getAndShutdown`, leaving a
+  // concurrent `ZPool.shutdown` suspended forever on `items.awaitShutdown`. Waiting for every in-flight
+  // `ConnectionPool.get` scope to finish before closing the pool's inner Scope prevents that race.
+  private def drainPoolShutdown(driver: ClientDriver): ClientDriver = new ClientDriver:
+    override type Connection = driver.Connection
+
+    override def createConnectionPool(
+        dnsResolver: DnsResolver,
+        config: ConnectionPoolConfig,
+    )(using trace: Trace): ZIO[Scope, Nothing, ConnectionPool[Connection]] = ZIO.uninterruptible:
+      for
+        gate       <- Ref.make[PoolLeaseState](PoolLeaseState.Open(0))
+        innerScope <- ZIO.acquireRelease(Scope.make)(drainAndClose(gate, _))
+        pool       <- innerScope.extend(driver.createConnectionPool(dnsResolver, config))
+      yield guardedPool(pool, gate)
+
+    override def requestOnChannel(
+        channel: Connection,
+        location: URL.Location.Absolute,
+        request: Request,
+        onResponse: Promise[Throwable, Response],
+        onComplete: Promise[Throwable, ChannelState],
+        enableKeepAlive: Boolean,
+        createSocketApp: () => WebSocketApp[Any],
+        webSocketConfig: WebSocketConfig,
+        bodyReadTimeoutMillis: Option[Long],
+    )(using trace: Trace): ZIO[Scope, Throwable, ClientDriver.ChannelInterface] = driver.requestOnChannel(
+      channel,
+      location,
+      request,
+      onResponse,
+      onComplete,
+      enableKeepAlive,
+      createSocketApp,
+      webSocketConfig,
+      bodyReadTimeoutMillis,
+    )
+
+  private def guardedPool[A](
+      pool: ConnectionPool[A],
+      gate: Ref[PoolLeaseState],
+  ): ConnectionPool[A] = new ConnectionPool[A]:
+    override def get(
+        location: URL.Location.Absolute,
+        proxy: Option[Proxy],
+        sslOptions: ClientSSLConfig,
+        maxInitialLineLength: Int,
+        maxHeaderSize: Int,
+        decompression: Decompression,
+        idleTimeout: Option[Duration],
+        connectionTimeout: Option[Duration],
+        localAddress: Option[InetSocketAddress],
+    )(using trace: Trace): ZIO[Scope, Throwable, A] = ZIO.uninterruptibleMask: restore =>
+      tryEnterLease(gate).flatMap:
+        case false => ZIO.interrupt
+        case true  =>
+          // Register our slot release before `pool.get` adds its own finalizer so Scope's LIFO close runs
+          // `ZPool.release` completely before decrementing the active count and unblocking shutdown.
+          ZIO.addFinalizer(leaveLease(gate)) *>
+            restore(
+              pool.get(
+                location,
+                proxy,
+                sslOptions,
+                maxInitialLineLength,
+                maxHeaderSize,
+                decompression,
+                idleTimeout,
+                connectionTimeout,
+                localAddress,
+              ),
+            )
+
+    override def invalidate(connection: A)(using trace: Trace): UIO[Unit] = pool.invalidate(connection)
+
+    override def enableKeepAlive: Boolean = pool.enableKeepAlive
+
+  private def tryEnterLease(gate: Ref[PoolLeaseState]): UIO[Boolean] = gate.modify:
+    case PoolLeaseState.Open(active) => (true, PoolLeaseState.Open(active + 1))
+    case d: PoolLeaseState.Draining  => (false, d)
+
+  private def leaveLease(gate: Ref[PoolLeaseState]): UIO[Unit] = gate
+    .modify:
+      case PoolLeaseState.Open(active)                             => (ZIO.unit, PoolLeaseState.Open(active - 1))
+      case PoolLeaseState.Draining(active, drained) if active <= 1 =>
+        (drained.succeed(()).unit, PoolLeaseState.Draining(0, drained))
+      case PoolLeaseState.Draining(active, drained)                =>
+        (ZIO.unit, PoolLeaseState.Draining(active - 1, drained))
+    .flatten
+
+  private def drainAndClose(gate: Ref[PoolLeaseState], innerScope: Scope.Closeable): UIO[Unit] = Promise
+    .make[Nothing, Unit]
+    .flatMap: drained =>
+      gate
+        .modify:
+          case PoolLeaseState.Open(0)            => (ZIO.unit, PoolLeaseState.Draining(0, drained))
+          case PoolLeaseState.Open(active)       => (drained.await, PoolLeaseState.Draining(active, drained))
+          case d @ PoolLeaseState.Draining(0, _) => (ZIO.unit, d)
+          case d @ PoolLeaseState.Draining(_, w) => (w.await, d)
+        .flatten
+        .ensuring(innerScope.close(Exit.unit))
 
   /**
    * The `HttpClient` port, wired onto whatever `Client` is in the environment. TLS validation and timeouts

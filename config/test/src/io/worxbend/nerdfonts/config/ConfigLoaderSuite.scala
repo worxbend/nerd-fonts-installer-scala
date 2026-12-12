@@ -7,6 +7,10 @@ import io.worxbend.nerdfonts.fonts.InstallConfig
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 
+import zio.Cause
+import zio.Chunk
+import zio.Config
+import zio.ConfigProvider
 import zio.IO
 import zio.UIO
 import zio.ZIO
@@ -366,6 +370,18 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         assertTrue(families(config) == Right(Vector("Hack"))),
       )
     ,
+    test("a YAML file exceeding the 50 collection-alias cap is a one-line Parse error"):
+      val aliases = List.fill(51)("*base").mkString(", ")
+      val text    = s"base: &base [Hack]\nextra: [$aliases]\nfamilies: [Hack]\n"
+      loadedIn("fonts.yaml", _ => text): (dir, result) =>
+        assertTrue(
+          result.is(_.left.subtype[ConfigError.Parse]).path == dir / "fonts.yaml",
+          result.is(_.left.subtype[ConfigError.Parse]).message.contains("aliases"),
+          result.is(_.left.subtype[ConfigError.Parse]).message.contains("50"),
+          !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
+          result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / "fonts.yaml"}: ")),
+        )
+    ,
     test("a deeply nested YAML file is a Parse error, not a fatal stack overflow"):
       tooDeep("fonts.yaml")
     ,
@@ -408,6 +424,119 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
             result.is(_.left.subtype[ConfigError.Parse]).path == dir / "fonts.yaml",
             !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
           )
+    ,
+    test(
+      "ConfigLoader.load ignores a nested mapping on optional release while reporting bad refresh_font_cache in YAML",
+    ):
+      val text = "release:\n  tag: v3.4.0\nrefresh_font_cache: maybe\nfamilies: [Hack]\n"
+      loadedIn("fonts.yaml", _ => text): (dir, result) =>
+        // `release` is `Option[String]`, so a nested mapping yields `MissingData` which `Config.Optional` turns into `None`.
+        assertTrue(
+          result == Left(
+            ConfigError.Parse(
+              dir / "fonts.yaml",
+              "Expected a boolean value, but found maybe at 'refresh_font_cache'",
+            ),
+          ),
+        )
+    ,
+    test(
+      "ConfigLoader.load ignores a sequence on optional release while reporting bad refresh_font_cache in HOCON",
+    ):
+      val text = "release = [v3.4.0]\nrefresh_font_cache = maybe\nfamilies = [Hack]\n"
+      loadedIn("fonts.conf", _ => text): (dir, result) =>
+        assertTrue(
+          result == Left(
+            ConfigError.Parse(
+              dir / "fonts.conf",
+              "Expected a boolean value, but found maybe at 'refresh_font_cache'",
+            ),
+          ),
+        )
+    ,
+    test("renderError joins simultaneous multi-field errors from the YAML provider with '; '"):
+      multiFieldProviderError(HardenedYaml.provider("first: maybe\nsecond: nope\n"))
+    ,
+    test("renderError joins simultaneous multi-field errors from the HOCON provider with '; '"):
+      multiFieldProviderError(HardenedHocon.provider("first = maybe\nsecond = nope\n"))
+    ,
+    test("renderError formats MissingData, InvalidData, SourceUnavailable and Unsupported with dotted paths"):
+      val cause = Cause.fail(RuntimeException("disk offline"))
+      assertTrue(
+        ConfigLoader.renderError(Config.Error.MissingData(Chunk("a", "b"), "missing value")) ==
+          "missing value at 'a.b'",
+        ConfigLoader.renderError(Config.Error.InvalidData(Chunk("release"), "bad tag")) ==
+          "bad tag at 'release'",
+        ConfigLoader.renderError(
+          Config.Error.SourceUnavailable(Chunk("source", "path"), "unreadable", cause),
+        ) ==
+          "unreadable at 'source.path'",
+        ConfigLoader.renderError(Config.Error.Unsupported(Chunk("x", "y"), "not supported")) ==
+          "not supported at 'x.y'",
+      )
+    ,
+    test("renderError omits the path suffix when the path is empty"):
+      val cause = Cause.fail(RuntimeException("boom"))
+      assertTrue(
+        ConfigLoader.renderError(Config.Error.MissingData(Chunk.empty, "missing root")) == "missing root",
+        ConfigLoader.renderError(Config.Error.InvalidData(Chunk.empty, "invalid root")) == "invalid root",
+        ConfigLoader.renderError(Config.Error.SourceUnavailable(Chunk.empty, "source down", cause)) ==
+          "source down",
+        ConfigLoader.renderError(Config.Error.Unsupported(Chunk.empty, "unsupported root")) ==
+          "unsupported root",
+      )
+    ,
+    test("renderError folds multi-line leaf messages to the first non-empty trimmed line"):
+      assertTrue(
+        ConfigLoader.renderError(
+          Config.Error.InvalidData(Chunk("k"), "\n   \n  first line  \nsecond line"),
+        ) ==
+          "first line at 'k'",
+      )
+    ,
+    test("renderError flattens And and Or trees in left-to-right order joined by '; '"):
+      val tree = Config.Error.And(
+        Config.Error.Or(
+          Config.Error.MissingData(Chunk("first"), "m1"),
+          Config.Error.InvalidData(Chunk("second"), "m2"),
+        ),
+        Config.Error.And(
+          Config.Error.SourceUnavailable(Chunk("third"), "m3", Cause.empty),
+          Config.Error.Unsupported(Chunk("fourth"), "m4"),
+        ),
+      )
+      assertTrue(
+        ConfigLoader.renderError(tree) ==
+          "m1 at 'first'; m2 at 'second'; m3 at 'third'; m4 at 'fourth'",
+      )
+    ,
+    test("renderError deduplicates repeated error messages while keeping first-seen order"):
+      val repeated = Config.Error.MissingData(Chunk("release"), "missing value")
+      val second   = Config.Error.InvalidData(Chunk("refresh_font_cache"), "expected boolean")
+      val third    = Config.Error.Unsupported(Chunk("extra"), "unsupported")
+      val sameText = Config.Error.InvalidData(Chunk("release"), "missing value")
+      val tree     = Config.Error.And(
+        Config.Error.And(repeated, second),
+        Config.Error.Or(sameText, third),
+      )
+      assertTrue(
+        ConfigLoader.renderError(tree) ==
+          "missing value at 'release'; expected boolean at 'refresh_font_cache'; unsupported at 'extra'",
+      )
+    ,
+    test("renderError handles a deeply nested Config.Error.And tree without overflowing the stack"):
+      val depth              = 20000
+      val seed: Config.Error = Config.Error.MissingData(Chunk("leaf", "0"), "error 0")
+      val deepTree           = (1 to depth).foldLeft(seed): (acc, index) =>
+        Config.Error.And(acc, Config.Error.InvalidData(Chunk("leaf", index.toString), s"error $index"))
+      val rendered           = ConfigLoader.renderError(deepTree)
+      val parts              = rendered.split("; ")
+      assertTrue(
+        !rendered.contains("\n"),
+        parts.length == depth + 1,
+        parts.head == "error 0 at 'leaf.0'",
+        parts.last == s"error $depth at 'leaf.$depth'",
+      )
     ,
     test("a config file larger than the byte cap is Unreadable rather than exhausting the heap"):
       loadedIn("fonts.yaml", _ => "a" * (4 * 1024 * 1024 + 1)): (dir, result) =>
@@ -473,3 +602,15 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         !result.is(_.left.subtype[ConfigError.Parse]).message.contains("\n"),
         result.left.map(_.render).left.exists(_.startsWith(s"parse ${dir / name}: ")),
       )
+
+  private def multiFieldProviderError(provider: ConfigProvider): UIO[TestResult] =
+    val schema = Config.boolean("first").optional ++ Config.boolean("second").optional
+    provider
+      .load(schema)
+      .either
+      .map: result =>
+        assertTrue(
+          result.left.map(ConfigLoader.renderError) == Left(
+            "Expected a boolean value, but found maybe at 'first'; Expected a boolean value, but found nope at 'second'",
+          ),
+        )

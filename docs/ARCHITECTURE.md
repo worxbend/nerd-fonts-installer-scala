@@ -599,3 +599,14 @@ one concern per function; scaladoc on public types explains why, not what.
   with `<F>`'s backup if both ran in one plan. Upstream Nerd Fonts ships no family ending in `.old`, and
   rejecting the suffix would change the accepted-name contract in SPEC §4, so the first review iteration
   rejected a code change. Closing the gap is a SPEC decision; until then invariant 13 states the exception.
+- **`ZioHttpClient.clientWith` drains active connection leases before closing the pool's `Scope`.**
+  zio-http's `ZClient.DriverLive.requestAsync` acquires and releases each pooled connection inside a
+  `.forkDaemon` fiber and resumes the caller as soon as `onResponse` completes, without awaiting that
+  daemon's teardown. When a failed request invalidates a dead channel (for instance a TLS hostname mismatch)
+  immediately before the `Client` layer closes, ZIO 2.1.26's `ZPool.DefaultPool.release` takes its
+  `finalizeInvalid` branch (`!allocated.contains(a)`), decrements `size` to `0` without calling
+  `getAndShutdown`, and leaves a concurrent `ZPool.shutdown` suspended permanently on `items.awaitShutdown`.
+  `ZioHttpClient.drainPoolShutdown` wraps `NettyClientDriver.live` so `createConnectionPool` extends an inner
+  `Scope`, tracks every `ConnectionPool.get` scope in a `PoolLeaseState` gate (`Open` / `Draining`) with the
+  slot release registered before `pool.get` adds its own finalizers (so LIFO close finishes `ZPool.release`
+  first), and waits for active leases to drain to zero before closing that inner `Scope`.
