@@ -2,9 +2,16 @@ package io.worxbend.nerdfonts.app
 
 import io.worxbend.nerdfonts.cli.ExitCode as CliExitCode
 
+import java.io.BufferedWriter
+import java.io.PrintWriter
+import java.io.StringWriter
+
 import zio.Cause
 import zio.Exit
+import zio.Fiber
 import zio.FiberId
+import zio.Promise
+import zio.Ref
 import zio.ZIO
 import zio.test.Assertion.dies
 import zio.test.Assertion.equalTo
@@ -50,5 +57,42 @@ object MainSuite extends ZIOSpecDefault:
           val root = os.Path(raw)
           os.read(root / reflectConfig).replaceAll("\\s", "")
         }
-        .map(content => assertTrue(content == "[]")),
+        .map(content => assertTrue(content == "[]"))
+    ,
+    test(
+      "an outer interrupt interrupts and awaits the child fiber before flushing writers and closing Scope",
+    ):
+      for
+        log                <- Ref.make(Vector.empty[String])
+        flushedBeforeScope <- Ref.make(false)
+        appStarted         <- Promise.make[Nothing, Fiber.Runtime[Nothing, Int]]
+        childStarted       <- Promise.make[Nothing, Unit]
+        halt               <- Promise.make[Nothing, Unit]
+        out                 = PrintWriter(StringWriter())
+        errBuffer           = StringWriter()
+        err                 = PrintWriter(BufferedWriter(errBuffer))
+        child               = ZIO.uninterruptibleMask: restore =>
+                                (childStarted.succeed(()) *> restore(halt.await)).onInterrupt: _ =>
+                                  ZIO.succeed(err.println("child interrupted")) *>
+                                    ZIO.yieldNow *>
+                                    log.update(_ :+ "child-done")
+        mainFiber          <- ZIO
+                                .scoped:
+                                  ZIO.addFinalizer(
+                                    flushedBeforeScope.set(errBuffer.toString.contains("child interrupted")) *>
+                                      log.update(_ :+ "scope-closed"),
+                                  ) *>
+                                    Main.runApp(child.as(0), out, err, appStarted)
+                                .fork
+        _                  <- appStarted.await
+        _                  <- childStarted.await
+        exit               <- mainFiber.interrupt
+        entries            <- log.get
+        flushed            <- flushedBeforeScope.get
+      yield assertTrue(
+        exit.causeOption.exists(_.isInterruptedOnly),
+        entries == Vector("child-done", "scope-closed"),
+        flushed,
+        errBuffer.toString.contains("child interrupted"),
+      ),
   )

@@ -66,7 +66,7 @@ inflated).
 
 `core/src/io/worxbend/nerdfonts/http/ResponseDelivery.scala` applies the caps for every `HttpClient`
 adapter. A non-2xx status, and a `Content-Length` above the cap, are refused before a byte of the body is
-handed over. Without a header, the body stream carries a running total (`mapAccumZIO`, chunk at a time) and
+handed over. Without a header, the body stream carries a running total (`ZPipeline.fromChannel`, chunk at a time) and
 fails with `HttpError.TooLarge(limit, None)` the moment a chunk would push it past the limit. Bodies are
 streamed, never held in memory: `ArchiveDownload.copyHashing` updates a `MessageDigest` with each chunk as it
 writes the archive to disk. `BoundedInputStream` backs only the archive extractor's per-entry cap.

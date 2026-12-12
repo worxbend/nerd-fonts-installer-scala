@@ -90,6 +90,18 @@ object Environment:
       def homeDirectory: IO[PathError, Option[os.Path]]   = ZIO.succeed(home)
       def workingDirectory: IO[EnvironmentError, os.Path] = ZIO.fromEither(working)
 
+  extension (env: Environment)
+    /**
+     * Returns an environment that answers `homeDirectory` with `result` while forwarding every other read to
+     * `env`. Exists because `Environment.fixed` keeps a plain `Option[os.Path]` for compatibility and cannot
+     * represent a failing `$HOME` lookup (`PathError`).
+     */
+    def withHomeDirectory(result: Either[PathError, Option[os.Path]]): Environment = new Environment:
+      def variable(name: String): UIO[Option[String]]     = env.variable(name)
+      def property(name: String): UIO[Option[String]]     = env.property(name)
+      def homeDirectory: IO[PathError, Option[os.Path]]   = ZIO.fromEither(result)
+      def workingDirectory: IO[EnvironmentError, os.Path] = env.workingDirectory
+
 /** Why the environment could not answer; the text is the platform's own wording, not a parity target. */
 enum EnvironmentError:
   case NoWorkingDirectory(cause: String)

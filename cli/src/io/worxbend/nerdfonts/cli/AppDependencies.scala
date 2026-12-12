@@ -21,6 +21,7 @@ import io.worxbend.nerdfonts.install.InstallEventSink
 import io.worxbend.nerdfonts.install.InstallRequest
 import io.worxbend.nerdfonts.install.SizeLimits
 import io.worxbend.nerdfonts.process.JdkProcessRunner
+import io.worxbend.nerdfonts.process.ProcessRunner
 import io.worxbend.nerdfonts.releases.GitHubReleaseCatalogue
 import io.worxbend.nerdfonts.releases.Release
 import io.worxbend.nerdfonts.releases.ReleaseError
@@ -69,14 +70,29 @@ object AppDependencies:
     for
       http     <- ZioHttpClient.live.build.map(_.get[HttpClient])
       attached <- ZIO.succeed(TerminalProbe.isTerminal())
-      colours  <- OutputStyle.detect(env, attached)
       urls     <- releaseUrls(env)
-    yield
+      deps     <- fromPorts(env, tempDir, http, JdkProcessRunner(env), attached, urls = urls)
+    yield deps
+
+  /**
+   * Wires the `AppDependencies` seams from caller-supplied ports and explicit terminal state, leaving out
+   * Netty startup (`ZioHttpClient`), `System.console()` probing (`TerminalProbe`) and the `baseUrlVariable`
+   * env hook so tests and embedders can exercise the composition wiring deterministically.
+   */
+  def fromPorts(
+      env: Environment,
+      tempDir: os.Path,
+      http: HttpClient,
+      processes: ProcessRunner,
+      consoleAttached: Boolean,
+      limits: SizeLimits = SizeLimits.default,
+      urls: ReleaseUrls = ReleaseUrls.github,
+  ): UIO[AppDependencies] = OutputStyle
+    .detect(env, consoleAttached)
+    .map: colours =>
       // One loader for every config route (ARCHITECTURE invariant 9).
       val load: os.Path => IO[ConfigError, InstallConfig] = ConfigLoader.load
 
-      val processes = JdkProcessRunner(env)
-      val limits    = SizeLimits.default
       val catalogue = GitHubReleaseCatalogue(http, pageLimit = limits.apiPage)
       val installer = FontInstaller(http, tempDir, FcCacheRefresher(processes), limits = limits, urls = urls)
       AppDependencies(

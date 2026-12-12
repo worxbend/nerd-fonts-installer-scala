@@ -5,7 +5,7 @@
 #
 # Starts a local HTTP stub that answers the checksum manifest with 404 and streams an endless, slow
 # /latest/download/Hack.zip, points the binary at it through the NERD_FONTS_INSTALLER_BASE_URL test hook,
-# sends SIGINT one second into the download and asserts:
+# sends SIGINT once the download starts and asserts:
 #   * exit code 1 and the `install fonts: interrupted` line on stderr,
 #   * no nerd-font-*.zip left under $TMPDIR,
 #   * no .Hack-* staging directory and no Hack directory under the destination,
@@ -17,6 +17,11 @@ if [[ $# -ne 1 || ! -x "$1" ]]; then
   exit 64
 fi
 binary="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "missing required tool: python3" >&2
+  exit 1
+fi
 
 work="$(mktemp -d)"
 stub_pid=""
@@ -89,13 +94,16 @@ env NERD_FONTS_INSTALLER_BASE_URL="http://127.0.0.1:${port}" TMPDIR="${work}/tmp
 app_pid=$!
 set +m
 
-sleep 1
-if ! grep -q "Installing Nerd Font Hack" "${work}/stderr"; then
-  echo "the download did not start within one second:" >&2
-  cat "${work}/stderr" >&2
-  kill "${app_pid}" 2>/dev/null || true
-  exit 1
-fi
+deadline=$((SECONDS + 10))
+while ! grep -q "Installing Nerd Font Hack" "${work}/stderr" 2>/dev/null; do
+  if (( SECONDS >= deadline )) || ! kill -0 "${app_pid}" 2>/dev/null; then
+    echo "the download did not start within 10s:" >&2
+    cat "${work}/stderr" >&2
+    kill "${app_pid}" 2>/dev/null || true
+    exit 1
+  fi
+  sleep 0.05
+done
 kill -INT "${app_pid}"
 
 # Bound the wait so a regression that ignores SIGINT fails promptly instead of burning the CI job timeout.

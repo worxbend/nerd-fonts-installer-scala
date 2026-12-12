@@ -1,15 +1,24 @@
 package io.worxbend.nerdfonts.http
 
+import io.worxbend.nerdfonts.Deadline
+
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 
+import scala.concurrent.duration.FiniteDuration
 import scala.jdk.CollectionConverters.ListHasAsScala
 import scala.util.Using
 
@@ -53,6 +62,50 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       chunked: Boolean = false,
   )
 
+  final private case class RedirectObservation(
+      result: Either[HttpError, String],
+      targetPath: Option[String],
+      originCredentials: Map[String, String],
+      credentials: Map[String, String],
+      keptHeaders: Map[String, Option[String]],
+  )
+
+  private val keptRedirectHeaders: List[String] = List("Accept", "User-Agent")
+  private val octetStreamMime: String           = "application/octet-stream"
+
+  private def observeTwoServerRedirect(
+      locationFor: String => String,
+      sentCredentials: Map[String, String] = credentials,
+  ): ZIO[HttpClient, Nothing, RedirectObservation] =
+    val seenByOrigin = AtomicReference(Map.empty[String, String])
+    val seenByTarget = AtomicReference(Map("not" -> "reached"))
+    val keptByTarget = AtomicReference(Map.empty[String, Option[String]])
+    val targetPath   = AtomicReference(Option.empty[String])
+    ZIO.scoped:
+      for
+        target <- serving: exchange =>
+                    targetPath.set(Option(exchange.getRequestURI.getPath))
+                    seenByTarget.set(credentialsOf(exchange))
+                    keptByTarget.set(
+                      keptRedirectHeaders
+                        .map(name => name -> Option(exchange.getRequestHeaders.getFirst(name)))
+                        .toMap,
+                    )
+                    Served(200, "arrived")
+        origin <- serving: exchange =>
+                    seenByOrigin.set(credentialsOf(exchange))
+                    Served(302, "", location = Some(locationFor(target)))
+        client <- ZIO.service[HttpClient]
+        request = HttpRequest(Url(s"$origin/asset"), sentCredentials + ("Accept" -> octetStreamMime))
+        result <- client.getString(request, limit).either
+      yield RedirectObservation(
+        result,
+        targetPath.get(),
+        seenByOrigin.get(),
+        seenByTarget.get(),
+        keptByTarget.get(),
+      )
+
   private def withServer[A](respond: HttpExchange => Served)(
       test: (HttpClient, Url) => IO[Nothing, A],
   ): ZIO[HttpClient, Nothing, A] = ZIO.scoped:
@@ -62,12 +115,98 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       result <- test(client, Url(s"$origin/asset"))
     yield result
 
+  final private case class RunningServer(server: HttpServer, executor: ExecutorService):
+    def stop(): Unit =
+      server.stop(0)
+      val _ = executor.shutdownNow()
+
+    def port: Int = server.getAddress.getPort
+
   /** A loopback server stopped with the scope; yields its origin, `http://127.0.0.1:<port>`. */
-  private def serving(respond: HttpExchange => Served): ZIO[Scope, Nothing, String] = ZIO
-    .acquireRelease(ZIO.attemptBlockingIO(startServer(respond)).orDie)(server =>
-      ZIO.attemptBlocking(server.stop(0)).orDie,
+  private def serving(respond: HttpExchange => Served): ZIO[Scope, Nothing, String] =
+    servingExchange(exchange => writeServed(exchange, respond(exchange)))
+
+  /** A loopback server with an explicit multi-threaded executor, allowing concurrent or stalling exchanges. */
+  private def servingExchange(handle: HttpExchange => Unit): ZIO[Scope, Nothing, String] =
+    servingRaw("http", HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0), handle).orDie
+
+  /**
+   * Starts a server whose handler receives a scope-released `release` latch; the finalizer opening `release`
+   * is registered after the server so `release.countDown()` runs before `server.stop(0)`.
+   */
+  private def servingStallable(
+      handle: (HttpExchange, CountDownLatch) => Unit,
+  ): ZIO[Scope, Nothing, String] =
+    for
+      release <- ZIO.succeed(CountDownLatch(1))
+      origin  <- servingExchange(exchange => handle(exchange, release))
+      _       <- ZIO.addFinalizer(ZIO.succeed(release.countDown()))
+    yield origin
+
+  private def servingRaw(
+      scheme: String,
+      createServer: => HttpServer,
+      handle: HttpExchange => Unit,
+  ): ZIO[Scope, Throwable, String] = ZIO
+    .acquireRelease(ZIO.attemptBlockingIO(startRawServer(createServer, handle)))(running =>
+      ZIO.attemptBlocking(running.stop()).orDie,
     )
-    .map(server => s"http://127.0.0.1:${server.getAddress.getPort}")
+    .map(running => s"$scheme://127.0.0.1:${running.port}")
+
+  private def startRawServer(
+      createServer: => HttpServer,
+      handle: HttpExchange => Unit,
+  ): RunningServer =
+    val server   = createServer
+    val executor = Executors.newCachedThreadPool()
+    server.setExecutor(executor)
+    server.createContext("/", exchange => handle(exchange))
+    server.start()
+    RunningServer(server, executor)
+
+  private def awaitQuietly(latch: CountDownLatch): Unit =
+    try latch.await()
+    catch case _: InterruptedException => ()
+
+  private def awaitLatch(latch: CountDownLatch): IO[Nothing, Unit] =
+    ZIO.attemptBlockingInterrupt(latch.await()).orDie
+
+  private def streamChunkedThenStall(
+      exchange: HttpExchange,
+      status: Int,
+      release: CountDownLatch,
+      afterFlush: () => Unit = () => (),
+  ): Unit =
+    try
+      exchange.sendResponseHeaders(status, 0L)
+      val out = exchange.getResponseBody
+      out.write("partial-chunk".getBytes(StandardCharsets.UTF_8))
+      out.flush()
+      afterFlush()
+      awaitQuietly(release)
+      out.close()
+    catch case _: IOException => ()
+
+  private def assertRejectedRequestsReleasePool(
+      fetch: (HttpClient, HttpRequest) => ZIO[Scope, HttpError, String],
+  ): ZIO[HttpClient, Nothing, zio.test.TestResult] =
+    val respond: HttpExchange => Served = exchange =>
+      exchange.getRequestURI.getPath match
+        case "/not-found" => Served(404, "missing " * 10, chunked = true)
+        case "/too-large" => Served(200, "x" * 100, contentLength = Some(100L))
+        case _            => Served(200, "ok")
+    val paths                           = List.fill(12)(List("/not-found", "/too-large")).flatten
+    val expected                        =
+      List.fill(12)(List(Left(HttpError.Status(404)), Left(HttpError.TooLarge(limit, Some(100L))))).flatten
+    ZIO.scoped:
+      for
+        origin   <- serving(respond)
+        client   <- ZIO.service[HttpClient]
+        results  <- ZIO
+                      .foreach(paths)(path => fetch(client, HttpRequest(Url(s"$origin$path"))).either)
+                      .timeout(10.seconds)
+        followUp <- fetch(client, HttpRequest(Url(s"$origin/ok"))).either.timeout(10.seconds)
+      yield assertTrue(results.contains(expected), followUp.contains(Right("ok")))
 
   /** The credential headers a request carried, keyed by the name asked for; the JDK server matches case-insensitively. */
   private def credentialsOf(exchange: HttpExchange): Map[String, String] =
@@ -79,24 +218,15 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
   private val credentials: Map[String, String] =
     Map("Authorization" -> "token x", "Proxy-Authorization" -> "Basic cHJveHk=", "cookie" -> "session=s")
 
-  private def startServer(respond: HttpExchange => Served): HttpServer =
-    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    server.createContext(
-      "/",
-      exchange =>
-        val served = respond(exchange)
-        val bytes  = served.body.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-        served.contentLength.foreach(length =>
-          exchange.getResponseHeaders.set("Content-Length", length.toString),
-        )
-        served.location.foreach(value => exchange.getResponseHeaders.set("Location", value))
-        // A response length of 0 makes `HttpServer` stream the body chunked, with no `Content-Length` at all.
-        val length = if served.chunked then 0L else if bytes.isEmpty then -1L else bytes.length.toLong
-        exchange.sendResponseHeaders(served.status, length)
-        Using.resource(exchange.getResponseBody)(_.write(bytes)),
-    )
-    server.start()
-    server
+  private def writeServed(exchange: HttpExchange, served: Served): Unit =
+    val bytes  = served.body.getBytes(StandardCharsets.UTF_8)
+    served.contentLength.foreach(length => exchange.getResponseHeaders.set("Content-Length", length.toString))
+    served.location.foreach(value => exchange.getResponseHeaders.set("Location", value))
+    // A response length of 0 makes `HttpServer` stream the body chunked, with no `Content-Length` at all.
+    val length = if served.chunked then 0L else if bytes.isEmpty then -1L else bytes.length.toLong
+    exchange.sendResponseHeaders(served.status, length)
+    try Using.resource(exchange.getResponseBody)(_.write(bytes))
+    catch case _: IOException => ()
 
   // Self-signed test certificates; `resources/tls/README.md` says how they were made. `wrong-host.p12`
   // names only `dns:wrong.invalid`; `loopback.p12` names `ip:127.0.0.1`, the control that proves a swapped
@@ -106,21 +236,31 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
   private val keyStorePassword = "changeit"
 
   /** A loopback TLS server presenting `keyStore`'s certificate, stopped with the scope; yields its origin. */
-  private def servingTls(keyStore: String): ZIO[Scope, Throwable, String] = ZIO
-    .acquireRelease(ZIO.attemptBlocking(startTlsServer(keyStore)))(server =>
-      ZIO.attemptBlocking(server.stop(0)).orDie,
+  private def servingTls(
+      keyStore: String,
+      respond: HttpExchange => Served = _ => Served(200, ""),
+  ): ZIO[Scope, Throwable, String] = ZIO
+    .acquireRelease(ZIO.attemptBlocking(startTlsServer(keyStore, respond)))(running =>
+      ZIO.attemptBlocking(running.stop()).orDie,
     )
-    .map(server => s"https://127.0.0.1:${server.getAddress.getPort}")
+    .map(running => s"https://127.0.0.1:${running.port}")
 
-  private def startTlsServer(keyStore: String): HttpsServer =
-    val keys   = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)
+  private def startTlsServer(
+      keyStore: String,
+      respond: HttpExchange => Served,
+  ): RunningServer =
+    val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)
     keys.init(loadKeyStore(keyStore), keyStorePassword.toCharArray)
-    val tls    = SSLContext.getInstance("TLS")
+    val tls  = SSLContext.getInstance("TLS")
     tls.init(keys.getKeyManagers, Array.empty, SecureRandom())
+    startRawServer(
+      createTlsServer(tls),
+      exchange => writeServed(exchange, respond(exchange)),
+    )
+
+  private def createTlsServer(tls: SSLContext): HttpsServer =
     val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.setHttpsConfigurator(HttpsConfigurator(tls))
-    server.createContext("/", exchange => exchange.sendResponseHeaders(200, -1L))
-    server.start()
     server
 
   private def loadKeyStore(resource: String): KeyStore =
@@ -258,6 +398,26 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         result <- client.getString(HttpRequest(Url("not a url")), limit).either
       yield assertTrue(result == Left(HttpError.Transport("Invalid URL: \"not a url\"")))
     ,
+    test("a non-HTTP(S) initial URL is a Transport error rather than a defect"):
+      for
+        client <- ZIO.service[HttpClient]
+        result <- client.getString(HttpRequest(Url("ftp://example.test/asset")), limit).either
+      yield assertTrue(result.is(_.left.subtype[HttpError.Transport].anything))
+    ,
+    test("a relative initial URL is a Transport error rather than a defect"):
+      for
+        client <- ZIO.service[HttpClient]
+        result <- client.getString(HttpRequest(Url("/relative/asset")), limit).either
+      yield assertTrue(result.is(_.left.subtype[HttpError.Transport].anything))
+    ,
+    test("an initial URL with an uppercase HTTP scheme succeeds"):
+      withServer(_ => Served(200, "upper")): (client, url) =>
+        val uppercaseUrl = Url(url.value.replaceFirst("^http://", "HTTP://"))
+        client
+          .getString(HttpRequest(uppercaseUrl), limit)
+          .either
+          .map(result => assertTrue(result == Right("upper")))
+    ,
     test("a redirect is followed to the final body"):
       val respond: HttpExchange => Served = exchange =>
         if exchange.getRequestURI.getPath == "/asset" then Served(302, "", location = Some("/moved"))
@@ -275,6 +435,22 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           .either
           .map(result => assertTrue(result == Right("/sibling")))
     ,
+    test("a redirect with an uppercase HTTP Location scheme is followed"):
+      val respond: HttpExchange => Served = exchange =>
+        if exchange.getRequestURI.getPath == "/asset" then
+          Served(302, "", location = Some(s"HTTP://127.0.0.1:${exchange.getLocalAddress.getPort}/moved"))
+        else if exchange.getRequestURI.getPath == "/moved" then Served(200, "moved")
+        else Served(404, "unexpected")
+      withServer(respond): (client, url) =>
+        client.getString(HttpRequest(url), limit).either.map(result => assertTrue(result == Right("moved")))
+    ,
+    test("a redirect with a triple-slash Location is delivered as its status"):
+      withServer(_ => Served(302, "", location = Some("///bad"))): (client, url) =>
+        client
+          .getString(HttpRequest(url), limit)
+          .either
+          .map(result => assertTrue(result == Left(HttpError.Status(302))))
+    ,
     test("a redirect chain longer than the cap stops instead of looping"):
       // Every hop redirects, so only the cap can end this. The last 3xx is delivered as a Status error.
       val exchanges                       = AtomicInteger(0)
@@ -289,27 +465,24 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
           .map(result => assertTrue(result == Left(HttpError.Status(302)), exchanges.get() == 6))
     ,
     test("a cross-origin redirect drops the credential headers and keeps Accept and User-Agent"):
-      val seenByTarget        = AtomicReference(Map("not" -> "reached"))
-      val keptByTarget        = AtomicReference(Map.empty[String, Option[String]])
-      val keptNames           = List("Accept", "User-Agent")
-      val octetStream: String = "application/octet-stream"
-      ZIO.scoped:
-        for
-          target <- serving: exchange =>
-                      seenByTarget.set(credentialsOf(exchange))
-                      keptByTarget.set(
-                        keptNames.map(name => name -> Option(exchange.getRequestHeaders.getFirst(name))).toMap,
-                      )
-                      Served(200, "arrived")
-          origin <- serving(_ => Served(302, "", location = Some(s"$target/landing")))
-          client <- ZIO.service[HttpClient]
-          request = HttpRequest(Url(s"$origin/asset"), credentials + ("Accept" -> octetStream))
-          result <- client.getString(request, limit).either
-        yield assertTrue(
-          result == Right("arrived"),
-          seenByTarget.get().isEmpty,
-          keptByTarget.get() == Map(
-            "Accept"     -> Some(octetStream),
+      observeTwoServerRedirect(target => s"$target/landing").map: observed =>
+        assertTrue(
+          observed.result == Right("arrived"),
+          observed.credentials.isEmpty,
+          observed.keptHeaders == Map(
+            "Accept"     -> Some(octetStreamMime),
+            "User-Agent" -> Some(HttpRequest.userAgent),
+          ),
+        )
+    ,
+    test("a protocol-relative redirect routes to the target host and drops credential headers"):
+      observeTwoServerRedirect(target => s"${target.stripPrefix("http:")}/landing").map: observed =>
+        assertTrue(
+          observed.result == Right("arrived"),
+          observed.targetPath.contains("/landing"),
+          observed.credentials.isEmpty,
+          observed.keptHeaders == Map(
+            "Accept"     -> Some(octetStreamMime),
             "User-Agent" -> Some(HttpRequest.userAgent),
           ),
         )
@@ -375,6 +548,16 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("downgrades treats uppercase and mixed-case schemes identically to lowercase"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.downgrades(url("HTTPS://github.com/a"), url("http://evil.example/a")),
+          ZioHttpClient.downgrades(url("Https://github.com/a"), url("HTTP://evil.example/a")),
+          !ZioHttpClient.downgrades(url("HTTP://example.test/a"), url("HTTPS://example.test/a")),
+          !ZioHttpClient.downgrades(url("https://github.com/a"), url("HTTPS://objects.example/a")),
+        ),
+      )
+    ,
     test("redirectTarget refuses an https to http hop with the user-visible reason"):
       val refused = ZioHttpClient.redirectTarget(url("https://github.com/a"), url("http://evil.example/a"))
       ZIO.succeed(
@@ -408,6 +591,43 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("redirectTarget normalizes uppercase and mixed-case schemes on base, target, and result"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.redirectTarget(url("HTTPS://github.com/a/b"), url("c")) ==
+            Right(Some(url("https://github.com/a/c"))),
+          ZioHttpClient.redirectTarget(url("HTTP://example.test/a"), url("Https://objects.example/b")) ==
+            Right(Some(url("https://objects.example/b"))),
+          ZioHttpClient
+            .redirectTarget(url("HTTPS://github.com/a"), url("HTTP://evil.example/a"))
+            .left
+            .map(_.getMessage) ==
+            Left("refusing to follow a redirect from https to http: http://evil.example/a"),
+        ),
+      )
+    ,
+    test("resolveLocation resolves a protocol-relative Location against the request scheme"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.resolveLocation(url("https://github.com/a"), "//objects.example/b.zip") ==
+            Right(Some(url("https://objects.example/b.zip"))),
+          ZioHttpClient.resolveLocation(url("http://example.test/a"), "  //objects.example/b.zip  ") ==
+            Right(Some(url("http://objects.example/b.zip"))),
+          ZioHttpClient.resolveLocation(url("HTTPS://github.com/a"), "//objects.example/b.zip") ==
+            Right(Some(url("https://objects.example/b.zip"))),
+        ),
+      )
+    ,
+    test("resolveLocation rejects a triple-slash or empty-authority Location with None"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.resolveLocation(url("https://github.com/a"), "///bad") == Right(None),
+          ZioHttpClient.resolveLocation(url("https://github.com/a"), "//") == Right(None),
+          ZioHttpClient.resolveLocation(url("https://github.com/a"), "//:80/bad") == Right(None),
+          ZioHttpClient.resolveLocation(url("https://github.com/a"), "   ") == Right(None),
+        ),
+      )
+    ,
     // The TLS refusals below surface only zio-http's generic "Channel closed" text, so the case is all a test
     // can pin; the loopback control is what ties the wrong-host refusal to the hostname check.
     test("the hardened client refuses a certificate the JDK trust store does not vouch for"):
@@ -438,10 +658,182 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
       ZIO.succeed(
         assertTrue(
           ZioHttpClient.sameOrigin(url("https://github.com/a"), url("https://github.com/b")),
+          ZioHttpClient.sameOrigin(url("https://github.com/a"), url("https://github.com:443/b")),
+          ZioHttpClient.sameOrigin(url("http://example.test/a"), url("http://example.test:80/b")),
+          ZioHttpClient.sameOrigin(url("https://github.com/a"), url("https://GitHub.com/b")),
           !ZioHttpClient.sameOrigin(url("https://github.com/a"), url("https://objects.example/b")),
           // A scheme change alone is a different origin, which the host-only check used to miss.
           !ZioHttpClient.sameOrigin(url("https://github.com/a"), url("http://github.com/b")),
           !ZioHttpClient.sameOrigin(url("https://github.com:443/a"), url("https://github.com:8443/b")),
         ),
-      ),
+      )
+    ,
+    test("sameOrigin treats uppercase and mixed-case schemes identically to lowercase"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.sameOrigin(url("HTTPS://github.com/a"), url("https://github.com/b")),
+          ZioHttpClient.sameOrigin(url("HTTP://example.test/a"), url("Http://example.test:80/b")),
+          !ZioHttpClient.sameOrigin(url("HTTPS://github.com/a"), url("HTTP://github.com/b")),
+        ),
+      )
+    ,
+    test("interrupting getString while headers stall exits promptly as interrupted"):
+      ZIO.scoped:
+        for
+          arrived <- ZIO.succeed(CountDownLatch(1))
+          origin  <- servingStallable: (_, release) =>
+                       arrived.countDown()
+                       awaitQuietly(release)
+          client  <- ZIO.service[HttpClient]
+          fiber   <- client.getString(HttpRequest(Url(s"$origin/stall-headers")), limit).fork
+          _       <- awaitLatch(arrived)
+          exit    <- fiber.interrupt.timeout(10.seconds)
+        yield assertTrue(exit.exists(_.causeOption.exists(_.isInterruptedOnly)))
+    ,
+    test("interrupting getString mid-body during a chunked response exits promptly as interrupted"):
+      ZIO.scoped:
+        for
+          chunkSent <- ZIO.succeed(CountDownLatch(1))
+          origin    <- servingStallable: (exchange, release) =>
+                         streamChunkedThenStall(exchange, 200, release, () => chunkSent.countDown())
+          client    <- ZIO.service[HttpClient]
+          fiber     <- client.getString(HttpRequest(Url(s"$origin/stall-body")), limit).fork
+          _         <- awaitLatch(chunkSent)
+          _         <- ZIO.sleep(50.millis)
+          exit      <- fiber.interrupt.timeout(10.seconds)
+        yield assertTrue(exit.exists(_.causeOption.exists(_.isInterruptedOnly)))
+    ,
+    test("Deadline.awaited around readString returns HttpError.timedOut promptly when headers stall"):
+      val timeout = FiniteDuration(150L, TimeUnit.MILLISECONDS)
+      ZIO.scoped:
+        for
+          origin <- servingStallable((_, release) => awaitQuietly(release))
+          client <- ZIO.service[HttpClient]
+          result <- ZIO
+                      .scoped(
+                        Deadline.awaited(timeout, HttpError.timedOut(timeout))(
+                          client.readString(HttpRequest(Url(s"$origin/stall-headers")), limit),
+                        ),
+                      )
+                      .either
+                      .timeout(10.seconds)
+        yield assertTrue(result.contains(Left(HttpError.timedOut(timeout))))
+    ,
+    test("Deadline.awaited around readString returns HttpError.timedOut promptly when a chunked body stalls"):
+      val timeout = FiniteDuration(150L, TimeUnit.MILLISECONDS)
+      ZIO.scoped:
+        for
+          origin <- servingStallable((exchange, release) => streamChunkedThenStall(exchange, 200, release))
+          client <- ZIO.service[HttpClient]
+          result <- ZIO
+                      .scoped(
+                        Deadline.awaited(timeout, HttpError.timedOut(timeout))(
+                          client.readString(HttpRequest(Url(s"$origin/stall-body")), limit),
+                        ),
+                      )
+                      .either
+                      .timeout(10.seconds)
+        yield assertTrue(result.contains(Left(HttpError.timedOut(timeout))))
+    ,
+    test(
+      "following a 302 redirect with a non-empty unread body closes the hop and a subsequent request succeeds",
+    ):
+      val respond: HttpExchange => Served = exchange =>
+        exchange.getRequestURI.getPath match
+          case "/asset" => Served(302, "redirect body " * 10, location = Some("/moved"), chunked = true)
+          case "/moved" => Served(200, "arrived")
+          case "/after" => Served(200, "still-healthy")
+          case _        => Served(404, "unexpected")
+      ZIO.scoped:
+        for
+          origin   <- serving(respond)
+          client   <- ZIO.service[HttpClient]
+          redirect <-
+            ZIO
+              .foreach(1 to 12)(_ => client.getString(HttpRequest(Url(s"$origin/asset")), limit).either)
+              .timeout(10.seconds)
+          followUp <- client.getString(HttpRequest(Url(s"$origin/after")), limit).either.timeout(10.seconds)
+        yield assertTrue(
+          redirect.contains(List.fill(12)(Right("arrived"))),
+          followUp.contains(Right("still-healthy")),
+        )
+    ,
+    test(
+      "following a 302 redirect whose chunked body stalls mid-stream closes the hop and a subsequent request succeeds",
+    ):
+      ZIO.scoped:
+        for
+          origin   <- servingStallable: (exchange, release) =>
+                        exchange.getRequestURI.getPath match
+                          case "/asset" =>
+                            exchange.getResponseHeaders.set("Location", "/moved")
+                            streamChunkedThenStall(exchange, 302, release)
+                          case "/moved" => writeServed(exchange, Served(200, "arrived"))
+                          case "/after" => writeServed(exchange, Served(200, "still-healthy"))
+                          case _        => writeServed(exchange, Served(404, "unexpected"))
+          client   <- ZIO.service[HttpClient]
+          first    <- client.getString(HttpRequest(Url(s"$origin/asset")), limit).either.timeout(10.seconds)
+          followUp <- client.getString(HttpRequest(Url(s"$origin/after")), limit).either.timeout(10.seconds)
+        yield assertTrue(first.contains(Right("arrived")), followUp.contains(Right("still-healthy")))
+    ,
+    test("sequential failed getString requests inside one scope release pooled connections"):
+      assertRejectedRequestsReleasePool((client, request) => client.getString(request, limit))
+    ,
+    test(
+      "sequential failed readString requests inside one scope close rejected hops without exhausting the pool",
+    ):
+      assertRejectedRequestsReleasePool((client, request) => client.readString(request, limit))
+    ,
+    test("live 301, 303, 307 and 308 redirects are each followed to the final body"):
+      val codes                           = List(301, 303, 307, 308)
+      val respond: HttpExchange => Served = exchange =>
+        exchange.getRequestURI.getPath.stripPrefix("/") match
+          case code if codes.exists(_.toString == code) =>
+            Served(code.toInt, "", location = Some(s"/moved-$code"))
+          case path if path.startsWith("moved-")        => Served(200, path)
+          case _                                        => Served(404, "unexpected")
+      ZIO.scoped:
+        for
+          origin  <- serving(respond)
+          client  <- ZIO.service[HttpClient]
+          results <-
+            ZIO.foreach(codes)(code => client.getString(HttpRequest(Url(s"$origin/$code")), limit).either)
+        yield assertTrue(results == codes.map(code => Right(s"moved-$code")))
+    ,
+    test("a cross-origin redirect strips lowercase authorization and proxy-authorization headers"):
+      val lowercaseCredentials =
+        Map("authorization" -> "token x", "proxy-authorization" -> "Basic cHJveHk=", "cookie" -> "session=s")
+      observeTwoServerRedirect(target => s"$target/landing", lowercaseCredentials).map: observed =>
+        assertTrue(
+          observed.result == Right("arrived"),
+          observed.originCredentials == Map(
+            "Authorization"       -> "token x",
+            "Proxy-Authorization" -> "Basic cHJveHk=",
+            "Cookie"              -> "session=s",
+          ),
+          observed.credentials.isEmpty,
+          observed.keptHeaders == Map(
+            "Accept"     -> Some(octetStreamMime),
+            "User-Agent" -> Some(HttpRequest.userAgent),
+          ),
+        )
+    ,
+    test("a live https redirect to plain http is refused without contacting the http target"):
+      val plainHits = AtomicInteger(0)
+      val effect    = ZIO.scoped:
+        for
+          plainOrigin <- serving: _ =>
+                           val _ = plainHits.incrementAndGet()
+                           Served(200, "downgraded")
+          targetUrl    = s"$plainOrigin/downgraded"
+          tlsOrigin   <- servingTls(loopback, _ => Served(302, "", location = Some(targetUrl)))
+          client      <- ZIO.service[HttpClient]
+          result      <- client.getString(HttpRequest(Url(s"$tlsOrigin/start")), limit).either
+        yield assertTrue(
+          result == Left(
+            HttpError.Transport(s"refusing to follow a redirect from https to http: $targetUrl"),
+          ),
+          plainHits.get() == 0,
+        )
+      effect.provideLayer(clientTrusting(loopback)),
   ).provideLayerShared(ZioHttpClient.live) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)

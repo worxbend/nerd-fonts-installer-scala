@@ -2,6 +2,7 @@ package io.worxbend.nerdfonts.cli
 
 import io.worxbend.nerdfonts.TerminalSafe
 import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.TestValues.tag
 import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.ConfigError
 import io.worxbend.nerdfonts.config.ConfigLocations
@@ -14,6 +15,7 @@ import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.HttpError
 import io.worxbend.nerdfonts.install.InstallEvent
+import io.worxbend.nerdfonts.releases.Release
 import io.worxbend.nerdfonts.releases.ReleaseError
 import io.worxbend.nerdfonts.releases.ReleaseUrls
 
@@ -84,6 +86,21 @@ object CliSuite extends ZIOSpecDefault:
         assertTrue(
           result.code == 0,
           result.out == "# v3.4.0\nfamilies:\n  - Hack\n  - JetBrainsMono\n",
+          result.err == "",
+        ),
+      )
+    ,
+    test("--font-names prints raw release tags and family stems verbatim without sanitising stdout"):
+      val raw = Release(
+        "raw",
+        tag("v3.4.0\u001b[2J beta"),
+        Vector("Hack Nerd Font", "Bad\u001b[2JStem", "../Evil"),
+      )
+      val d   = deps().copy(listReleases = () => ZIO.succeed(Vector(raw)))
+      runCli(d, "--font-names").map(result =>
+        assertTrue(
+          result.code == 0,
+          result.out == "# v3.4.0\u001b[2J beta\nfamilies:\n  - Hack Nerd Font\n  - Bad\u001b[2JStem\n  - ../Evil\n",
           result.err == "",
         ),
       )
@@ -175,6 +192,15 @@ object CliSuite extends ZIOSpecDefault:
         ),
       )
     ,
+    test("an unknown flag carrying an escape character is sanitised on stderr"):
+      runCli(deps(), "--\u001b[2J").map(result =>
+        assertTrue(
+          result.code == 2,
+          !result.err.contains("\u001b"),
+          result.err.startsWith("flag provided but not defined: --?[2J\n"),
+        ),
+      )
+    ,
     test("a single-dash long flag is a usage error, so a mistyped -dry-run never installs"):
       runCli(withConfig(), "-dry-run", "--config", "fonts.yaml").map(result =>
         assertTrue(
@@ -262,6 +288,56 @@ object CliSuite extends ZIOSpecDefault:
     test("--config \"\" reports not found without reading the working directory"):
       runCli(deps(), "--config", "").map(result =>
         assertTrue(result.code == 1, result.err == "load config : open : no such file or directory\n"),
+      )
+    ,
+    test("an explicit root config path / is echoed as typed when it fails"):
+      val d = deps().copy(loadConfig = path => ZIO.fail(ConfigError.UnsupportedFormat(path, "")))
+      runCli(d, "--config", "/").map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config /: /: config file has no extension\n",
+        ),
+      )
+    ,
+    test("an explicit /tmp/../.. config path resolving to root is echoed as typed when it fails"):
+      val d = deps().copy(loadConfig = path => ZIO.fail(ConfigError.UnsupportedFormat(path, "")))
+      runCli(d, "--config", "/tmp/../..").map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config /tmp/../..: /tmp/../..: config file has no extension\n",
+        ),
+      )
+    ,
+    test("an explicit config path with $ and \\ is echoed verbatim for both relative and root paths"):
+      val notFound    = deps().copy(loadConfig = path => ZIO.fail(ConfigError.NotFound(path)))
+      val unsupported = deps().copy(loadConfig = path => ZIO.fail(ConfigError.UnsupportedFormat(path, "")))
+      for
+        rel  <- runCli(notFound, "--config", "./$1\\fonts.yaml")
+        root <- runCli(unsupported, "--config", "/$1\\x/..")
+      yield assertTrue(
+        rel.code == 1,
+        rel.err == "load config ./$1\\fonts.yaml: open ./$1\\fonts.yaml: no such file or directory\n",
+        root.code == 1,
+        root.err == "load config /$1\\x/..: /$1\\x/..: config file has no extension\n",
+      )
+    ,
+    test("an explicit config failing validation omits the path from the inner message"):
+      val d = deps()
+        .copy(loadConfig = path => ZIO.fail(ConfigError.Invalid(path, ConfigValidationError.NoFamilies)))
+      runCli(d, "--config", "fonts.yaml").map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config fonts.yaml: at least one font family is required\n",
+        ),
+      )
+    ,
+    test("a relative explicit config without a working directory prints the locate-directory error"):
+      val env = Environment.fixed(workingDirectory = Left(EnvironmentError.NoWorkingDirectory("gone")))
+      runCli(deps(env), "--config", "fonts.yaml").map(result =>
+        assertTrue(
+          result.code == 1,
+          result.err == "load config fonts.yaml: locate current directory: gone\n",
+        ),
       )
     ,
     test("a discovered config that fails to load exits 1 with the load discovered config prefix"):
@@ -491,15 +567,6 @@ object CliSuite extends ZIOSpecDefault:
       test("an empty java.io.tmpdir property also falls back to /tmp"):
         val env = environment(Map("TMPDIR" -> ""), properties = Map("java.io.tmpdir" -> ""))
         Cli.tempDir(env).map(dir => assertTrue(dir == os.Path("/tmp")))
-      ,
-      test("an unknown flag carrying an escape character is sanitised on stderr"):
-        runCli(deps(), "--\u001b[2J").map(result =>
-          assertTrue(
-            result.code == 2,
-            !result.err.contains("\u001b"),
-            result.err.startsWith("flag provided but not defined: --?[2J\n"),
-          ),
-        )
       ,
       test("a $TMPDIR climbing past the root is normalised to the root rather than dying"):
         Cli.tempDir(environment(Map("TMPDIR" -> "/tmp/../.."))).map(dir => assertTrue(dir == os.root))

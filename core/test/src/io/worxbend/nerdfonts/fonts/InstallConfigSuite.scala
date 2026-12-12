@@ -1,5 +1,8 @@
 package io.worxbend.nerdfonts.fonts
 
+import io.worxbend.nerdfonts.TestValues.family
+import io.worxbend.nerdfonts.TestValues.tag
+
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
@@ -84,5 +87,92 @@ object InstallConfigSuite extends ZIOSpecDefault:
     ,
     test("carries the refresh flag through unchanged"):
       val config = InstallConfig.validated("latest", "~/fonts", RefreshFontCache.Enabled, Vector("Hack"))
-      assertTrue(config.map(_.refreshFontCache) == Right(RefreshFontCache.Enabled)),
+      assertTrue(config.map(_.refreshFontCache) == Right(RefreshFontCache.Enabled))
+    ,
+    test("validated fails fast on an early invalid family in a large list"):
+      val families = Vector("Hack", "../x") ++ Vector.tabulate(100_000)(index => s"Family$index")
+      assertTrue(
+        validated(families = families) == Left(
+          ConfigValidationError.InvalidFamily(FamilyNameError.Unsafe("../x")),
+        ),
+      )
+    ,
+    test("validated fails fast on an early duplicate family in a large list"):
+      val families = Vector("Hack", "Hack") ++ Vector.tabulate(100_000)(index => s"../invalid-$index")
+      assertTrue(
+        validated(families = families) == Left(ConfigValidationError.DuplicateFamily(family("Hack"))),
+      )
+    ,
+    test("fromValidated rejects an empty family list"):
+      assertTrue(
+        InstallConfig.fromValidated(
+          ReleaseSelector.Latest,
+          DestinationPath.default,
+          RefreshFontCache.Disabled,
+          Vector.empty,
+        ) == Left(ConfigValidationError.NoFamilies),
+      )
+    ,
+    test("fromValidated rejects a duplicate family"):
+      val result = InstallConfig.fromValidated(
+        ReleaseSelector.Latest,
+        DestinationPath.default,
+        RefreshFontCache.Disabled,
+        Vector(family("Hack"), family("FiraCode"), family("Hack")),
+      )
+      assertTrue(result == Left(ConfigValidationError.DuplicateFamily(family("Hack"))))
+    ,
+    test("fromValidated fails fast on an early duplicate in a large list"):
+      val families =
+        Vector(family("Hack"), family("Hack")) ++ Vector.tabulate(100_000)(index => family(s"Family$index"))
+      val result   = InstallConfig.fromValidated(
+        ReleaseSelector.Latest,
+        DestinationPath.default,
+        RefreshFontCache.Disabled,
+        families,
+      )
+      assertTrue(result == Left(ConfigValidationError.DuplicateFamily(family("Hack"))))
+    ,
+    test("fromValidated preserves a literal latest tag selector without normalizing to Latest"):
+      val literalLatest = ReleaseSelector.Tagged(tag("latest"))
+      val result        = InstallConfig.fromValidated(
+        literalLatest,
+        DestinationPath.default,
+        RefreshFontCache.Enabled,
+        Vector(family("Hack")),
+      )
+      assertTrue(
+        result == Right(
+          InstallConfig(
+            literalLatest,
+            DestinationPath.default,
+            RefreshFontCache.Enabled,
+            Vector(family("Hack")),
+          ),
+        ),
+      )
+    ,
+    test("fromValidated preserves padded family names without trimming"):
+      val padded   = family(" Hack ")
+      val unpadded = family("Hack")
+      val result   = InstallConfig.fromValidated(
+        ReleaseSelector.Latest,
+        DestinationPath.default,
+        RefreshFontCache.Disabled,
+        Vector(padded, unpadded),
+      )
+      assertTrue(
+        result.map(_.families) == Right(Vector(padded, unpadded)),
+        result.map(_.families.map(_.value)) == Right(Vector(" Hack ", "Hack")),
+      )
+    ,
+    test("fromValidated rejects duplicate padded family names"):
+      val padded = family(" Hack ")
+      val result = InstallConfig.fromValidated(
+        ReleaseSelector.Latest,
+        DestinationPath.default,
+        RefreshFontCache.Disabled,
+        Vector(padded, padded),
+      )
+      assertTrue(result == Left(ConfigValidationError.DuplicateFamily(padded))),
   )

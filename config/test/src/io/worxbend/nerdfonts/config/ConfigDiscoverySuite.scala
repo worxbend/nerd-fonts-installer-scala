@@ -1,5 +1,6 @@
 package io.worxbend.nerdfonts.config
 
+import io.worxbend.nerdfonts.Permissions.skipAsRoot
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.environment.Environment as Env
 import io.worxbend.nerdfonts.environment.EnvironmentError
@@ -105,6 +106,33 @@ object ConfigDiscoverySuite extends ZIOSpecDefault:
         )
       }
     ,
+    test("an existing candidate file with mode 000 is Unreadable and fatal rather than skipped")(
+      Workspace.use("config-discovery"): dir =>
+        for
+          locked <- write(dir, "nerd-fonts-installer.yaml", "families: [Hack]\n")
+          _      <- write(dir, "nerd-fonts-installer.yml", "families: [JetBrainsMono]\n")
+          result <- ZIO.acquireReleaseWith(
+                      ZIO.attemptBlockingIO(os.perms.set(locked, "---------")).orDie,
+                    )(_ => ZIO.attemptBlockingIO(os.perms.set(locked, "rw-r--r--")).orDie)(_ =>
+                      discover(cwdOnly(dir)).either,
+                    )
+        yield assertTrue(result.is(_.left.subtype[ConfigError.Unreadable]).path == locked),
+    ) @@ skipAsRoot,
+    test("a nerd-fonts-installer subdirectory with mode 000 makes its candidate Unreadable and fatal")(
+      Workspace.use("config-discovery"): dir =>
+        val cwd    = dir / "cwd"
+        val home   = dir / "home"
+        val subdir = cwd / "nerd-fonts-installer"
+        for
+          _      <- write(subdir, "config.yaml", "families: [Hack]\n")
+          _      <- write(home / ".config", "nerd-fonts-installer.yaml", "families: [JetBrainsMono]\n")
+          env     = Env.fixed(homeDirectory = Some(home), workingDirectory = Right(cwd))
+          result <-
+            ZIO.acquireReleaseWith(
+              ZIO.attemptBlockingIO(os.perms.set(subdir, "---------")).orDie,
+            )(_ => ZIO.attemptBlockingIO(os.perms.set(subdir, "rwxr-xr-x")).orDie)(_ => discover(env).either)
+        yield assertTrue(result.is(_.left.subtype[ConfigError.Unreadable]).path == subdir / "config.yaml"),
+    ) @@ skipAsRoot,
     test("fails before touching the filesystem when the working directory is unknown"):
       val gone = EnvironmentError.NoWorkingDirectory("gone")
       val env  = Env.fixed(workingDirectory = Left(gone))

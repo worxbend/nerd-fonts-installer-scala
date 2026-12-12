@@ -187,6 +187,41 @@ object ConfigLoaderSuite extends ZIOSpecDefault:
         assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
       )
     ,
+    test("a comment-only YAML file is a document with every key absent"):
+      loaded("fonts.yaml", "# comment only\n").map(result =>
+        assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
+      )
+    ,
+    test("a null YAML document leaves every key absent"):
+      loaded("fonts.yaml", "null\n").map(result =>
+        assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
+      )
+    ,
+    test("an empty JSON object leaves every key absent"):
+      loaded("fonts.json", "{}").map(result =>
+        assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
+      )
+    ,
+    test("an empty HOCON file leaves every key absent"):
+      loaded("fonts.conf", "").map(result =>
+        assertTrue(result.left.map(_.render) == Left("at least one font family is required")),
+      )
+    ,
+    test("accepts a UTF-8 BOM at the start of a YAML file"):
+      loaded("fonts.yaml", "\uFEFFfamilies: [Hack]\n").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
+    test("accepts a UTF-8 BOM at the start of a JSON file"):
+      loaded("fonts.json", "\uFEFF{\"families\":[\"Hack\"]}").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
+    test("accepts a UTF-8 BOM at the start of a HOCON file"):
+      loaded("fonts.conf", "\uFEFFfamilies = [Hack]\n").map(config =>
+        assertTrue(families(config) == Right(Vector("Hack"))),
+      )
+    ,
     test("a validation failure carries the path but renders only the message"):
       loadedIn("fonts.yaml", _ => "families: []\n"): (dir, result) =>
         assertTrue(

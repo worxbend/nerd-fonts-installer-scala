@@ -2,8 +2,11 @@ package io.worxbend.nerdfonts.http
 
 import io.worxbend.nerdfonts.Diagnostics
 
+import zio.Chunk
 import zio.IO
 import zio.ZIO
+import zio.stream.ZChannel
+import zio.stream.ZPipeline
 import zio.stream.ZStream
 
 /**
@@ -44,11 +47,11 @@ object ResponseDelivery:
    * Caps a raw byte stream at `limit`, translating any transport failure into `HttpError.Transport` along
    * the way.
    *
-   * Enforced chunk-at-a-time, never byte-at-a-time: a per-byte `mapAccumZIO` would dominate the cost of
+   * Enforced chunk-at-a-time, never byte-at-a-time: per-byte effect allocation would dominate the cost of
    * hashing and copying a 768 MiB archive. `Overflow.Truncate` relies on `ZStream#take`, which already stops
-   * pulling upstream once enough elements have been produced; `Overflow.Reject` threads a running total
-   * through `chunks.mapAccumZIO` and fails with `TooLarge` the moment a chunk would push the total past
-   * `limit`, without ever needing to buffer the excess.
+   * pulling upstream once enough elements have been produced; `Overflow.Reject` pipes chunks through
+   * `rejectOver` (`ZPipeline.fromChannel`) and fails with `TooLarge` the moment a chunk would push the total
+   * past `limit`, without ever needing to buffer the excess.
    */
   private def cappedBody(
       body: ZStream[Any, Throwable, Byte],
@@ -58,9 +61,23 @@ object ResponseDelivery:
     val transported = body.mapError(error => HttpError.Transport(Diagnostics.describe(error)))
     overflow match
       case Overflow.Truncate => transported.take(limit.value)
-      case Overflow.Reject   => transported.chunks
-          .mapAccumZIO(0L): (total, chunk) =>
-            val remaining = limit.value - total
-            if chunk.length.toLong > remaining then ZIO.fail(HttpError.TooLarge(limit, None))
-            else ZIO.succeed((total + chunk.length.toLong, chunk))
-          .flattenChunks
+      case Overflow.Reject   => transported.via(rejectOver(limit))
+
+  /**
+   * Enforces `limit` across incoming chunks using a primitive `Long` running total in a single channel
+   * stage, avoiding the three-stage `.chunks.mapAccumZIO(...).flattenChunks` pipeline. Empty chunks are
+   * skipped, `limit.value - total` preserves `Long.MaxValue` overflow safety, and upstream failures or
+   * interruptions propagate untouched via `ZChannel.refailCause`.
+   */
+  private def rejectOver(limit: ByteLimit): ZPipeline[Any, HttpError, Byte, Byte] =
+    def loop(total: Long): ZChannel[Any, Nothing, Chunk[Byte], Any, HttpError, Chunk[Byte], Unit] =
+      ZChannel.readWithCause(
+        in = chunk =>
+          if chunk.isEmpty then loop(total)
+          else if chunk.length.toLong > limit.value - total then
+            ZChannel.fail(HttpError.TooLarge(limit, None))
+          else ZChannel.write(chunk) *> loop(total + chunk.length.toLong),
+        halt = cause => ZChannel.refailCause(cause),
+        done = _ => ZChannel.unit,
+      )
+    ZPipeline.fromChannel(loop(0L))

@@ -17,9 +17,8 @@ object PathExpanderSuite extends ZIOSpecDefault:
   private val cwd  = os.Path("/workspace")
   private val env  = Environment.fixed(homeDirectory = Some(home), workingDirectory = Right(cwd))
 
-  // `Environment.fixed` cannot fail `homeDirectory`, so a rejected `$HOME` uses the shared test double.
   private val invalidHome    = PathError.Invalid(" ", "Illegal char < > at index 0")
-  private val invalidHomeEnv = TestEnvironments.failingHome(invalidHome, cwd)
+  private val invalidHomeEnv = env.withHomeDirectory(Left(invalidHome))
 
   private def expand(
       raw: String,

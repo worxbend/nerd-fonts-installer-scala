@@ -29,9 +29,14 @@ object DownloadUrl:
  * correctly encoded URLs.
  *
  * The base is a value rather than a constant so the composition root can point a whole run at a local stub
- * (the CI interrupt smoke test); every production path uses [[ReleaseUrls.github]].
+ * (the CI interrupt smoke test); every production path uses [[ReleaseUrls.github]]. Kept as a `final class`
+ * with a `private` constructor rather than a `case class` so callers cannot bypass [[ReleaseUrls.apply]]'s
+ * trailing-slash normalisation via `copy`.
+ *
+ * @param base
+ *   the normalised releases base URL (without a trailing `/`)
  */
-final class ReleaseUrls private (base: Url):
+final class ReleaseUrls private (val base: Url):
   /**
    * `<base>/latest/download/<file>` (Latest) or `<base>/download/<escaped tag>/<file>` (Tagged); the family and
    * tag segments are percent-escaped through `PathEscape`.
@@ -45,6 +50,13 @@ final class ReleaseUrls private (base: Url):
   private def asset(selector: ReleaseSelector, file: String): String = selector match
     case ReleaseSelector.Latest      => s"${base.value}/latest/download/$file"
     case ReleaseSelector.Tagged(tag) => s"${base.value}/download/${PathEscape.escape(tag.value)}/$file"
+
+  override def equals(other: Any): Boolean =
+    other.isInstanceOf[ReleaseUrls] && base == other.asInstanceOf[ReleaseUrls].base
+
+  override def hashCode(): Int = base.hashCode()
+
+  override def toString: String = s"ReleaseUrls(${base.value})"
 
 object ReleaseUrls:
   private val checksumFile = "SHA-256.txt"

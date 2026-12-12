@@ -30,7 +30,7 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -53,8 +53,8 @@ jobs:
             echo "relevant=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          if git diff --name-only "${before}" "${GITHUB_SHA}" \
-               | grep -qE '^(app|cli|core|config)/|(^|/)build\.mill$|^mill$|^\.mill-version$|^\.github/workflows/release\.yml$'
+          if grep -qE '^(app|cli|core|config)/|(^|/)build\.mill$|^mill$|^\.mill-version$|^\.github/workflows/release\.yml$|^scripts/install\.sh$|^scripts/ci/native-network-smoke\.sh$|^config\.example\.yaml$|^LICENSE$' \
+               < <(git diff --name-only "${before}" "${GITHUB_SHA}")
           then
             echo "relevant=true" >> "${GITHUB_OUTPUT}"
           else
@@ -81,7 +81,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
           # Pin to the exact commit that triggered this run, not a branch name: `github.ref` is a moving
@@ -106,9 +106,11 @@ jobs:
           else
             version="latest"
           fi
-          if [[ "${version}" != "latest" && ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid release version: ${version}" >&2
-            exit 1
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" || "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            if [[ ! "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid release version: ${version}" >&2
+              exit 1
+            fi
           fi
           echo "value=${version}" >> "${GITHUB_OUTPUT}"
 
@@ -127,7 +129,7 @@ jobs:
           fi
 
       - name: Cache Mill, Coursier and the toolchain
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.cache/coursier
@@ -171,6 +173,35 @@ jobs:
           if [[ -f README.md ]]; then cp README.md "dist/${name}/"; fi
           "dist/${name}/nerd-fonts-installer" --version
           "dist/${name}/nerd-fonts-installer" --help > /dev/null
+          if [[ "${TARGET}" == linux-* ]]; then
+            dyn_syms="$(objdump -T "dist/${name}/nerd-fonts-installer")"
+            bad_glibc="$(
+              awk '
+                {
+                  line = $0
+                  while (match(line, /GLIBC_[0-9]+(\.[0-9]+)+/)) {
+                    ver = substr(line, RSTART + 6, RLENGTH - 6)
+                    line = substr(line, RSTART + RLENGTH)
+                    n = split(ver, parts, ".")
+                    major = parts[1] + 0
+                    minor = parts[2] + 0
+                    patch = (n >= 3 ? parts[3] + 0 : 0)
+                    if (major > 2 || (major == 2 && (minor > 34 || (minor == 34 && patch > 0)))) {
+                      bad[ver] = 1
+                    }
+                  }
+                }
+                END {
+                  for (v in bad) print "GLIBC_" v
+                }
+              ' <<< "${dyn_syms}" | sort -V
+            )"
+            if [[ -n "${bad_glibc}" ]]; then
+              echo "Native binary requires glibc newer than 2.34:" >&2
+              echo "${bad_glibc}" >&2
+              exit 1
+            fi
+          fi
           # --version and --help never start a Netty event loop, so they pass even when the binary's HTTP
           # path is broken. This is the only check that proves the packaged binary can actually reach the
           # network, and it runs on every target -- including linux-arm64, which cannot be tested locally
@@ -181,7 +212,7 @@ jobs:
           (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: nerd-fonts-installer_${{ steps.version.outputs.value }}_${{ matrix.target }}
           path: dist/*
@@ -198,7 +229,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # Match the build jobs (see the comment there): pin to `github.sha`, not the moving `github.ref`,
           # so this checkout — and `git tag -f latest "${GITHUB_SHA}"` below — see the commit that actually
@@ -206,7 +237,7 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.sha }}
 
       - name: Download artifacts
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -222,14 +253,18 @@ jobs:
           ls -la
 
       - name: Publish tagged release
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'workflow_dispatch' && inputs.version != 'latest') || (github.event_name != 'workflow_dispatch' && github.ref_type == 'tag' && github.ref_name != 'latest')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: |
           set -euo pipefail
+          if [[ "${TAG}" == "latest" || ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Refusing to publish non-version tag as a tagged release: ${TAG}" >&2
+            exit 1
+          fi
           # A pre-release tag (v1.2.3-rc.1) must never become the repository's Latest release: that is
-          # what scripts/install.sh resolves by default for anyone who has not pinned a version.
+          # what human visitors see on the repository Releases page. Moving `latest` is refreshed separately.
           if [[ "${TAG}" == *-* ]]; then
             flags=(--prerelease --latest=false)
           else

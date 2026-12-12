@@ -78,6 +78,27 @@ object ReleaseUrlsSuite extends ZIOSpecDefault:
         urls.checksums(tagged("v3.4.0")) == Url("http://127.0.0.1:8080/download/v3.4.0/SHA-256.txt"),
       )
     ,
+    test("exposes the normalised base URL"):
+      assertTrue(ReleaseUrls(Url("http://mirror.test/")).base == Url("http://mirror.test"))
+    ,
+    test("compares equal by normalised base URL and aligns hashCode"):
+      val canonical = ReleaseUrls(Url("http://mirror.test"))
+      val slashed   = ReleaseUrls(Url("http://mirror.test/"))
+      val github    = ReleaseUrls(Url("https://github.com/ryanoasis/nerd-fonts/releases"))
+      assertTrue(
+        github == ReleaseUrls.github,
+        github.hashCode() == ReleaseUrls.github.hashCode(),
+        slashed == canonical,
+        slashed.hashCode() == canonical.hashCode(),
+      )
+    ,
+    test("is unequal for different bases or unrelated types"):
+      val urls = ReleaseUrls(Url("http://mirror.test"))
+      assertTrue(urls != ReleaseUrls.github, !urls.equals("http://mirror.test"))
+    ,
+    test("renders its normalised base URL in toString"):
+      assertTrue(ReleaseUrls(Url("http://mirror.test/")).toString.contains("http://mirror.test"))
+    ,
     test("PathEscape leaves unreserved characters and the kept delimiters alone"):
       assertTrue(PathEscape.escape("AZaz09-_.~$&+:=@") == "AZaz09-_.~$&+:=@")
     ,

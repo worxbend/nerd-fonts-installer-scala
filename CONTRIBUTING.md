@@ -130,7 +130,8 @@ writes a runnable JVM jar to `dist/nerd-fonts-installer.jar` for local convenien
    `ubuntu-24.04`, `linux-arm64` on `ubuntu-24.04-arm`), runs the tests on each, packages `nerd-fonts-installer_vX.Y.Z_<target>.tar.gz` with `LICENSE`,
    `config.example.yaml` and `README.md` (when present), and publishes a GitHub Release with `checksums.txt`
    and `scripts/install.sh` attached, using generated notes.
-4. Every push to `main` also refreshes the moving `latest` pre-release with the same asset names. A
-   `workflow_dispatch` run with an existing tag re-publishes that tag's assets.
+4. A push to `main` also refreshes the moving `latest` pre-release with the same asset names, only when
+   `changes` reports `relevant=true` (doc-only pushes skip building and publishing). A `workflow_dispatch`
+   run with an existing `v*` tag (not `latest`) re-publishes that tag's assets.
 
 Nothing else is published: there is no package registry, no snap and no website.

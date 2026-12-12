@@ -1,12 +1,38 @@
 package io.worxbend.nerdfonts.environment
 
+import zio.UIO
 import zio.ZIO
 import zio.test.Spec
 import zio.test.TestEnvironment
+import zio.test.TestResult
 import zio.test.ZIOSpecDefault
 import zio.test.assertTrue
 
 object EnvironmentSuite extends ZIOSpecDefault:
+  private def assertOverriddenHome(overrideResult: Either[PathError, Option[os.Path]]): UIO[TestResult] =
+    val base = Environment.fixed(
+      variables = Map("NO_COLOR" -> "1"),
+      homeDirectory = Some(os.Path("/h")),
+      workingDirectory = Right(os.Path("/w")),
+      properties = Map("java.io.tmpdir" -> "/scratch"),
+    )
+    val env  = base.withHomeDirectory(overrideResult)
+    for
+      home     <- env.homeDirectory.either
+      noColor  <- env.variable("NO_COLOR")
+      term     <- env.variable("TERM")
+      tmpdir   <- env.property("java.io.tmpdir")
+      userHome <- env.property("user.home")
+      working  <- env.workingDirectory.either
+    yield assertTrue(
+      home == overrideResult,
+      noColor == Some("1"),
+      term == None,
+      tmpdir == Some("/scratch"),
+      userHome == None,
+      working == Right(os.Path("/w")),
+    )
+
   override def spec: Spec[TestEnvironment, Any] = suite("Environment")(
     test("a fixed environment answers exactly what it was given"):
       val env = Environment.fixed(
@@ -77,6 +103,13 @@ object EnvironmentSuite extends ZIOSpecDefault:
           "invalid destination relative-home: requirement failed: relative-home is not an absolute path",
         ),
       )
+    ,
+    test("withHomeDirectory overrides the home directory with an error while preserving other reads"):
+      val error = PathError.Invalid(" ", "Illegal char < > at index 0")
+      assertOverriddenHome(Left(error))
+    ,
+    test("withHomeDirectory overrides the home directory with None while preserving other reads"):
+      assertOverriddenHome(Right(None))
     ,
     test("an environment error renders its cause"):
       assertTrue(EnvironmentError.NoWorkingDirectory("boom").render == "boom")

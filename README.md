@@ -196,8 +196,8 @@ no config found; pass --config, set NERD_FONTS_INSTALLER_CONFIG, or create one o
 Two independent things can be pinned:
 
 1. **The tool itself** — pass `NERD_FONTS_INSTALLER_VERSION=vX.Y.Z` to `install.sh`, or download an exact
-   tagged asset directly. Every tagged release is immutable; a separate moving `latest` pre-release tracks
-   `main` for early testing and is never what `install.sh`'s default resolves to for a stable install.
+   tagged asset directly. Every tagged release is immutable; `install.sh` defaults to the moving `latest`
+   pre-release tracking `main`, so reproducible installs must pin `NERD_FONTS_INSTALLER_VERSION=vX.Y.Z`.
 2. **The Nerd Fonts release** — set `release: v3.4.0` (or any published tag) instead of `latest` in the
    config, so every machine gets the exact same font bytes today and in six months.
 
@@ -468,19 +468,19 @@ upstream publication exceptions.
 ```
 $ ./mill --no-daemon __.test
 …
-510/510, SUCCESS] ./mill __.test 13s
+539/539, SUCCESS] ./mill __.test 32s
 ```
 
-(`510` is Mill's task count for the whole build graph — compiling and testing every module.) The tests
+(`539` is Mill's task count for the whole build graph — compiling and testing every module.) The tests
 themselves, run against this repository:
 
 | Module | Tests | Fakes it drives against |
 | --- | --- | --- |
-| `core` | 253 | `InMemoryHttpClient`, `FakeProcessRunner`, `FontZips`, `GatedHttpClient` (latch-held requests for interrupt/deadline tests) |
-| `config` | 81 | `ConfigFiles` (fixture writer) |
-| `cli` | 92 | `Fakes` (every effectful `AppDependencies` seam faked; destination expansion and config candidates run the real code over a fixed environment) |
-| `app` | 2 | the `Main` entry point loads; native-image build wiring |
-| **Total** | **428**, 0 failed, 0 ignored | across **40** test classes |
+| `core` | 440 | `InMemoryHttpClient`, `FakeProcessRunner`, `FontZips`, `GatedHttpClient` (latch-held requests for interrupt/deadline tests), `TappedHttpClient` |
+| `config` | 93 | `ConfigFiles` (fixture writer) |
+| `cli` | 168 | `Fakes` (every effectful `AppDependencies` seam faked; destination expansion and config candidates run the real code over a fixed environment) |
+| `app` | 6 | the `Main` entry point, interrupt/flush lifecycle, and native-image reflection config wiring |
+| **Total** | **707**, 0 failed, 0 ignored | across **50** test classes |
 
 Nothing here touches the network or a real terminal: `core` exercises the real zio-http adapter against a
 loopback `com.sun.net.httpserver.HttpServer`. One property suite (`FamilyNamePropertySuite`) uses zio-test

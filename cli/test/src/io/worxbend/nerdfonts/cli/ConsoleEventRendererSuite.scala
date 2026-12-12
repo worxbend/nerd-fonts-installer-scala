@@ -75,7 +75,7 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
 
   /** Every ESC in `text` opens an SGR colour code; none starts any other sequence. */
   private def onlyColourEscapes(text: String): Boolean =
-    text.split(esc).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*"))
+    text.split(esc, -1).drop(1).forall(_.matches("(?s)^\\[[0-9;]*m.*"))
 
   private def manifestCauseEmission(colours: ColourMode): String =
     emitted(colours, Vector(InstallEvent.ChecksumManifestUnavailable(s"bad${esc}[2Jcause")))._2
@@ -141,5 +141,8 @@ object ConsoleEventRendererSuite extends ZIOSpecDefault:
       assertTrue(
         err.contains("bad?[2Jcause"),
         onlyColourEscapes(err),
-      ),
+      )
+    ,
+    test("onlyColourEscapes rejects a trailing bare escape character"):
+      assertTrue(!onlyColourEscapes(s"Hack$esc")),
   )

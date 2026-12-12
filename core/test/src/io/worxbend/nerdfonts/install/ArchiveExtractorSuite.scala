@@ -4,10 +4,17 @@ import io.worxbend.nerdfonts.AwaitCondition.awaitCondition
 import io.worxbend.nerdfonts.Workspace
 import io.worxbend.nerdfonts.http.ByteLimit
 
+import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.StandardOpenOption
+import java.util.Arrays
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+import scala.util.Using
 
 import zio.Task
 import zio.ZIO
@@ -41,6 +48,52 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
   private def secondLocalHeader(zip: Array[Byte]): Int =
     val signature = "PK\u0003\u0004".getBytes(StandardCharsets.ISO_8859_1)
     zip.indices.filter(zip.startsWith(signature, _))(1)
+
+  private def deflatedBytes(entries: (String, Array[Byte])*): Array[Byte] =
+    val buffer = ByteArrayOutputStream()
+    Using.resource(ZipOutputStream(buffer)): zip =>
+      entries.foreach: (name, bytes) =>
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(bytes)
+        zip.closeEntry()
+    buffer.toByteArray
+
+  private def patternBytes(size: Int, step: Int, offset: Int): Array[Byte] =
+    Array.tabulate(size)(i => (i * step + offset).toByte)
+
+  private def storedWithEmptyNonFonts(nonFontCount: Int, fontEntry: (String, String)): Array[Byte] =
+    val buffer = ByteArrayOutputStream()
+    Using.resource(ZipOutputStream(buffer)): zip =>
+      zip.setMethod(ZipEntry.STORED)
+      (0 until nonFontCount).foreach: index =>
+        val entry = ZipEntry(Integer.toString(index, 36))
+        entry.setMethod(ZipEntry.STORED)
+        entry.setSize(0L)
+        entry.setCompressedSize(0L)
+        entry.setCrc(0L)
+        zip.putNextEntry(entry)
+        zip.closeEntry()
+      val (fontName, fontContent) = fontEntry
+      val fontBytes               = fontContent.getBytes(StandardCharsets.UTF_8)
+      val crc                     = CRC32()
+      crc.update(fontBytes)
+      val entry                   = ZipEntry(fontName)
+      entry.setMethod(ZipEntry.STORED)
+      entry.setSize(fontBytes.length.toLong)
+      entry.setCompressedSize(fontBytes.length.toLong)
+      entry.setCrc(crc.getValue)
+      zip.putNextEntry(entry)
+      zip.write(fontBytes)
+      zip.closeEntry()
+    buffer.toByteArray
+
+  private def truncatedDeflatedEntry(name: String): Array[Byte] =
+    val payload      = patternBytes(1024, step = 31, offset = 7)
+    val full         = deflatedBytes(name -> payload)
+    val nameLength   = (full(26) & 0xff) | ((full(27) & 0xff) << 8)
+    val extraLength  = (full(28) & 0xff) | ((full(29) & 0xff) << 8)
+    val payloadStart = 30 + nameLength + extraLength
+    full.take(payloadStart + 16)
 
   override def spec: Spec[TestEnvironment, Any] = suite("ArchiveExtractor")(
     test("extracts only font files, flattened to their base name"):
@@ -375,5 +428,152 @@ object ArchiveExtractorSuite extends ZIOSpecDefault:
               .map(result => (zip, result)),
           )
           .map { case (zip, result) => assertTrue(result.is(_.left.subtype[ArchiveError.Open]).zip == zip) }
+      }
+    ,
+    test(
+      "extracts multi-64 KiB font entries alongside directory entries across buffer boundaries at exact caps",
+    ):
+      Workspace.use("archive-extractor") { dir =>
+        val firstFont     = patternBytes(2 * 64 * 1024 + 123, step = 31, offset = 7)
+        val skippedReadme = patternBytes(64 * 1024 + 37, step = 7, offset = 1)
+        val secondFont    = patternBytes(64 * 1024 + 1, step = 17, offset = 3)
+        val thirdFont     = patternBytes(64 * 1024, step = 13, offset = 11)
+        val totalBytes    =
+          firstFont.length.toLong + skippedReadme.length.toLong + secondFont.length.toLong + thirdFont.length.toLong
+        val limits        = SizeLimits(
+          fontFile = ByteLimit.bytes(firstFont.length.toLong),
+          archive = ByteLimit.bytes(totalBytes),
+        )
+        val zipBytes      = deflatedBytes(
+          "fonts/"            -> Array.emptyByteArray,
+          "fonts/A.ttf"       -> firstFont,
+          "fonts/nested.ttf/" -> Array.emptyByteArray,
+          "README.md"         -> skippedReadme,
+          "fonts/sub/B.otf"   -> secondFont,
+          "C.ttc"             -> thirdFont,
+        )
+        extract(dir, zipBytes, limits).map { case (_, out, result) =>
+          assertTrue(
+            result.map(_.value) == Right(3),
+            os.list(out).map(_.last).sorted == Seq("A.ttf", "B.otf", "C.ttc"),
+            Arrays.equals(os.read.bytes(out / "A.ttf"), firstFont),
+            Arrays.equals(os.read.bytes(out / "B.otf"), secondFont),
+            Arrays.equals(os.read.bytes(out / "C.ttc"), thirdFont),
+          )
+        }
+      }
+    ,
+    test("refuses a multi-64 KiB font entry one byte past the per-entry cap across a buffer boundary"):
+      Workspace.use("archive-extractor") { dir =>
+        val overLimit = patternBytes(64 * 1024 + 1, step = 19, offset = 5)
+        val limits    = SizeLimits(fontFile = ByteLimit.bytes(64 * 1024L))
+        extract(dir, deflatedBytes("dir/" -> Array.emptyByteArray, "Big.ttf" -> overLimit), limits).map {
+          case (_, out, result) => assertTrue(
+              result == Left(
+                ArchiveError
+                  .Entry("Big.ttf", ArchiveEntryError.Oversize("Big.ttf", ByteLimit.bytes(64 * 1024L))),
+              ),
+              result.left.map(_.render) == Left(
+                "extract Big.ttf: font file Big.ttf exceeds 65536 byte limit",
+              ),
+              os.size(out / "Big.ttf") <= 64 * 1024L,
+            )
+        }
+      }
+    ,
+    test("refuses multi-64 KiB entries one byte past the total-archive cap across buffer boundaries"):
+      Workspace.use("archive-extractor") { dir =>
+        val skipped      = patternBytes(64 * 1024 + 10, step = 23, offset = 1)
+        val font         = patternBytes(64 * 1024 + 11, step = 29, offset = 2)
+        val archiveLimit = ByteLimit.bytes(skipped.length.toLong + font.length.toLong - 1L)
+        val limits       = SizeLimits(fontFile = ByteLimit.mebibytes(1), archive = archiveLimit)
+        extract(
+          dir,
+          deflatedBytes("dir/" -> Array.emptyByteArray, "README.md" -> skipped, "B.otf" -> font),
+          limits,
+        ).map { case (zip, out, result) =>
+          assertTrue(
+            result == Left(ArchiveError.ArchiveTooLarge(zip, archiveLimit)),
+            os.size(out / "B.otf") <= font.length.toLong - 1L,
+          )
+        }
+      }
+    ,
+    test("extracts an archive at the 65535 entry ceiling without writing non-font entries to disk"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, storedWithEmptyNonFonts(nonFontCount = 65_534, fontEntry = "A.ttf" -> "font")).map {
+          case (_, out, result) => assertTrue(
+              result.map(_.value) == Right(1),
+              os.list(out).map(_.last) == Seq("A.ttf"),
+              os.read(out / "A.ttf") == "font",
+            )
+        }
+      }
+    ,
+    test("refuses an archive exceeding the 65535 entry ceiling as Open"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, storedWithEmptyNonFonts(nonFontCount = 65_535, fontEntry = "A.ttf" -> "font")).map {
+          case (zip, out, result) => assertTrue(
+              result == Left(ArchiveError.Open(zip, "archive exceeds 65535 entry limit")),
+              os.list(out).isEmpty,
+            )
+        }
+      }
+    ,
+    test(
+      "a skipped non-font entry whose declared size pushes cumulative bytes past the archive cap returns ArchiveTooLarge",
+    ):
+      Workspace.use("archive-extractor") { dir =>
+        val limits = SizeLimits(fontFile = ByteLimit.mebibytes(1), archive = ByteLimit.bytes(12))
+        extract(dir, FontZips.stored("A.ttf" -> "ten bytes!", "README.md" -> "ten bytes!"), limits).map {
+          case (zip, _, result) =>
+            assertTrue(result == Left(ArchiveError.ArchiveTooLarge(zip, ByteLimit.bytes(12))))
+        }
+      }
+    ,
+    test(
+      "a skipped non-font entry whose streamed size pushes cumulative bytes past the archive cap returns ArchiveTooLarge",
+    ):
+      Workspace.use("archive-extractor") { dir =>
+        val limits = SizeLimits(fontFile = ByteLimit.mebibytes(1), archive = ByteLimit.bytes(12))
+        extract(dir, FontZips.deflated("A.ttf" -> "ten bytes!", "README.md" -> "ten bytes!"), limits).map {
+          case (zip, _, result) =>
+            assertTrue(result == Left(ArchiveError.ArchiveTooLarge(zip, ByteLimit.bytes(12))))
+        }
+      }
+    ,
+    test("a truncated compressed payload inside a font entry returns an Entry Copy error"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, truncatedDeflatedEntry("Hack.ttf")).map { case (_, out, result) =>
+          assertTrue(
+            result.is(_.left.subtype[ArchiveError.Entry]).entry == "Hack.ttf",
+            result
+              .is(_.left.subtype[ArchiveError.Entry])
+              .cause
+              .is(_.subtype[ArchiveEntryError.Copy])
+              .entry == "Hack.ttf",
+            result
+              .is(_.left.subtype[ArchiveError.Entry])
+              .cause
+              .is(_.subtype[ArchiveEntryError.Copy])
+              .target == out / "Hack.ttf",
+            result
+              .is(_.left.subtype[ArchiveError.Entry])
+              .cause
+              .is(_.subtype[ArchiveEntryError.Copy])
+              .cause != "",
+          )
+        }
+      }
+    ,
+    test("a truncated compressed payload inside a skipped non-font entry returns an Open error"):
+      Workspace.use("archive-extractor") { dir =>
+        extract(dir, truncatedDeflatedEntry("README.md")).map { case (zip, out, result) =>
+          assertTrue(
+            result.is(_.left.subtype[ArchiveError.Open]).zip == zip,
+            result.is(_.left.subtype[ArchiveError.Open]).cause != "",
+            os.list(out).isEmpty,
+          )
+        }
       },
   )

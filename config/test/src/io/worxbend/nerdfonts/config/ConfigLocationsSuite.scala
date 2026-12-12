@@ -72,6 +72,14 @@ object ConfigLocationsSuite extends ZIOSpecDefault:
         .candidates(env(Map("XDG_CONFIG_HOME" -> xdg.toString), home = None))
         .map(candidates => assertTrue(candidates == shapes(cwd) ++ shapes(xdg)))
     ,
+    test("uses an absolute XDG_CONFIG_HOME even when the home directory fails with PathError"):
+      val failingWithXdg = Env
+        .fixed(variables = Map("XDG_CONFIG_HOME" -> xdg.toString), workingDirectory = Right(cwd))
+        .withHomeDirectory(Left(invalidHome))
+      ConfigLocations
+        .candidates(failingWithXdg)
+        .map(candidates => assertTrue(candidates == shapes(cwd) ++ shapes(xdg)))
+    ,
     test("omits the config-home candidates when the home directory is unknown"):
       ConfigLocations.candidates(env(home = None)).map(candidates => assertTrue(candidates == shapes(cwd)))
     ,

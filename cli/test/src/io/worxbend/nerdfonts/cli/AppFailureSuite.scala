@@ -52,6 +52,37 @@ object AppFailureSuite extends ZIOSpecDefault:
           "load config evil?[2J.yaml: open evil?[2J.yaml: no such file or directory",
       )
     ,
+    test("an explicit Invalid config omits the path from the wrapped validation message"):
+      assertTrue(
+        AppFailure.Config(ConfigError.Invalid(path, ConfigValidationError.NoFamilies), "cfg.yaml").render ==
+          "load config cfg.yaml: at least one font family is required",
+      )
+    ,
+    test("an explicit NoWorkingDirectory failure renders under load config"):
+      val cause = ConfigError.NoWorkingDirectory(EnvironmentError.NoWorkingDirectory("gone"))
+      assertTrue(
+        AppFailure.Config(cause, "cfg.yaml").render ==
+          "load config cfg.yaml: locate current directory: gone",
+      )
+    ,
+    test("an explicit root config substitutes / and /tmp/../.. without touching later slashes"):
+      assertTrue(
+        AppFailure.Config(ConfigError.UnsupportedFormat(os.root, ""), "/").render ==
+          "load config /: /: config file has no extension",
+        AppFailure.Config(ConfigError.UnsupportedFormat(os.root, ""), "/tmp/../..").render ==
+          "load config /tmp/../..: /tmp/../..: config file has no extension",
+        AppFailure.Config(ConfigError.Unreadable(os.root, "read /etc/x"), "/tmp/../..").render ==
+          "load config /tmp/../..: read /tmp/../..: read /etc/x",
+      )
+    ,
+    test("an explicit config path preserves $ and \\ in both root and non-root raw paths"):
+      assertTrue(
+        AppFailure.Config(ConfigError.NotFound(cwd / "$1\\x.yaml"), "./$1\\x.yaml").render ==
+          "load config ./$1\\x.yaml: open ./$1\\x.yaml: no such file or directory",
+        AppFailure.Config(ConfigError.UnsupportedFormat(os.root, ""), "/$1\\x/..").render ==
+          "load config /$1\\x/..: /$1\\x/..: config file has no extension",
+      )
+    ,
     test("a discovered config failure names the candidate"):
       assertTrue(
         AppFailure.DiscoveredConfig(ConfigError.Parse(path, "unknown field \"colour\"")).render ==

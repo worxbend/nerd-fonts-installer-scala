@@ -2,7 +2,9 @@ package io.worxbend.nerdfonts.install
 
 import io.worxbend.nerdfonts.TestValues.family
 import io.worxbend.nerdfonts.TestValues.tag
+import io.worxbend.nerdfonts.fonts.DestinationPath
 import io.worxbend.nerdfonts.fonts.DryRun
+import io.worxbend.nerdfonts.fonts.InstallConfig
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
 import io.worxbend.nerdfonts.fonts.ReleaseSelector
 import io.worxbend.nerdfonts.http.Url
@@ -54,5 +56,21 @@ object InstallPlanSuite extends ZIOSpecDefault:
       assertTrue(plan.families.map(_.url.value) == Vector("http://stub.test/r/latest/download/Hack.zip"))
     ,
     test("an empty family list plans nothing"):
-      assertTrue(InstallPlan.of(request(ReleaseSelector.Latest)).families == Vector.empty),
+      assertTrue(InstallPlan.of(request(ReleaseSelector.Latest)).families == Vector.empty)
+    ,
+    test("InstallRequest.fromConfig copies config fields and applies the expanded root and dry-run flag"):
+      val config = InstallConfig(
+        ReleaseSelector.Tagged(tag("v3.4.0")),
+        DestinationPath.default,
+        RefreshFontCache.Enabled,
+        Vector(family("Hack"), family("JetBrainsMono")),
+      )
+      assertTrue(
+        InstallRequest.fromConfig(config, root) ==
+          InstallRequest(config.selector, root, config.families, RefreshFontCache.Enabled, DryRun.Disabled),
+        InstallRequest.fromConfig(config, root, DryRun.Disabled) ==
+          InstallRequest(config.selector, root, config.families, RefreshFontCache.Enabled, DryRun.Disabled),
+        InstallRequest.fromConfig(config, root, DryRun.Enabled) ==
+          InstallRequest(config.selector, root, config.families, RefreshFontCache.Enabled, DryRun.Enabled),
+      ),
   )

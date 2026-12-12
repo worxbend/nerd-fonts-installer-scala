@@ -55,5 +55,24 @@ object FakeProcessRunnerSuite extends ZIOSpecDefault:
       runner
         .run(ProcessSpec(Vector("stty", "-g")))
         .either
-        .map(result => assertTrue(result == Left(ProcessError.Failed("stty", "no tty")))),
+        .map(result => assertTrue(result == Left(ProcessError.Failed("stty", "no tty"))))
+    ,
+    test("an empty command is Failed and does not match an empty-prefix script"):
+      val runner = FakeProcessRunner(Vector(Script.succeeding(Vector.empty, stdout = "unexpected")))
+      val empty  = ProcessSpec(Vector.empty)
+      runner
+        .run(empty)
+        .either
+        .map(result =>
+          assertTrue(
+            result == Left(ProcessError.Failed("", "empty command")),
+            runner.calls == Vector(empty),
+          ),
+        )
+    ,
+    test("an empty command without scripts is Failed rather than NotFound"):
+      FakeProcessRunner()
+        .run(ProcessSpec(Vector.empty))
+        .either
+        .map(result => assertTrue(result == Left(ProcessError.Failed("", "empty command")))),
   )

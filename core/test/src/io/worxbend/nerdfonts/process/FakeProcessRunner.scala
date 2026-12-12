@@ -8,7 +8,8 @@ import zio.ZIO
 
 /**
  * A scripted `ProcessRunner` for core tests: the first script whose `prefix` matches the start of the
- * command answers, every call is recorded, and `lookPath` answers from a fixed table so a test can make
+ * command answers (an empty command fails with `ProcessError.Failed("", "empty command")`, matching
+ * `JdkProcessRunner`), every call is recorded, and `lookPath` answers from a fixed table so a test can make
  * `fc-cache` appear installed or missing without touching `PATH`.
  */
 final class FakeProcessRunner(
@@ -23,10 +24,12 @@ final class FakeProcessRunner(
   def run(spec: ProcessSpec): IO[ProcessError, ProcessResult] = ZIO
     .succeed(recorded.updateAndGet(_ :+ spec))
     .unit *> ZIO.fromEither(
-    scripts
-      .find(script => spec.command.startsWith(script.prefix))
-      .map(_.result)
-      .getOrElse(Left(ProcessError.NotFound(spec.program))),
+    if spec.command.isEmpty then Left(ProcessError.Failed("", "empty command"))
+    else
+      scripts
+        .find(script => spec.command.startsWith(script.prefix))
+        .map(_.result)
+        .getOrElse(Left(ProcessError.NotFound(spec.program))),
   )
 
   def lookPath(name: String): UIO[Option[os.Path]] = ZIO.succeed(executables.get(name))

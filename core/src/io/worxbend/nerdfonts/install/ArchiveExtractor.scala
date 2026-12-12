@@ -11,7 +11,7 @@ import io.worxbend.nerdfonts.http.Overflow
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -19,6 +19,8 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+
+import scala.annotation.tailrec
 
 import zio.IO
 import zio.ZIO
@@ -46,10 +48,11 @@ object ArchiveExtractor:
   private val maxEntries: Int = 65_535
 
   /**
-   * Extracts on the blocking pool, one entry per blocking step. An interrupt (SIGINT, a failing sibling, the
-   * family deadline) is honoured between entries; a single entry's inflate, write and fsync run to completion,
-   * because `attemptBlockingIO` never interrupts its thread. The per-entry writer turns its own I/O failures
-   * into typed errors; any other exception that escapes, such as a failure to close the archive, is a defect.
+   * Extracts on the blocking pool, one entry per synchronous step inside a single `ZIO.blocking` region. An
+   * interrupt (SIGINT, a failing sibling, the family deadline) is honoured between entries; a single entry's
+   * inflate, write and fsync run to completion, because `ZIO.attempt` inside `ZIO.blocking` never interrupts
+   * its thread. The per-entry writer turns its own I/O failures into typed errors; any other exception that
+   * escapes, such as a failure to close the archive, is a defect.
    *
    * Entries are flattened to their base name, so a later entry with the same base name overwrites an earlier
    * one (last wins). A symlink at a target path is refused rather than followed.
@@ -65,7 +68,7 @@ object ArchiveExtractor:
    *   the number of font entries written, always at least 1; `ArchiveError.NoFontFiles` when no entry matches
    */
   def extract(zip: os.Path, into: os.Path, limits: SizeLimits): IO[ArchiveError, ExtractedCount] =
-    extractFrom(blockingStep(open(zip)), zip, into, limits)
+    extractFrom(ZIO.attemptBlockingIO(open(zip)).orDie.absolve, zip, into, limits)
 
   /**
    * Rewinds the archive's channel and inflates it from the start; its path is only named in errors. Closing
@@ -93,11 +96,7 @@ object ArchiveExtractor:
       limits: SizeLimits,
   ): IO[ArchiveError, ExtractedCount] = ZIO.acquireReleaseWith(acquire)(entries =>
     ZIO.attemptBlockingIO(entries.close()).orDie,
-  )(entries => Session(zip, into, limits, entries).extractEntries(Progress.start))
-
-  /** One bounded synchronous step on the blocking pool; an escaping exception is a defect. */
-  private def blockingStep[A](step: => Either[ArchiveError, A]): IO[ArchiveError, A] =
-    ZIO.attemptBlockingIO(step).orDie.absolve
+  )(entries => ZIO.blocking(Session(zip, into, limits, entries).extractEntries(Progress.start)))
 
   /** Runs `block`, turning an `IOException` into the typed error `wrap` builds from its description. */
   private def describingIO[E, A](wrap: String => E)(block: => A): Either[E, A] =
@@ -120,12 +119,19 @@ object ArchiveExtractor:
     case Archive(cap: ByteLimit)  extends EntryCap(cap)
     case FontFile(cap: ByteLimit) extends EntryCap(cap)
 
-  /** One extraction pass: the archive being read and where its fonts go. */
+  /** One extraction pass: the archive being read, where its fonts go, and its reused scratch buffer. */
   final private case class Session(zip: os.Path, into: os.Path, limits: SizeLimits, entries: ZipInputStream):
+    private val buffer: Array[Byte]    = new Array[Byte](readBufferSize)
+    private val byteBuffer: ByteBuffer = ByteBuffer.wrap(buffer)
+
     def extractEntries(progress: Progress): IO[ArchiveError, ExtractedCount] =
       blockingStep(nextEntry()).flatMap:
         case None        => ZIO.fromEither(finished(progress))
         case Some(entry) => blockingStep(extractEntry(entry, progress)).flatMap(extractEntries)
+
+    /** One synchronous step inside the outer `ZIO.blocking` region; an escaping exception is a defect. */
+    private def blockingStep[A](step: => Either[ArchiveError, A]): IO[ArchiveError, A] =
+      ZIO.attempt(step).orDie.absolve
 
     // A header that cannot be read — including a non-UTF-8 entry name, which `ZipInputStream.getNextEntry`
     // reports as `IllegalArgumentException` — is reported as an unopenable archive rather than a defect.
@@ -142,9 +148,10 @@ object ArchiveExtractor:
     private def extractEntry(entry: ZipEntry, progress: Progress): Either[ArchiveError, Progress] =
       if progress.entriesSeen >= maxEntries then
         Left(ArchiveError.Open(zip, s"archive exceeds $maxEntries entry limit"))
+      else if entry.isDirectory then skipCapped(entry, progress)
       else
         val base = PosixPath.baseName(entry.getName)
-        if entry.isDirectory || !isFontFile(base) then skipCapped(entry, progress)
+        if !isFontFile(base) then skipCapped(entry, progress)
         else capped(entry, progress)(writeFont(entry.getName, base, _))(_.addFont(_))
 
     // The next `getNextEntry` inflates any unread tail via `closeEntry`, so a skipped member is drained
@@ -186,9 +193,7 @@ object ArchiveExtractor:
     // A read failure on a member that is not being written (a header, or a skipped member's data) is reported
     // as one `ArchiveError.Open`; only a failure while writing a font file is an entry-level `Copy` error.
     private def drainCapped(name: String, cap: EntryCap): Either[ArchiveError, Long] =
-      transferCapped(OutputStream.nullOutputStream(), name, cap)(error =>
-        ArchiveError.Open(zip, Diagnostics.describe(error)),
-      )
+      transferCapped(name, cap)(error => ArchiveError.Open(zip, Diagnostics.describe(error)))(_ => ())
 
     // The safety-net close in `finally` covers the early exits; the explicit `close` above it is the one whose
     // error matters.
@@ -209,27 +214,36 @@ object ArchiveExtractor:
     ): Either[ArchiveError, Long] =
       try
         for
-          written <- transferCapped(Channels.newOutputStream(channel), name, cap)(error =>
+          written <- transferCapped(name, cap)(error =>
                        ArchiveError.Entry(
                          name,
                          ArchiveEntryError.Copy(name, target, Diagnostics.describe(error)),
                        ),
-                     )
+                     )(read => ArchiveDownload.writeFully(channel, byteBuffer.clear().limit(read)))
           _       <- sync(channel, target).left.map(ArchiveError.Entry(name, _))
           _       <- close(channel, target).left.map(ArchiveError.Entry(name, _))
         yield written
       finally
         val _ = catching[IOException](channel.close())
 
-    // Copies the current entry into `sink` capped at `cap.limit + 1`, so an entry that runs past the cap is
-    // detected without buffering or writing past the remaining archive budget.
-    private def transferCapped(sink: OutputStream, name: String, cap: EntryCap)(
+    // Reads the current entry capped at `cap.limit + 1`, failing immediately on overflow without passing the
+    // excess chunk to `consume` or buffering past the remaining archive budget.
+    private def transferCapped(name: String, cap: EntryCap)(
         onIO: IOException => ArchiveError,
-    ): Either[ArchiveError, Long] =
+    )(consume: Int => Unit): Either[ArchiveError, Long] =
       val bounded = BoundedInputStream(entries, cap.limit, Overflow.Reject)
-      catching[IOException](bounded.transferTo(sink)).left
-        .map(onIO)
-        .flatMap(moved => if bounded.exceeded then Left(exceededError(name, cap)) else Right(moved))
+
+      @tailrec
+      def loop(moved: Long): Either[ArchiveError, Long] =
+        val read = bounded.read(buffer, 0, buffer.length)
+        if read < 0 then Right(moved)
+        else if bounded.exceeded then Left(exceededError(name, cap))
+        else if read == 0 then loop(moved)
+        else
+          consume(read)
+          loop(moved + read.toLong)
+
+      catching[IOException](loop(0L)).fold(error => Left(onIO(error)), identity)
 
     private def exceededError(name: String, cap: EntryCap): ArchiveError = cap match
       case EntryCap.Archive(_)  => ArchiveError.ArchiveTooLarge(zip, limits.archive)

@@ -25,14 +25,14 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       # Mill fetches its own JVM (GraalVM Community for JDK 25, see build.mill), so no setup-java step:
       # the cache below keeps that download and the dependency jars between runs.
       - name: Cache Mill, Coursier and the toolchain
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.cache/coursier
@@ -68,12 +68,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Cache Mill, Coursier and the toolchain
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             ~/.cache/coursier
@@ -104,7 +104,12 @@ jobs:
           timeout 60 "${BIN}" --help > help.txt
           grep -q -- '--dry-run' help.txt
           timeout 120 "${BIN}" --config config.example.yaml --dry-run
-          if timeout 60 "${BIN}" --bogus-flag; then echo "expected exit 2 for an unknown flag"; exit 1; fi
+          bogus_status=0
+          timeout 60 "${BIN}" --bogus-flag || bogus_status=$?
+          if [[ "${bogus_status}" -ne 2 ]]; then
+            echo "expected exit 2 for an unknown flag, got ${bogus_status}" >&2
+            exit 1
+          fi
           scripts/ci/interrupt-smoke.sh "${BIN}"
           # Everything above this line is offline: --dry-run is pure and --version/--help never start a
           # Netty event loop, so none of them would notice a broken HTTP path in the native image.
@@ -116,8 +121,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: actionlint
-        uses: raven-actions/actionlint@v2.2.0
+        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7  # v2.2.0

@@ -77,19 +77,20 @@ private[install] object ArchiveDownload:
         case error: IOException                              => FamilyInstallError.Copy(url, archive.path, Diagnostics.describe(error)),
     )
 
-  // Hashed while copied so the network body is read once and never held in memory.
+  // Hashed while copied so the network body is read once and never held in memory. Running the loop under
+  // one `ZIO.blocking` keeps chunk handling on the blocking pool while preserving per-chunk interruption.
   private def copyHashing(
       body: ZStream[Any, HttpError, Byte],
       channel: FileChannel,
   ): IO[HttpError | IOException, Sha256Digest] = ZIO
     .succeed(MessageDigest.getInstance("SHA-256"))
     .flatMap(digest =>
-      body
-        .runForeachChunk[Any, HttpError | IOException](chunk =>
+      ZIO.blocking(
+        body.runForeachChunk[Any, HttpError | IOException](chunk =>
           if chunk.isEmpty then ZIO.unit
-          else ZIO.attemptBlockingIO(hashAndWrite(chunk, digest, channel)),
-        )
-        *> ZIO.succeed(Sha256Digest.fromBytes(digest.digest())),
+          else ZIO.attempt(hashAndWrite(chunk, digest, channel)).refineToOrDie[IOException],
+        ),
+      ) *> ZIO.succeed(Sha256Digest.fromBytes(digest.digest())),
     )
 
   private def hashAndWrite(chunk: Chunk[Byte], digest: MessageDigest, channel: FileChannel): Unit =
@@ -102,8 +103,10 @@ private[install] object ArchiveDownload:
         digest.update(bytes)
         writeFully(channel, ByteBuffer.wrap(bytes))
 
+  /** Writes every remaining byte of `buffer`, throwing if the channel makes no progress. */
   @tailrec
-  private def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit = if buffer.hasRemaining then
-    val wrote = channel.write(buffer)
-    if wrote <= 0 then throw IOException("zip channel write made no progress")
-    writeFully(channel, buffer)
+  private[install] def writeFully(channel: FileChannel, buffer: ByteBuffer): Unit =
+    if buffer.hasRemaining then
+      val wrote = channel.write(buffer)
+      if wrote <= 0 then throw IOException("zip channel write made no progress")
+      writeFully(channel, buffer)

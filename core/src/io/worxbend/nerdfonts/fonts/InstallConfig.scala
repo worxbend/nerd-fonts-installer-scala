@@ -2,12 +2,15 @@ package io.worxbend.nerdfonts.fonts
 
 import io.worxbend.nerdfonts.Quoting
 
+import scala.annotation.tailrec
+
 /**
  * A validated install configuration: what to install, where, and whether to refresh the font cache.
  *
  * Each field is a validated domain value. The collection rules (at least one family, no duplicates) are
- * guaranteed only for values produced by [[InstallConfig.validated]]: `apply` and `copy` stay public for
- * compatibility and do not re-check them. Raw input should enter through [[InstallConfig.validated]].
+ * guaranteed only for values produced by [[InstallConfig.validated]] or [[InstallConfig.fromValidated]]:
+ * `apply` and `copy` stay public for compatibility and do not re-check them. Raw input should enter through
+ * [[InstallConfig.validated]].
  */
 final case class InstallConfig(
     selector: ReleaseSelector,
@@ -34,27 +37,41 @@ object InstallConfig:
       names <- validatedFamilies(families)
     yield InstallConfig(ReleaseSelector.of(tag), root, refreshFontCache, names)
 
-  /** Families accepted so far: `names` keeps input order, `seen` makes the duplicate check O(1). */
-  final private case class Accepted(names: Vector[FamilyName], seen: Set[FamilyName])
+  /**
+   * Enforces the non-empty and duplicate-free family invariants on already-validated domain values without
+   * re-parsing `selector` (preserving `Tagged(ReleaseTag("latest"))`) or trimming padded `FamilyName`s.
+   */
+  def fromValidated(
+      selector: ReleaseSelector,
+      destination: DestinationPath,
+      refreshFontCache: RefreshFontCache,
+      families: Vector[FamilyName],
+  ): Either[ConfigValidationError, InstallConfig] = collectUniqueFamilies(families)(Right(_)).map: unique =>
+    InstallConfig(selector, destination, refreshFontCache, unique)
 
   private def validatedFamilies(raw: Vector[String]): Either[ConfigValidationError, Vector[FamilyName]] =
-    if raw.isEmpty then Left(ConfigValidationError.NoFamilies)
-    else
-      raw
-        .foldLeft[Either[ConfigValidationError, Accepted]](Right(Accepted(Vector.empty, Set.empty))):
-          (accepted, candidate) => accepted.flatMap(appendFamily(_, candidate))
-        .map(_.names)
+    collectUniqueFamilies(raw): candidate =>
+      FamilyName.parse(candidate.trim).left.map(ConfigValidationError.InvalidFamily(_))
 
-  private def appendFamily(
-      accepted: Accepted,
-      candidate: String,
-  ): Either[ConfigValidationError, Accepted] = FamilyName
-    .parse(candidate.trim)
-    .left
-    .map(ConfigValidationError.InvalidFamily(_))
-    .flatMap: name =>
-      if accepted.seen.contains(name) then Left(ConfigValidationError.DuplicateFamily(name))
-      else Right(Accepted(accepted.names :+ name, accepted.seen + name))
+  // Validates each element and stops immediately on the first invalid or duplicate family so short-circuit
+  // termination and error precedence match across `validated` and `fromValidated`.
+  private def collectUniqueFamilies[A](items: Vector[A])(
+      validate: A => Either[ConfigValidationError, FamilyName],
+  ): Either[ConfigValidationError, Vector[FamilyName]] =
+    if items.isEmpty then Left(ConfigValidationError.NoFamilies)
+    else
+      val out                                                                                        = Vector.newBuilder[FamilyName]
+      @tailrec
+      def loop(index: Int, seen: Set[FamilyName]): Either[ConfigValidationError, Vector[FamilyName]] =
+        if index >= items.length then Right(out.result())
+        else
+          validate(items(index)) match
+            case Left(error)                        => Left(error)
+            case Right(name) if seen.contains(name) => Left(ConfigValidationError.DuplicateFamily(name))
+            case Right(name)                        =>
+              val _ = out.addOne(name)
+              loop(index + 1, seen + name)
+      loop(0, Set.empty)
 
 /** Why raw configuration input was rejected; each case renders its user-facing message verbatim. */
 enum ConfigValidationError:

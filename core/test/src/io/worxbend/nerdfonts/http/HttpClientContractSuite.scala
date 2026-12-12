@@ -6,9 +6,13 @@ import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 
+import zio.Chunk
 import zio.IO
+import zio.Ref
 import zio.Scope
 import zio.ZIO
+import zio.stream.ZChannel
+import zio.stream.ZStream
 import zio.test.Spec
 import zio.test.TestEnvironment
 import zio.test.ZIOSpecDefault
@@ -21,8 +25,13 @@ import zio.test.assertTrue
  * [[InMemoryHttpClientSuite]] instead, so this suite's claim stays accurate.
  */
 object HttpClientContractSuite extends ZIOSpecDefault:
-  private val url   = Url("https://example.test/asset.zip")
-  private val limit = ByteLimit.bytes(8)
+  private val url             = Url("https://example.test/asset.zip")
+  private val limit           = ByteLimit.bytes(8)
+  private val multiChunkLimit = ByteLimit.bytes(5000)
+
+  private def patternBytes(size: Int): Array[Byte] = Array.tabulate(size)(i => (i * 31 + 7).toByte)
+
+  private def chunksOf4096(bytes: Array[Byte]): Seq[Chunk[Byte]] = Chunk.fromArray(bytes).grouped(4096).toSeq
 
   private def client(response: Response): InMemoryHttpClient = InMemoryHttpClient(Map(url -> response))
 
@@ -46,6 +55,28 @@ object HttpClientContractSuite extends ZIOSpecDefault:
 
     def get(request: HttpRequest, limit: ByteLimit, overflow: Overflow): ZIO[Scope, HttpError, HttpResponse] =
       ZIO.addFinalizer(ZIO.succeed(released.set(true))) *> served.get(request, limit, overflow)
+
+  // Sends explicit chunk boundaries directly through `ResponseDelivery` so empty chunks reach `rejectOver`
+  // untouched without `ZStream.fromInputStream` re-chunking or buffering them.
+  private def deliverChunks(
+      chunks: Chunk[Byte]*,
+  ): IO[Nothing, (Either[HttpError, Unit], Vector[Chunk[Byte]])] =
+    deliverWith(limit, Overflow.Reject, chunks*)
+
+  private def deliverWith(
+      cap: ByteLimit,
+      overflow: Overflow,
+      chunks: Chunk[Byte]*,
+  ): IO[Nothing, (Either[HttpError, Unit], Vector[Chunk[Byte]])] =
+    val rawBody: ZStream[Any, Throwable, Byte] = ZStream.fromChannel(ZChannel.writeAll(chunks*))
+    for
+      emitted  <- Ref.make(Vector.empty[Chunk[Byte]])
+      outcome  <- ResponseDelivery
+                    .deliver(200, None, cap, overflow, rawBody)
+                    .flatMap(_.body.runForeachChunk(chunk => emitted.update(_ :+ chunk)))
+                    .either
+      recorded <- emitted.get
+    yield (outcome, recorded)
 
   override def spec: Spec[TestEnvironment, Any] = suite("HttpClient contract")(
     test("a non-2xx status is rejected before the body is ever read"):
@@ -86,6 +117,25 @@ object HttpClientContractSuite extends ZIOSpecDefault:
     test("a body of exactly the limit is delivered whole"):
       collect(Response.ok(Array.ofDim[Byte](8))).map(length => assertTrue(length == 8))
     ,
+    test(
+      "multi-chunk streams with empty chunks deliver up to exact limit and reject limit + 1 without emitting the overflowing chunk",
+    ):
+      val first      = Chunk[Byte](1, 2, 3)
+      val second     = Chunk[Byte](4, 5)
+      val exactThird = Chunk[Byte](6, 7, 8)
+      val overThird  = Chunk[Byte](6, 7, 8, 9)
+      for
+        (exactOutcome, exactEmitted) <-
+          deliverChunks(Chunk.empty, first, Chunk.empty, second, Chunk.empty, exactThird, Chunk.empty)
+        (overOutcome, overEmitted)   <-
+          deliverChunks(Chunk.empty, first, Chunk.empty, second, Chunk.empty, overThird)
+      yield assertTrue(
+        exactOutcome == Right(()),
+        exactEmitted == Vector(first, second, exactThird),
+        overOutcome == Left(HttpError.TooLarge(limit, None)),
+        overEmitted == Vector(first, second),
+      )
+    ,
     test("reject mode with Long.MaxValue limit delivers the body without overflowing"):
       client(Response.ok("0123456789"))
         .getString(HttpRequest(url), ByteLimit.bytes(Long.MaxValue), Overflow.Reject)
@@ -95,6 +145,88 @@ object HttpClientContractSuite extends ZIOSpecDefault:
       client(Response.ok("0123456789"))
         .getString(HttpRequest(url), limit, Overflow.Truncate)
         .map(text => assertTrue(text == "01234567"))
+    ,
+    test("reject mode delivers a 5000-byte multi-chunk body at a 5000-byte limit across 4096-byte chunks"):
+      val bytes  = patternBytes(5000)
+      val chunks = chunksOf4096(bytes)
+      for
+        fetched                   <-
+          client(Response.ok(bytes)).getBytes(HttpRequest(url), multiChunkLimit, Overflow.Reject).either
+        (delivered, emittedChunk) <- deliverWith(multiChunkLimit, Overflow.Reject, chunks*)
+      yield assertTrue(
+        fetched == Right(Chunk.fromArray(bytes)),
+        delivered == Right(()),
+        emittedChunk == chunks.toVector,
+      )
+    ,
+    test(
+      "reject mode refuses a 5001-byte multi-chunk body at a 5000-byte limit without emitting the overflowing chunk",
+    ):
+      val bytes  = patternBytes(5001)
+      val chunks = chunksOf4096(bytes)
+      for
+        fetched                   <-
+          client(Response.ok(bytes)).getBytes(HttpRequest(url), multiChunkLimit, Overflow.Reject).either
+        (delivered, emittedChunk) <- deliverWith(multiChunkLimit, Overflow.Reject, chunks*)
+      yield assertTrue(
+        fetched == Left(HttpError.TooLarge(multiChunkLimit, None)),
+        delivered == Left(HttpError.TooLarge(multiChunkLimit, None)),
+        emittedChunk == Vector(Chunk.fromArray(bytes.take(4096))),
+      )
+    ,
+    test(
+      "reject mode refuses a 9000-byte multi-chunk body at a 5000-byte limit without emitting the second chunk",
+    ):
+      val bytes  = patternBytes(9000)
+      val chunks = chunksOf4096(bytes)
+      for
+        fetched                   <-
+          client(Response.ok(bytes)).getBytes(HttpRequest(url), multiChunkLimit, Overflow.Reject).either
+        (delivered, emittedChunk) <- deliverWith(multiChunkLimit, Overflow.Reject, chunks*)
+      yield assertTrue(
+        fetched == Left(HttpError.TooLarge(multiChunkLimit, None)),
+        delivered == Left(HttpError.TooLarge(multiChunkLimit, None)),
+        emittedChunk == Vector(Chunk.fromArray(bytes.take(4096))),
+      )
+    ,
+    test("truncate mode delivers a 5000-byte multi-chunk body at a 5000-byte limit intact"):
+      val bytes  = patternBytes(5000)
+      val chunks = chunksOf4096(bytes)
+      for
+        fetched                   <-
+          client(Response.ok(bytes)).getBytes(HttpRequest(url), multiChunkLimit, Overflow.Truncate).either
+        (delivered, emittedChunk) <- deliverWith(multiChunkLimit, Overflow.Truncate, chunks*)
+      yield assertTrue(
+        fetched == Right(Chunk.fromArray(bytes)),
+        delivered == Right(()),
+        emittedChunk == chunks.toVector,
+      )
+    ,
+    test("truncate mode cuts a 5001-byte multi-chunk body across 4096-byte chunks to the first 5000 bytes"):
+      val bytes  = patternBytes(5001)
+      val chunks = chunksOf4096(bytes)
+      for
+        fetched                   <-
+          client(Response.ok(bytes)).getBytes(HttpRequest(url), multiChunkLimit, Overflow.Truncate).either
+        (delivered, emittedChunk) <- deliverWith(multiChunkLimit, Overflow.Truncate, chunks*)
+      yield assertTrue(
+        fetched == Right(Chunk.fromArray(bytes.take(5000))),
+        delivered == Right(()),
+        emittedChunk == chunksOf4096(bytes.take(5000)).toVector,
+      )
+    ,
+    test("truncate mode cuts a 9000-byte multi-chunk body across 4096-byte chunks to the first 5000 bytes"):
+      val bytes  = patternBytes(9000)
+      val chunks = chunksOf4096(bytes)
+      for
+        fetched                   <-
+          client(Response.ok(bytes)).getBytes(HttpRequest(url), multiChunkLimit, Overflow.Truncate).either
+        (delivered, emittedChunk) <- deliverWith(multiChunkLimit, Overflow.Truncate, chunks*)
+      yield assertTrue(
+        fetched == Right(Chunk.fromArray(bytes.take(5000))),
+        delivered == Right(()),
+        emittedChunk == chunksOf4096(bytes.take(5000)).toVector,
+      )
     ,
     test("the body is closed once it is fully consumed"):
       val closed = AtomicBoolean(false)

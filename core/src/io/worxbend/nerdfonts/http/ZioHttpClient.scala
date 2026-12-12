@@ -1,6 +1,12 @@
 package io.worxbend.nerdfonts.http
 
 import io.worxbend.nerdfonts.Diagnostics
+import io.worxbend.nerdfonts.Quoting
+
+import java.net.URI
+import java.util.Locale
+
+import scala.util.Try
 
 import zio.Exit
 import zio.IO
@@ -57,7 +63,7 @@ final class ZioHttpClient(client: Client) extends HttpClient:
       overflow: Overflow,
   ): ZIO[Scope, HttpError, HttpResponse] =
     for
-      url             <- ZIO.fromEither(URL.decode(request.url.value)).mapError(transportError)
+      url             <- validatedUrl(request.url)
       (hop, response) <-
         followRedirects(Request.get(url).addHeaders(headersFor(request)), ZioHttpClient.maxRedirects)
           .mapError(transportError)
@@ -98,11 +104,19 @@ final class ZioHttpClient(client: Client) extends HttpClient:
   ): IO[Throwable, Option[Request]] =
     if !ZioHttpClient.redirectStatuses.contains(response.status.code) || remaining <= 0 then ZIO.none
     else
-      response.header(Header.Location) match
-        case None                            => ZIO.none
-        case Some(Header.Location(location)) => ZIO
-            .fromEither(ZioHttpClient.redirectTarget(request.url, location))
+      response.rawHeader(Header.Location) match
+        case None              => ZIO.none
+        case Some(rawLocation) => ZIO
+            .fromEither(ZioHttpClient.resolveLocation(request.url, rawLocation))
             .map(_.map(next => request.copy(url = next, headers = headersForRedirect(request, next))))
+
+  private def validatedUrl(raw: Url): IO[HttpError, URL] = ZIO
+    .fromEither(URL.decode(raw.value))
+    .mapError(transportError)
+    .map(ZioHttpClient.normalizeScheme)
+    .flatMap: url =>
+      if url.kind.isAbsolute && ZioHttpClient.isHttpScheme(url) then ZIO.succeed(url)
+      else ZIO.fail(HttpError.Transport(s"unsupported URL: ${Quoting.quote(raw.value)}"))
 
   // Keyed on the whole origin, not the host alone: a same-host `https` -> `http` hop is a different origin
   // and must not carry credentials either.
@@ -132,24 +146,64 @@ object ZioHttpClient:
   private val redirectStatuses: Set[Int] = Set(301, 302, 303, 307, 308)
 
   /**
+   * Parses and resolves a raw `Location` header value against `from`, preserving RFC 3986 network-path
+   * references (`//host/path`) that `zio.http.URL.decode` would otherwise treat as relative paths and
+   * rejecting empty or hostless authorities (`///path`) so the 3xx status is delivered unchanged.
+   */
+  private[http] def resolveLocation(from: URL, rawLocation: String): Either[DowngradedRedirect, Option[URL]] =
+    val normalizedFrom = normalizeScheme(from)
+    val trimmed        = rawLocation.trim
+    if trimmed.isEmpty then Right(None)
+    else
+      val decoded =
+        if trimmed.startsWith("//") then
+          val hasValidHost = Try(URI(trimmed)).toOption.exists(uri => Option(uri.getHost).exists(_.nonEmpty))
+          if hasValidHost then URL.decode(s"${scheme(normalizedFrom)}:$trimmed").toOption else None
+        else URL.decode(trimmed).toOption
+      decoded match
+        case None           => Right(None)
+        case Some(location) => redirectTarget(normalizedFrom, location)
+
+  /**
    * Where a `Location` sends a request for `from`: a [[DowngradedRedirect]] when an `https` request would leave
    * `https` for any non-`https` scheme, `None` when `location` does not resolve or an `http` request targets a
    * non-HTTP(S) scheme (the redirect is then delivered as its own status), else `Some(next)`. Pure, so the
    * downgrade refusal is tested directly rather than through a trusted TLS server that redirects.
    */
   private[http] def redirectTarget(from: URL, location: URL): Either[DowngradedRedirect, Option[URL]] =
-    from.resolve(location) match
-      case Left(_)                               => Right(None)
-      case Right(next) if downgrades(from, next) => Left(DowngradedRedirect(from, next))
-      case Right(next) if !isHttpScheme(next)    => Right(None)
-      case Right(next)                           => Right(Some(next))
+    val normalizedFrom     = normalizeScheme(from)
+    val normalizedLocation = normalizeScheme(location)
+    normalizedFrom.resolve(normalizedLocation) match
+      case Left(_)     => Right(None)
+      case Right(next) =>
+        val normalizedNext = normalizeScheme(next)
+        if downgrades(normalizedFrom, normalizedNext) then
+          Left(DowngradedRedirect(normalizedFrom, normalizedNext))
+        else if !isHttpScheme(normalizedNext) then Right(None)
+        else Right(Some(normalizedNext))
 
   /** An `https` response may never leave `https` for any non-`https` scheme; zio-http offers no such rule. */
-  private[http] def downgrades(from: URL, to: URL): Boolean = isSecure(from) && !isSecure(to)
+  private[http] def downgrades(from: URL, to: URL): Boolean =
+    isSecure(normalizeScheme(from)) && !isSecure(normalizeScheme(to))
 
-  /** Credentials travel only within one origin; a scheme or port change is a different origin than the host alone. */
+  /** Credentials travel only within one origin; scheme, case-folded host, and effective port must all match. */
   private[http] def sameOrigin(from: URL, to: URL): Boolean =
-    from.host == to.host && from.scheme == to.scheme && from.port == to.port
+    val normalizedFrom = normalizeScheme(from)
+    val normalizedTo   = normalizeScheme(to)
+    normalizedFrom.host.map(_.toLowerCase(Locale.ROOT)) == normalizedTo.host.map(
+      _.toLowerCase(Locale.ROOT),
+    ) &&
+    normalizedFrom.scheme == normalizedTo.scheme &&
+    normalizedFrom.portOrDefault == normalizedTo.portOrDefault
+
+  // zio-http's `Scheme.decode` only recognises lowercase `http` and `https`; uppercase/mixed-case schemes
+  // decode as `Scheme.Custom`, which has no `defaultPort` and trips `NettyConnectionPool` (`None.get`).
+  private def normalizeScheme(url: URL): URL = url.kind match
+    case location @ URL.Location.Absolute(Scheme.Custom(s), _, _) if s.equalsIgnoreCase("http")  =>
+      url.copy(kind = location.copy(scheme = Scheme.HTTP))
+    case location @ URL.Location.Absolute(Scheme.Custom(s), _, _) if s.equalsIgnoreCase("https") =>
+      url.copy(kind = location.copy(scheme = Scheme.HTTPS))
+    case _                                                                                       => url
 
   /** Headers that carry credentials and so never cross an origin; matched case-insensitively (RFC 9110 §5.1). */
   private val credentialHeaders: Set[String] = Set("Authorization", "Proxy-Authorization", "Cookie")

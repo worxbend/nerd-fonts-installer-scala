@@ -48,15 +48,27 @@ object Main extends ZIOAppDefault:
       runtime <- ZIO.runtime[Any]
       started <- Promise.make[Nothing, Fiber.Runtime[Nothing, Int]]
       _       <- installInterruptHandler(runtime, started)
-      fiber   <- Cli.run(args.toArray, out, err).fork
-      _       <- started.succeed(fiber)
-      code    <- fiber.await
-                   .flatMap(codeOf)
-                   .ensuring(ZIO.blocking(ZIO.succeed:
-                     out.flush()
-                     err.flush()))
+      code    <- runApp(Cli.run(args.toArray, out, err), out, err, started)
       _       <- exit(ExitCode(code))
     yield ()
+
+  // Forks `app` inside one mask with `started` and `fiber.await` so an outer interruption (such as SIGTERM)
+  // interrupts and awaits the child fiber before flushing the writers and before `ZIOAppDefault`'s `Scope`
+  // closes `ZioHttpClient.live`.
+  private[app] def runApp(
+      app: ZIO[Scope, Nothing, Int],
+      out: PrintWriter,
+      err: PrintWriter,
+      started: Promise[Nothing, Fiber.Runtime[Nothing, Int]],
+  ): ZIO[Scope, Nothing, Int] = ZIO.uninterruptibleMask: restore =>
+    restore(app).fork.flatMap: fiber =>
+      started.succeed(fiber) *>
+        restore(fiber.await)
+          .onInterrupt(_ => fiber.interrupt)
+          .flatMap(codeOf)
+          .ensuring(ZIO.blocking(ZIO.succeed:
+            out.flush()
+            err.flush()))
 
   private[app] def codeOf(outcome: Exit[Nothing, Int]): UIO[Int] = outcome match
     case Exit.Success(code)                             => ZIO.succeed(code)
