@@ -35,24 +35,32 @@ import zio.http.netty.client.NettyClientDriver
  *   - TLS validation. `Client.default` accepts expired and self-signed certificates in zio-http 3.11.x
  *     (re-checked on the pinned 3.11.6; the TLS behaviour tests in `ZioHttpClientSuite` are the guard), so
  *     [[ZioHttpClient.hardenedClient]] builds a `Client` explicitly from the JDK's own trust store instead.
- *   - Redirects that never leak credentials cross-host, and never silently downgrade the transport. zio-http
- *     has redirects off by default (every GitHub release download redirects at least once), and its built-in
- *     `ZClientAspect.followRedirects` forwards every request header, `Authorization` included, to whatever
- *     host the redirect points at. `followRedirects` is a small hand-rolled loop instead, so the credential
- *     headers `Authorization`, `Proxy-Authorization` and `Cookie` — none is sent today, but this is the
- *     invariant that must hold if one ever is — are dropped, whatever their case, the moment the redirect
- *     target's scheme, host or port differs from the original request's, and an `https` response may never
- *     redirect to plain `http`; zio-http provides neither rule.
+ *   - Redirects that never leak credentials or stale `Host` cross-origin and never downgrade the transport.
+ *     zio-http has redirects off by default (every GitHub release download redirects at least once), and its
+ *     built-in `ZClientAspect.followRedirects` forwards every request header, `Authorization` included, to
+ *     whatever host the redirect points at. `followRedirects` is a small hand-rolled loop instead, so `Host`
+ *     is stripped case-insensitively alongside `Authorization`, `Proxy-Authorization`, and `Cookie` — none is
+ *     sent today, but this is the invariant that must hold if one ever is — whenever the redirect target's
+ *     scheme, host (case-insensitively), or effective port changes (so `NettyRequestEncoder` populates the
+ *     target's `host:port`), and an `https` response may never redirect to any non-`https` scheme (regardless
+ *     of scheme casing, not only plain `http`): any such downgrade is refused without contacting the target
+ *     and surfaces as
+ *     `HttpError.Transport("refusing to follow a redirect from https to <scheme>: <target url>")`. zio-http
+ *     provides neither rule.
  *
- * At most five redirects are followed, and only for the RFC 9110 redirect codes `301`, `302`, `303`, `307`,
+ * Initial request URLs must be absolute `http` or `https` URLs (schemes matched case-insensitively and
+ * normalized); malformed, relative, and non-HTTP(S) initial URLs are rejected as `HttpError.Transport`. At
+ * most five redirects are followed, and only for the RFC 9110 redirect codes `301`, `302`, `303`, `307`,
  * and `308`. A redirect past the fifth hop, one whose `Location` is missing or does not resolve, or an `http`
  * redirect targeting a non-HTTP(S) scheme is not followed: the 3xx itself is delivered as
  * `HttpError.Status(code)` (e.g. `302 Found`).
  *
- * Each redirect hop's response lives in its own child scope, closed before the next hop is requested or
- * immediately when a hop is rejected (non-2xx, oversized `Content-Length`, or downgraded redirect), so a
- * redirect chain holds at most one open connection and only an accepted final response stays open until the
- * caller's scope closes.
+ * Each redirect hop's response lives in its own child scope, forked from the caller's scope and closed
+ * before the next hop is requested, immediately when a hop is rejected (non-2xx, oversized `Content-Length`,
+ * or downgraded redirect), and immediately via `ensuring` when `delivered.body` finishes, truncates, fails,
+ * or is interrupted. A redirect chain therefore holds at most one open connection, a pulled stream releases
+ * its Netty channel and pool slot as soon as the stream ends, and only an unpulled `HttpResponse` stays
+ * open until the caller's scope closes.
  *
  * TLS validation and timeouts come from the supplied `client`, not from this class: [[ZioHttpClient.live]]
  * (`hardenedClient >>> layer`) is the only wiring that meets the TLS invariant.
@@ -77,13 +85,14 @@ final class ZioHttpClient(client: Client) extends HttpClient:
                              response.body.asStream,
                            )
                            .onError(cause => hop.close(Exit.failCause(cause)))
-    yield delivered
+    yield delivered.copy(body = delivered.body.ensuring(hop.close(Exit.unit)))
 
   // The instance `apply` (what `ZClient.streaming` calls) streams the body; not the deprecated instance
   // `request`/`batched`: `batched` materialises the whole body in memory before this method even returns,
   // which a 768 MiB font archive must never do.
   // Each hop runs in a child of the caller's scope. A followed redirect or rejected hop closes its child
-  // immediately; only an accepted response stays open until the caller's scope closes.
+  // immediately; `get` also closes an accepted hop as soon as `delivered.body` finishes, truncates, fails,
+  // or is interrupted, so only an unpulled response stays open until the caller's scope exits.
   private def followRedirects(
       request: Request,
       remaining: Int,
@@ -288,9 +297,10 @@ object ZioHttpClient:
   private def isHttpScheme(url: URL): Boolean = url.scheme.exists(s => s == Scheme.HTTP || s == Scheme.HTTPS)
 
   /**
-   * Raised when a secure response redirects to plain `http`. Carried as a `Throwable` so it travels the same
-   * path as any other transport problem and surfaces as `HttpError.Transport`; `Diagnostics.describe` reads
-   * `getMessage`, so the message is the whole user-visible text.
+   * Raised when an `https` response redirects to any non-`https` scheme (regardless of scheme casing, not
+   * only plain `http`). Carried as a `Throwable` so it travels the same path as any other transport problem
+   * and surfaces as `HttpError.Transport`; `Diagnostics.describe` reads `getMessage`, so the message is the
+   * whole user-visible text.
    */
   final private[http] class DowngradedRedirect(from: URL, to: URL)
       extends RuntimeException(

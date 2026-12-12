@@ -130,11 +130,18 @@ copy), which `javax.net.ssl.trustStore` can override at run time. Hostname verif
 neither by this code nor by zio-http: it comes from Netty 4.2's default endpoint identification on client
 `SslContext` handlers, so a dependency override resolving `netty-handler` 4.1.x would silently drop it.
 `ZioHttpClientSuite` guards that with a loopback TLS server whose trusted certificate names another host and
-must still be refused. Redirects are a hand-rolled loop capped at
-5 hops: an `https` to `http` hop is refused and surfaces as `HttpError.Transport`, the credential headers
-`Authorization`, `Proxy-Authorization` and `Cookie` (any case) are dropped whenever the scheme, host or port changes, and each hop's response is released before the next
-request. A redirect past the fifth hop, or one whose `Location` is missing or does not resolve, is not
-followed, and the 3xx is delivered as `HttpError.Status(code)` (e.g. `302 Found`). A 30 s connect timeout is the only client-level timer; callers own overall deadlines (30 s per API
+must still be refused. Initial request URLs must be absolute `http` or `https` URLs (schemes matched
+case-insensitively and normalized); relative and non-HTTP(S) initial request URLs (as well as malformed ones)
+are rejected as `HttpError.Transport`. Redirects are a hand-rolled loop capped at
+5 hops: any `https` redirect to a non-`https` scheme (regardless of scheme casing, not only plain `http`) is
+refused without contacting the target and surfaces as
+`HttpError.Transport("refusing to follow a redirect from https to <scheme>: <target url>")`, `Host` is
+stripped case-insensitively alongside the credential headers `Authorization`, `Proxy-Authorization` and
+`Cookie` whenever scheme, host (case-insensitively) or effective port changes (so Netty populates the
+redirect target's `host:port`), and each hop's response is released before the next request. A redirect past
+the fifth hop, one whose `Location` is missing or does not resolve, or an `http` redirect targeting a
+non-HTTP(S) scheme, is not followed, and the 3xx is delivered as `HttpError.Status(code)` (e.g.
+`302 Found`). A 30 s connect timeout is the only client-level timer; callers own overall deadlines (30 s per API
 page, 30 s for the manifest, 10 minutes per family) through `Deadline.awaited` (built on `.timeoutFail`), so a stalled transfer cannot
 hang the process indefinitely. Requests send
 `User-Agent: nerd-fonts-installer` and nothing else that identifies the user.

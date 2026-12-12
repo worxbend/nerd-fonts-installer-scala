@@ -441,8 +441,10 @@ one concern per function; scaladoc on public types explains why, not what.
   around `Deadline.awaited`, reading through `HttpClient.readString`. The family download does the same:
   `installFamily` opens the response `Scope` (`ArchiveDownload.fetchHashed`) and the temp-zip channel `Scope`
   (`ArchiveDownload.open`), together with the staging-dir `Scope` (`ZIO.acquireRelease` in `fetchAndStage`), with
-  one `ZIO.scoped` around `Deadline.awaited`, so none closes on the raced child fiber or before it ends. The cost is that the drained connection stays checked out through extraction and swap, at most
-  `maxConcurrentInstalls` (4) at once.
+  one `ZIO.scoped` around `Deadline.awaited`, so none closes on the raced child fiber or before it ends;
+  `ZioHttpClient` closes each response hop immediately when `delivered.body` finishes, truncates, fails, or
+  is interrupted (releasing the Netty channel and pool slot before extraction and swap), while unpulled
+  responses and test-fake finalizers on the outer `Scope` still close when that `ZIO.scoped` exits.
 - **`ZipInputStream`, as the spec chose, with its two consequences accepted.** A file that is not a zip has no
   entries and is reported as `no font files found`; a corrupt header mid-stream is `ArchiveError.Open`. More generally, a read failure on
   a member that is not being written (a header, or a skipped member's data) is one `ArchiveError.Open`; only a

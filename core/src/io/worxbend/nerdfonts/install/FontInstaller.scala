@@ -150,11 +150,12 @@ final class FontInstaller(
   // staging-directory `Scope` must stay outside the deadline race. A race runs the guarded effect on a forked
   // child fiber, so an external interrupt from `foreachPar` can return before a finalizer inside the timeout
   // has run. See the ARCHITECTURE decision-log entry on `timeoutFail` and stream interruption. `Deadline.awaited`
-  // awaits the work fiber before any of those finalizers runs. The scope then runs them in reverse acquisition
-  // order: staging directory, then response (registered in this `Scope` by `http.get`, after
-  // `ArchiveDownload.open`), then channel; all before `withTempZip` removes the zip and before `Installed` is
-  // emitted. Trade-off: the drained connection stays checked out through extraction and swap, at most
-  // `maxConcurrentInstalls` at once.
+  // awaits the work fiber before any of those finalizers runs. `ZioHttpClient` closes a response hop
+  // immediately when `delivered.body` finishes, truncates, fails, or is interrupted (releasing its connection
+  // and pool slot before extraction and swap), while any unpulled response and outer-`Scope` finalizers
+  // (e.g. test fakes) still close with the scope in reverse acquisition order — staging directory, outer
+  // response finalizers, channel — all before `withTempZip` removes the zip and before `Installed` is
+  // emitted.
   private def installFamily(
       job: FontInstaller.FamilyJob,
       emit: FontInstaller.Emit,

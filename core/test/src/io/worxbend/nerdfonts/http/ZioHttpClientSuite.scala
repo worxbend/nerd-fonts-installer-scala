@@ -26,6 +26,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
+import zio.Chunk
 import zio.IO
 import zio.Scope
 import zio.ZIO
@@ -234,6 +235,52 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
                       .timeout(10.seconds)
         followUp <- fetch(client, HttpRequest(Url(s"$origin/ok"))).either.timeout(10.seconds)
       yield assertTrue(results.contains(expected), followUp.contains(Right("ok")))
+
+  private def assertOverLimitStreamsReleasePool[A](
+      fetch: (HttpClient, HttpRequest) => ZIO[Scope, HttpError, A],
+      followUpFetch: (HttpClient, HttpRequest) => ZIO[Scope, HttpError, String],
+  ): ZIO[HttpClient, Nothing, zio.test.TestResult] =
+    val paths    = List.fill(12)(List("/over-chunked", "/over-stall")).flatten
+    val expected = List.fill(24)(Left(HttpError.TooLarge(limit, None)))
+    ZIO.scoped:
+      for
+        origin   <- servingStallable: (exchange, release) =>
+                      exchange.getRequestURI.getPath match
+                        case "/over-chunked" => writeServed(exchange, Served(200, "x" * 65, chunked = true))
+                        case "/over-stall"   =>
+                          streamChunkedThenStall(exchange, 200, release, initialBody = "x" * 65)
+                        case "/after"        => writeServed(exchange, Served(200, "still-healthy"))
+                        case _               => writeServed(exchange, Served(404, "unexpected"))
+        client   <- ZIO.service[HttpClient]
+        results  <- ZIO
+                      .foreach(paths)(path => fetch(client, HttpRequest(Url(s"$origin$path"))).either)
+                      .timeout(10.seconds)
+        followUp <- followUpFetch(client, HttpRequest(Url(s"$origin/after"))).either.timeout(10.seconds)
+      yield assertTrue(results.contains(expected), followUp.contains(Right("still-healthy")))
+
+  private def assertTruncatedStreamsReleasePool[A](
+      fetch: (HttpClient, HttpRequest, Overflow) => ZIO[Scope, HttpError, A],
+      expectedTruncated: String => A,
+      followUpFetch: (HttpClient, HttpRequest) => ZIO[Scope, HttpError, String],
+  ): ZIO[HttpClient, Nothing, zio.test.TestResult] =
+    val body     = ("0123456789abcdef" * 4) + "overflow"
+    val expected = List.fill(12)(Right(expectedTruncated(body.take(64))))
+    ZIO.scoped:
+      for
+        origin   <- servingStallable: (exchange, release) =>
+                      exchange.getRequestURI.getPath match
+                        case "/truncate-stall" =>
+                          streamChunkedThenStall(exchange, 200, release, initialBody = body)
+                        case "/after"          => writeServed(exchange, Served(200, "still-healthy"))
+                        case _                 => writeServed(exchange, Served(404, "unexpected"))
+        client   <- ZIO.service[HttpClient]
+        results  <- ZIO
+                      .foreach(1 to 12)(_ =>
+                        fetch(client, HttpRequest(Url(s"$origin/truncate-stall")), Overflow.Truncate).either,
+                      )
+                      .timeout(10.seconds)
+        followUp <- followUpFetch(client, HttpRequest(Url(s"$origin/after"))).either.timeout(10.seconds)
+      yield assertTrue(results.contains(expected), followUp.contains(Right("still-healthy")))
 
   /** The credential headers a request carried, keyed by the name asked for; the JDK server matches case-insensitively. */
   private def credentialsOf(exchange: HttpExchange): Map[String, String] =
@@ -557,20 +604,22 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
               ),
             )
     ,
-    test("non-redirect 3xx responses (304, 305) are not followed even with a Location header"):
-      val hits = AtomicInteger(0)
+    test("non-redirect 3xx responses (300, 304, 305) are not followed even with a Location header"):
+      val codes      = List(300, 304, 305)
+      val hitsByPath = AtomicReference(List.empty[String])
       withServer(exchange =>
-        val _ = hits.incrementAndGet()
-        if exchange.getRequestURI.getPath.endsWith("304") then Served(304, "", location = Some("/moved"))
-        else Served(305, "", location = Some("/moved")),
+        val path = exchange.getRequestURI.getPath
+        val _    = hitsByPath.updateAndGet(_ :+ path)
+        path.stripPrefix("/asset").toIntOption.filter(codes.contains) match
+          case Some(status) => Served(status, "", location = Some("/moved"))
+          case None         => Served(200, "unexpected"),
       ): (client, base) =>
-        for
-          notModified <- client.getString(HttpRequest(Url(s"${base.value}304")), limit).either
-          useProxy    <- client.getString(HttpRequest(Url(s"${base.value}305")), limit).either
+        for results <- ZIO.foreach(codes)(code =>
+                         client.getString(HttpRequest(Url(s"${base.value}$code")), limit).either,
+                       )
         yield assertTrue(
-          notModified == Left(HttpError.Status(304)),
-          useProxy == Left(HttpError.Status(305)),
-          hits.get() == 2,
+          results == codes.map(code => Left(HttpError.Status(code))),
+          hitsByPath.get() == codes.map(code => s"/asset$code"),
         )
     ,
     test("a redirect without a Location header is delivered as its status"):
@@ -704,6 +753,22 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
         assertTrue(
           ZioHttpClient.resolveLocation(url("https://github.com/a/b/"), "sibling") ==
             Right(Some(url("https://github.com/a/b/sibling"))),
+        ),
+      )
+    ,
+    test("resolveLocation resolves relative paths against an authority-only base URL"):
+      ZIO.succeed(
+        assertTrue(
+          ZioHttpClient.resolveLocation(url("https://github.com"), "moved") ==
+            Right(Some(url("https://github.com/moved"))),
+          ZioHttpClient.resolveLocation(url("https://github.com"), "../moved") ==
+            Right(Some(url("https://github.com/moved"))),
+          ZioHttpClient.resolveLocation(url("https://github.com"), "./moved") ==
+            Right(Some(url("https://github.com/moved"))),
+          ZioHttpClient.resolveLocation(url("https://github.com"), ".") ==
+            Right(Some(url("https://github.com/"))),
+          ZioHttpClient.resolveLocation(url("https://github.com"), "..") ==
+            Right(Some(url("https://github.com/"))),
         ),
       )
     ,
@@ -890,45 +955,47 @@ object ZioHttpClientSuite extends ZIOSpecDefault:
     test(
       "sequential getString requests exceeding the limit mid-stream including stalling chunked bodies release pooled connections",
     ):
-      val paths    = List.fill(12)(List("/over-chunked", "/over-stall")).flatten
-      val expected = List.fill(24)(Left(HttpError.TooLarge(limit, None)))
-      ZIO.scoped:
-        for
-          origin   <- servingStallable: (exchange, release) =>
-                        exchange.getRequestURI.getPath match
-                          case "/over-chunked" => writeServed(exchange, Served(200, "x" * 65, chunked = true))
-                          case "/over-stall"   =>
-                            streamChunkedThenStall(exchange, 200, release, initialBody = "x" * 65)
-                          case "/after"        => writeServed(exchange, Served(200, "still-healthy"))
-                          case _               => writeServed(exchange, Served(404, "unexpected"))
-          client   <- ZIO.service[HttpClient]
-          results  <-
-            ZIO
-              .foreach(paths)(path => client.getString(HttpRequest(Url(s"$origin$path")), limit).either)
-              .timeout(10.seconds)
-          followUp <- client.getString(HttpRequest(Url(s"$origin/after")), limit).either.timeout(10.seconds)
-        yield assertTrue(results.contains(expected), followUp.contains(Right("still-healthy")))
+      assertOverLimitStreamsReleasePool(
+        (client, request) => client.getString(request, limit),
+        (client, request) => client.getString(request, limit),
+      )
+    ,
+    test(
+      "sequential readString requests exceeding the limit mid-stream including stalling chunked bodies release pooled connections",
+    ):
+      assertOverLimitStreamsReleasePool(
+        (client, request) => client.readString(request, limit),
+        (client, request) => client.readString(request, limit),
+      )
+    ,
+    test(
+      "sequential readBytes requests exceeding the limit mid-stream including stalling chunked bodies release pooled connections",
+    ):
+      assertOverLimitStreamsReleasePool(
+        (client, request) => client.readBytes(request, limit),
+        (client, request) => client.readString(request, limit),
+      )
     ,
     test("sequential getString requests truncating stalling chunked bodies release pooled connections"):
-      val body     = ("0123456789abcdef" * 4) + "overflow"
-      val expected = List.fill(12)(Right(body.take(64)))
-      ZIO.scoped:
-        for
-          origin   <- servingStallable: (exchange, release) =>
-                        exchange.getRequestURI.getPath match
-                          case "/truncate-stall" =>
-                            streamChunkedThenStall(exchange, 200, release, initialBody = body)
-                          case "/after"          => writeServed(exchange, Served(200, "still-healthy"))
-                          case _                 => writeServed(exchange, Served(404, "unexpected"))
-          client   <- ZIO.service[HttpClient]
-          results  <-
-            ZIO
-              .foreach(1 to 12)(_ =>
-                client.getString(HttpRequest(Url(s"$origin/truncate-stall")), limit, Overflow.Truncate).either,
-              )
-              .timeout(10.seconds)
-          followUp <- client.getString(HttpRequest(Url(s"$origin/after")), limit).either.timeout(10.seconds)
-        yield assertTrue(results.contains(expected), followUp.contains(Right("still-healthy")))
+      assertTruncatedStreamsReleasePool(
+        (client, request, overflow) => client.getString(request, limit, overflow),
+        identity,
+        (client, request) => client.getString(request, limit),
+      )
+    ,
+    test("sequential readString requests truncating stalling chunked bodies release pooled connections"):
+      assertTruncatedStreamsReleasePool(
+        (client, request, overflow) => client.readString(request, limit, overflow),
+        identity,
+        (client, request) => client.readString(request, limit),
+      )
+    ,
+    test("sequential readBytes requests truncating stalling chunked bodies release pooled connections"):
+      assertTruncatedStreamsReleasePool(
+        (client, request, overflow) => client.readBytes(request, limit, overflow),
+        text => Chunk.fromArray(text.getBytes(StandardCharsets.UTF_8)),
+        (client, request) => client.readString(request, limit),
+      )
     ,
     test("live 301, 303, 307 and 308 redirects are each followed to the final body"):
       val codes                           = List(301, 303, 307, 308)

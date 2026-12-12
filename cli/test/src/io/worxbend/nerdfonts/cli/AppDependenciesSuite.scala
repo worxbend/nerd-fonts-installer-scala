@@ -7,6 +7,7 @@ import io.worxbend.nerdfonts.cli.Fakes.*
 import io.worxbend.nerdfonts.config.DiscoveredConfig
 import io.worxbend.nerdfonts.environment.ColourMode
 import io.worxbend.nerdfonts.environment.Environment
+import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.fonts.DestinationPath
 import io.worxbend.nerdfonts.fonts.DryRun
 import io.worxbend.nerdfonts.fonts.RefreshFontCache
@@ -340,5 +341,20 @@ object AppDependenciesSuite extends ZIOSpecDefault:
           candidates.headOption.contains(configFile),
           discovered == Right(Some(DiscoveredConfig(configFile, hackConfig))),
           loaded == Right(hackConfig),
-        ),
+        )
+    ,
+    test("fromPorts and configCandidates return Vector.empty when workingDirectory fails"):
+      val env =
+        Environment.fixed(workingDirectory = Left(EnvironmentError.NoWorkingDirectory("cwd unavailable")))
+      for
+        direct <- AppDependencies.configCandidates(env)
+        deps   <- AppDependencies.fromPorts(
+                    env,
+                    tempDir,
+                    InMemoryHttpClient(Map.empty),
+                    FakeProcessRunner(),
+                    consoleAttached = false,
+                  )
+        wired  <- deps.configCandidates()
+      yield assertTrue(direct == Vector.empty, wired == Vector.empty),
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)

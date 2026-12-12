@@ -42,7 +42,9 @@ import scala.concurrent.duration.FiniteDuration
 import scala.jdk.CollectionConverters.IterableHasAsScala
 
 import zio.Chunk
+import zio.Clock
 import zio.Duration
+import zio.Fiber
 import zio.Promise
 import zio.Ref
 import zio.Task
@@ -141,15 +143,30 @@ object FontInstallerSuite extends ZIOSpecDefault:
   private def fcCacheAnswering(script: Script): FakeProcessRunner =
     FakeProcessRunner(Vector(script), Map("fc-cache" -> os.Path("/usr/bin/fc-cache")))
 
-  /** Advances `clock` to the earliest scheduled sleep strictly preceding `ceiling`. */
-  private def advanceToNextSleepBefore(clock: TestClock, ceiling: Instant): UIO[Unit] =
-    for
-      sleeps <- clock.sleeps.repeatUntil(_.exists(_.isBefore(ceiling)))
-      target  = sleeps.filter(_.isBefore(ceiling)).min
-      now    <- clock.instant
-      delta   = java.time.Duration.between(now, target)
-      _      <- clock.adjust(if delta.isNegative then java.time.Duration.ZERO else delta)
-    yield ()
+  /**
+   * Advances `clock` through sleeps strictly before `ceiling` until `fiber` completes, yielding on the live
+   * clock whenever `fiber` is still transitioning between a wake-up and its next sleep or completion.
+   */
+  private def advanceSleepsBefore(
+      clock: TestClock,
+      live: Live,
+      ceiling: Instant,
+      fiber: Fiber[Any, Any],
+  ): UIO[Unit] = fiber.poll.flatMap:
+    case Some(_) => ZIO.unit
+    case None    =>
+      for
+        sleeps <- clock.sleeps
+        _      <- sleeps.filter(_.isBefore(ceiling)).minOption match
+                    case Some(target) =>
+                      for
+                        now  <- clock.instant
+                        delta = java.time.Duration.between(now, target)
+                        _    <- clock.adjust(if delta.isNegative then java.time.Duration.ZERO else delta)
+                      yield ()
+                    case None         => ZIO.yieldNow *> live.provide(ZIO.sleep(zio.Duration.fromScala(1.millis)))
+        _      <- advanceSleepsBefore(clock, live, ceiling, fiber)
+      yield ()
 
   /**
    * Serves `body` as Hack's download and checks the run fails with a copy error naming the temp zip, that
@@ -436,17 +453,22 @@ object FontInstallerSuite extends ZIOSpecDefault:
           }
       },
     ) @@ TestAspect.withLiveClock,
-    test("an interrupted family's response scope closes only after its uninterruptible step has finished")(
+    test("an interrupted family's response scope closes only after its uninterruptible step has finished"):
       inWorkspace { (ws, root) =>
         val inter       = family("Inter")
         val hackBlocked = CountDownLatch(1)
         val stamps      = ConcurrentLinkedQueue[String]()
         val canned      =
           InMemoryHttpClient(routes(noManifest, "Hack") + (downloadUrl("Inter") -> Response.status(404)))
-        // Hack's body ends in a masked step that outlives the sibling failure; the response finalizer must not
-        // run until that step is done, or the outer scope would race in-flight work.
-        val blockedStep = (ZIO.succeed(hackBlocked.countDown()) *> ZIO.sleep(Duration.fromMillis(200)) *>
-          ZIO.succeed(stamps.add("blocked-step-done"))).uninterruptible
+        // Hack's body ends in a masked step that waits until sibling cancellation delivers a pending
+        // interrupt; the response finalizer must not run until that step is done, or the outer scope would
+        // race in-flight work.
+        val blockedStep = (
+          ZIO.succeed(hackBlocked.countDown()) *>
+            (ZIO.yieldNow *> ZIO.descriptorWith(d => ZIO.succeed(d.interrupters.nonEmpty)))
+              .repeatUntil(identity) *>
+            ZIO.succeed(stamps.add("blocked-step-done"))
+        ).uninterruptible
         val tracking    = TappedHttpClient(canned): (request, answer) =>
           if request.url == downloadUrl("Hack") then
             ZIO.addFinalizer(ZIO.succeed(stamps.add("response-finalizer"))) *>
@@ -470,8 +492,8 @@ object FontInstallerSuite extends ZIOSpecDefault:
               stagingDirs(root).isEmpty,
             )
           }
-      },
-    ) @@ TestAspect.withLiveClock,
+      }
+    ,
     test("a root where the staging directory cannot be created fails with Staging and removes the temp zip")(
       inWorkspace { (ws, root) =>
         ZIO.attemptBlockingIO(os.makeDir.all(root)) *>
@@ -1101,35 +1123,41 @@ object FontInstallerSuite extends ZIOSpecDefault:
                 val clock = env.get[TestClock]
                 ZIO.withClock(clock):
                   for
-                    hackStarted  <- Promise.make[Nothing, Unit]
-                    hackLog      <- Ref.make(Vector.empty[String])
-                    interStarted <- Promise.make[Nothing, Unit]
-                    interLog     <- Ref.make(Vector.empty[String])
-                    canned        = InMemoryHttpClient(Map(manifestUrl -> noManifest))
-                    http          = TappedHttpClient(canned): (request, answer) =>
-                                      if request.url == downloadUrl("Hack") then StallingResponse(hackStarted, hackLog)
-                                      else if request.url == downloadUrl("Inter") then
-                                        StallingResponse(interStarted, interLog)
-                                      else answer
-                    installFiber <- installer(ws, http, familyDeadline = 450.millis)
-                                      .install(request(root, Vector(hack, inter)), sink)
-                                      .either
-                                      .fork
-                    _            <- hackStarted.await.raceFirst(interStarted.await)
-                    _            <- clock.sleeps.repeatUntil(_.nonEmpty)
-                    _            <- clock.adjust(zio.Duration.fromScala(300.millis))
-                    _            <- ZIO.succeed(releaseSecond.countDown())
-                    _            <- hackStarted.await *> interStarted.await
-                    sleeps       <- clock.sleeps.repeatUntil(_.size == 2)
-                    secondExpiry  = sleeps.max
-                    _            <- advanceToNextSleepBefore(clock, secondExpiry)
-                    _            <- advanceToNextSleepBefore(clock, secondExpiry)
-                    _            <- advanceToNextSleepBefore(clock, secondExpiry)
-                    result       <- installFiber.join
-                    hackRunning  <- hackStarted.isDone
-                    interRunning <- interStarted.isDone
-                    hackEntries  <- hackLog.get
-                    interEntries <- interLog.get
+                    hackStarted    <- Promise.make[Nothing, Unit]
+                    hackLog        <- Ref.make(Vector.empty[String])
+                    interStarted   <- Promise.make[Nothing, Unit]
+                    interLog       <- Ref.make(Vector.empty[String])
+                    canned          = InMemoryHttpClient(Map(manifestUrl -> noManifest))
+                    http            = TappedHttpClient(canned): (request, answer) =>
+                                        if request.url == downloadUrl("Hack") then StallingResponse(hackStarted, hackLog)
+                                        else if request.url == downloadUrl("Inter") then
+                                          StallingResponse(interStarted, interLog)
+                                        else answer
+                    start          <- clock.instant
+                    installFiber   <- installer(ws, http, familyDeadline = 450.millis)
+                                        .install(request(root, Vector(hack, inter)), sink)
+                                        .either
+                                        .fork
+                    _              <- hackStarted.await.raceFirst(interStarted.await)
+                    _              <- clock.sleeps.repeatUntil(
+                                        _.exists(t => t.isAfter(start) && !t.isAfter(start.plusMillis(450))),
+                                      )
+                    _              <- clock.adjust(zio.Duration.fromScala(300.millis))
+                    _              <- ZIO.succeed(releaseSecond.countDown())
+                    _              <- hackStarted.await *> interStarted.await
+                    deadlineSleeps <-
+                      clock.sleeps
+                        .map(
+                          _.filter(t => t.isAfter(start) && !t.isAfter(start.plusSeconds(1))).distinct,
+                        )
+                        .repeatUntil(_.size == 2)
+                    secondExpiry    = deadlineSleeps.max
+                    _              <- advanceSleepsBefore(clock, live, secondExpiry, installFiber)
+                    result         <- installFiber.join
+                    hackRunning    <- hackStarted.isDone
+                    interRunning   <- interStarted.isDone
+                    hackEntries    <- hackLog.get
+                    interEntries   <- interLog.get
                   yield
                     val started = sink.events.collect { case InstallEvent.Started(name, _) => name }
                     assertTrue(
@@ -1198,6 +1226,7 @@ object FontInstallerSuite extends ZIOSpecDefault:
         ZIO.attemptBlockingIO(os.write(root / "Hack" / "old.ttf", "old", createFolders = true)) *> {
           for
             stagingCreated <- Promise.make[Nothing, Unit]
+            start          <- Clock.instant
             fiber          <- installer(ws, http, familyDeadline = 400.millis)
                                 .install(
                                   request(root, Vector(hack)),
@@ -1208,7 +1237,9 @@ object FontInstallerSuite extends ZIOSpecDefault:
                                 .fork
             _              <- stagingCreated.await
             stagingExists   = stagingDirs(root).nonEmpty
-            _              <- TestClock.sleeps.repeatUntil(_.nonEmpty)
+            _              <- TestClock.sleeps.repeatUntil(
+                                _.exists(t => t.isAfter(start) && !t.isAfter(start.plusMillis(400))),
+                              )
             _              <- TestClock.adjust(zio.Duration.fromScala(400.millis + 1.milli))
             result         <- fiber.join
           yield assertTrue(

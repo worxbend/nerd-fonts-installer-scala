@@ -7,6 +7,7 @@ import io.worxbend.nerdfonts.environment.EnvironmentError
 import io.worxbend.nerdfonts.environment.PathError
 
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 
 import scala.jdk.CollectionConverters.*
@@ -36,6 +37,18 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
   private def writeExecutable(path: os.Path, script: String): UIO[Unit] = ZIO.attemptBlocking {
     os.write(path, script)
     os.perms.set(path, Set(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE).asJava)
+  }.orDie
+
+  private def makeExecutableDir(path: os.Path): UIO[Unit] = ZIO.attemptBlocking {
+    os.makeDir.all(path)
+    os.perms.set(
+      path,
+      Set(
+        PosixFilePermission.OWNER_READ,
+        PosixFilePermission.OWNER_WRITE,
+        PosixFilePermission.OWNER_EXECUTE,
+      ).asJava,
+    )
   }.orDie
 
   override def spec: Spec[TestEnvironment, Any] = suite("JdkProcessRunner")(
@@ -128,6 +141,34 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           foundNotes <- JdkProcessRunner(env).lookPath("notes")
         yield assertTrue(foundTool == Some(tool), foundNotes == None)
     ,
+    test("lookPath skips an executable directory on PATH when no regular executable follows"):
+      Workspace.use("process-runner"): dir =>
+        val execDir = dir / "mytool"
+        for
+          _     <- makeExecutableDir(execDir)
+          env    = Environment.fixed(variables = Map("PATH" -> dir.toString))
+          found <- JdkProcessRunner(env).lookPath("mytool")
+        yield assertTrue(Files.isDirectory(execDir.toNIO), Files.isExecutable(execDir.toNIO), found == None)
+    ,
+    test("lookPath skips an executable directory on PATH and resolves a subsequent regular executable file"):
+      Workspace.use("process-runner"): dir =>
+        val firstDir  = dir / "first"
+        val secondDir = dir / "second"
+        val execDir   = firstDir / "mytool"
+        val tool      = secondDir / "mytool"
+        for
+          _     <- makeExecutableDir(firstDir)
+          _     <- makeExecutableDir(execDir)
+          _     <- makeExecutableDir(secondDir)
+          _     <- writeExecutable(tool, "#!/bin/sh\n")
+          env    = Environment.fixed(variables = Map("PATH" -> s"$firstDir${File.pathSeparator}$secondDir"))
+          found <- JdkProcessRunner(env).lookPath("mytool")
+        yield assertTrue(
+          Files.isDirectory(execDir.toNIO),
+          Files.isExecutable(execDir.toNIO),
+          found == Some(tool),
+        )
+    ,
     test("lookPath checks a name with a slash directly instead of searching PATH"):
       Workspace.use("process-runner"): dir =>
         val tool = dir / "direct"
@@ -181,6 +222,42 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
           found  <- JdkProcessRunner(env).lookPath("fc-cache")
           result <- JdkProcessRunner(env).run(ProcessSpec(Vector("fc-cache"))).either
         yield assertTrue(found == None, result == Left(ProcessError.NotFound("fc-cache")))
+    ,
+    test(
+      "lookPath and run ignore a '.' PATH entry even when a matching executable exists in workingDirectory",
+    ):
+      assertRelativePathEntryIgnored(".", os.rel)
+    ,
+    test(
+      "lookPath and run ignore a relative 'sub' PATH entry even when a matching executable exists under workingDirectory",
+    ):
+      assertRelativePathEntryIgnored("sub", os.rel / "sub")
+    ,
+    test("non-empty relative PATH entries do not shadow a subsequent regular executable on PATH"):
+      Workspace.use("process-runner"): dir =>
+        val cwdImpostor = dir / "mytool"
+        val subDir      = dir / "sub"
+        val subImpostor = subDir / "mytool"
+        val binDir      = dir / "bin"
+        val realTool    = binDir / "mytool"
+        val marker      = dir / "impostor-executed"
+        val path        = s".${File.pathSeparator}sub${File.pathSeparator}$binDir"
+        val env         = Environment.fixed(variables = Map("PATH" -> path), workingDirectory = Right(dir))
+        val pathRunner  = JdkProcessRunner(env)
+        for
+          _        <- makeExecutableDir(subDir)
+          _        <- makeExecutableDir(binDir)
+          _        <- writeExecutable(cwdImpostor, s"#!/bin/sh\n: > '$marker'\necho impostor\n")
+          _        <- writeExecutable(subImpostor, s"#!/bin/sh\n: > '$marker'\necho impostor\n")
+          _        <- writeExecutable(realTool, "#!/bin/sh\necho real\n")
+          found    <- pathRunner.lookPath("mytool")
+          result   <- pathRunner.run(ProcessSpec(Vector("mytool"), stdout = Stdout.Capture)).either
+          executed <- ZIO.attemptBlocking(os.exists(marker)).orDie
+        yield assertTrue(
+          found == Some(realTool),
+          result == Right(ProcessResult(ExitStatus.success, "real\n")),
+          !executed,
+        )
     ,
     test("lookPath and run reject an empty name when an executable file and sub-entry are on PATH"):
       assertRejectedPathLookup("")
@@ -253,6 +330,22 @@ object JdkProcessRunnerSuite extends ZIOSpecDefault:
         _     <- awaitCondition(s"$grandchild to be killed")(!anyProcessEndingWith(grandchild))
       yield assertTrue(exit.exists(_.isInterrupted)),
   ) @@ TestAspect.withLiveClock @@ TestAspect.timeout(60.seconds)
+
+  private def assertRelativePathEntryIgnored(pathEntry: String, relativeDir: os.RelPath): UIO[TestResult] =
+    Workspace.use("process-runner"): dir =>
+      val targetDir  = dir / relativeDir
+      val command    = "mytool"
+      val executable = targetDir / command
+      val marker     = dir / "executed"
+      val env        = Environment.fixed(variables = Map("PATH" -> pathEntry), workingDirectory = Right(dir))
+      val pathRunner = JdkProcessRunner(env)
+      for
+        _        <- makeExecutableDir(targetDir)
+        _        <- writeExecutable(executable, s"#!/bin/sh\n: > '$marker'\n")
+        found    <- pathRunner.lookPath(command)
+        result   <- pathRunner.run(ProcessSpec(Vector(command))).either
+        executed <- ZIO.attemptBlocking(os.exists(marker)).orDie
+      yield assertTrue(found == None, result == Left(ProcessError.NotFound(command)), !executed)
 
   private def assertRejectedPathLookup(name: String): UIO[TestResult] =
     Workspace.use("process-runner"): dir =>

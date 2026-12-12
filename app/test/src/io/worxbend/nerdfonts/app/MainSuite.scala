@@ -12,6 +12,7 @@ import zio.Fiber
 import zio.FiberId
 import zio.Promise
 import zio.Ref
+import zio.Scope
 import zio.UIO
 import zio.ZIO
 import zio.test.Assertion.dies
@@ -41,9 +42,44 @@ object MainSuite extends ZIOSpecDefault:
       err: String,
   )
 
+  final private case class FlushOutcome(
+      exit: Exit[Nothing, Int],
+      outAtScopeClose: String,
+      errAtScopeClose: String,
+      out: String,
+      err: String,
+  )
+
   private def bufferedWriter(): (StringWriter, PrintWriter) =
     val buffer = StringWriter()
     (buffer, PrintWriter(BufferedWriter(buffer)))
+
+  private def runAppScoped(
+      app: (PrintWriter, PrintWriter) => ZIO[Scope, Nothing, Int],
+  ): UIO[FlushOutcome] =
+    for
+      outAtScopeClose <- Ref.make("")
+      errAtScopeClose <- Ref.make("")
+      appStarted      <- Promise.make[Nothing, Fiber.Runtime[Nothing, Int]]
+      (outBuffer, out) = bufferedWriter()
+      (errBuffer, err) = bufferedWriter()
+      exit            <- ZIO
+                           .scoped:
+                             ZIO.addFinalizer(
+                               outAtScopeClose.set(outBuffer.toString) *>
+                                 errAtScopeClose.set(errBuffer.toString),
+                             ) *>
+                               Main.runApp(app(out, err), out, err, appStarted)
+                           .exit
+      flushedOut      <- outAtScopeClose.get
+      flushedErr      <- errAtScopeClose.get
+    yield FlushOutcome(
+      exit = exit,
+      outAtScopeClose = flushedOut,
+      errAtScopeClose = flushedErr,
+      out = outBuffer.toString,
+      err = errBuffer.toString,
+    )
 
   private def runWithInterrupt(
       triggerAndAwait: (
@@ -144,5 +180,31 @@ object MainSuite extends ZIOSpecDefault:
             outcome.errFlushedBeforeScope,
             outcome.out.contains("child out"),
             outcome.err.contains("child interrupted"),
-          ),
+          )
+    ,
+    test("a normal exit returns its code and flushes both writers before Scope closes"):
+      for outcome <- runAppScoped: (out, err) =>
+                       ZIO.succeed(out.println("app out")) *>
+                         ZIO.succeed(err.println("app err")).as(CliExitCode.usage)
+      yield assertTrue(
+        outcome.exit == Exit.succeed(CliExitCode.usage),
+        outcome.outAtScopeClose.contains("app out"),
+        outcome.errAtScopeClose.contains("app err"),
+        outcome.out == outcome.outAtScopeClose,
+        outcome.err == outcome.errAtScopeClose,
+      )
+    ,
+    test("an uncaught defect propagates and still flushes both writers before Scope closes"):
+      val defect = RuntimeException("boom")
+      for outcome <- runAppScoped: (out, err) =>
+                       ZIO.succeed(out.println("app out")) *>
+                         ZIO.succeed(err.println("app err")) *>
+                         ZIO.die(defect)
+      yield assert(outcome.exit)(dies(equalTo(defect))) &&
+        assertTrue(
+          outcome.outAtScopeClose.contains("app out"),
+          outcome.errAtScopeClose.contains("app err"),
+          outcome.out == outcome.outAtScopeClose,
+          outcome.err == outcome.errAtScopeClose,
+        ),
   )

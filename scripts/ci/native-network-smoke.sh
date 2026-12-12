@@ -63,6 +63,15 @@ else
   exit 1
 fi
 
+# `--font-names` honours explicit and discovered configs (SPEC §4/§7) as well as colour/base-URL env vars;
+# run it inside an empty directory with ambient overrides stripped so local developer or runner files cannot
+# pin a tag or fail before the unconfigured `latest` HTTP request runs.
+work="$(mktemp -d)"
+cleanup() {
+  rm -rf -- "${work}"
+}
+trap cleanup EXIT
+
 echo "native network smoke: ${binary} --font-names (timeout ${timeout_seconds}s via ${timeout_cmd})"
 
 # A rate limit clears on a window boundary, not on a fixed delay, so the retries are spaced widely enough
@@ -79,7 +88,14 @@ status=0
 attempt=1
 while :; do
   status=0
-  output="$("${timeout_cmd}" --kill-after=5 -s TERM "${timeout_seconds}" "${binary}" --font-names 2>&1)" || status=$?
+  output="$(
+    (
+      cd -- "${work}" >/dev/null &&
+        unset NERD_FONTS_INSTALLER_CONFIG XDG_CONFIG_HOME NERD_FONTS_INSTALLER_BASE_URL NO_COLOR FORCE_COLOR CLICOLOR_FORCE &&
+        export HOME="${work}" &&
+        exec "${timeout_cmd}" --kill-after=5 -s TERM "${timeout_seconds}" "${binary}" --font-names
+    ) 2>&1
+  )" || status=$?
 
   # A hang is never retried: it is deterministic, and the whole point of this gate.
   if [[ ${status} -eq 124 || ${status} -eq 137 ]]; then
